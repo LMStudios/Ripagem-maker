@@ -153,11 +153,28 @@ def route_adaptation(text,config):
         if m:return f"{m['prefix']} {m['actor']} {'usasse' if m['actor'].lower()=='eu' else 'usássemos' if lang=='pt' else 'usara' if m['actor'].lower()=='yo' else 'usáramos'} {m['owner']} {'fórmula'} {routes[route]}?"
     return None
 
+# A forma antiga negada ("No pill, nothing.", "nunca mais tomar comprimido") ou de outro produto
+# ("those blue pills", "sleeping pills") fala contra a forma, não do produto: a frase fica como está.
+NEG_SOURCE=r'\b(?:no|not|never|without|nor|neither|no more|n[aã]o|sem|nunca|nem|sin|ni)\b(?:\W+\w+){0,4}?\W+(?:more\s+|mais\s+|m[aá]s\s+)?'
+OTHER_SOURCE=(r'\b(?:blue|red|white|yellow|little|tiny|other|those|prescription|sleeping|sleep|diet|weight[- ]loss|chemical|synthetic|dangerous|expensive|cheap|generic|pharmacy|ED|erection|boner|viagra|cialis|'
+ r'tried|every|any|all (?:the|those|kinds of|sorts of)|kinds of|azu(?:l|is)|vermelh[oa]s?|outr[oa]s?|aquel[ea]s|daquel[ea]s|rem[eé]dios?|farm[aá]cia|qu[ií]mic[oa]s?|sint[eé]tic[oa]s?|perigos[oa]s?|car[oa]s?|baratas?|gen[eé]ric[oa]s?|para dormir|otr[oa]s|aquell[oa]s|azules|rojas?)\s+(?:\w+\s+)?')
+OTHER_AFTER=r'\s+(?:for (?:years|decades|months|a long time)|that (?:never|didn.t|don.t) work|like|such as|for (?:sleep|erection|ED|weight)|from (?:the|your) (?:pharmacy|doctor)|como (?:o |a )?viagra|de farm[aá]cia|para dormir)\b'
+KEPT='Mantida: a forma antiga aparece negada ou como outro produto/concorrente, então a frase não fala do produto novo.'
+def kept(sentence,config):
+    source=r'(?<!\w)(?:'+FORMS[config['origem']]['pattern']+r')(?!\w)'
+    if not pattern(config).search(sentence) or instruction(sentence,config) and not re.search(NEG_SOURCE+source,sentence,re.I):return False
+    hits=list(pattern(config).finditer(sentence));safe=0
+    for m in hits:
+        before=sentence[:m.start()];after=sentence[m.end():]
+        if re.search(NEG_SOURCE+r'$',before,re.I) or re.search(OTHER_SOURCE+r'$',before,re.I) or re.match(OTHER_AFTER,after,re.I):safe+=1
+    return safe==len(hits)
+
 def adapt(text,config):
     if not config.get('ativo'):return text,[]
     # Frases inteiras são substituídas por orientações confirmadas, sem herdar dose/rota antigas.
     parts=re.split(r'(?<!\b[Dd][Rr]\.)(?<!\b[Ss][Rr]\.)(?<!\b[A-Z]\.)(?<=[.!?])\s+',text);result=[];notes=[]
     for sentence in parts:
+        if kept(sentence,config):result.append(sentence);notes.append(KEPT);continue
         route_text=route_adaptation(sentence,config)
         if route_text is not None:result.append(route_text);notes.append('Via de uso confirmada aplicada, preservando o tipo de frase, sem dose nem alegação de absorção.');continue
         has_instruction=instruction(sentence,config)

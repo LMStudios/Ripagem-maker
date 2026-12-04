@@ -68,6 +68,8 @@ def premiere_file_uri(path_uri):
 def plan_path(out):return Path(out)/'trocas'/'plano.json'
 
 def form_ready(row,text):
+    # Revisão explícita do editor na própria frase vale mesmo mantendo o texto (ex.: negação da forma antiga).
+    if row.get('forma_revisada_texto') is not None and row['forma_revisada_texto'].strip()==text.strip():return True
     return (not row.get('forma_pendente') or row.get('forma_ia_aplicada')
             or text.strip()!=row.get('base_novo',row['original']).strip())
 
@@ -130,7 +132,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
             key=digest([p['start'],p['end'],p['text'],p['origem']]);prior=old.get(key,{})
             speaker,pending_speaker,speaker_notice=E.speaker_info(p,raw)
             row={'id':key,'inicio_ms':p['start'],'fim_ms':p['end'],'original':p['text'],'novo':p.get('novo') or p['text'],'speaker':speaker,'speaker_pendente':pending_speaker,'speaker_aviso':speaker_notice,'origem':p['origem'],'aprovado':False}
-            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','mencao_descartada') if k in prior})
+            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','forma_revisada_texto','mencao_descartada') if k in prior})
             if p.get('mencoes_revisar'):
                 row['mencoes_revisar']=p['mencoes_revisar']
                 if p.get('novo_sem_sugestoes') and p.get('novo')==p.get('novo_com_sugestoes'):
@@ -190,6 +192,7 @@ def save(out,updates):
             if speaker not in plan['speakers']:raise ValueError('Speaker não identificado nesta transcrição.')
             if new!=row['novo']:row['forma_confirmada']=False
             if change.get('forma_confirmada') is True:
+                if change.get('forma_revisada') is True:row['forma_revisada_texto']=new
                 if not form_ready(row,new):
                     raise ValueError('Ainda há modo de uso original na fala. Adapte o texto antes de aprovar.')
                 row['forma_confirmada']=True

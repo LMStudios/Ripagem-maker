@@ -125,7 +125,15 @@
       <div class="sq-prefill-kits">${summary}</div>
       <p class="small">${filled ? `Preenchi ${filled} ${filled === 1 ? 'campo' : 'campos'} com a tabela, ligando os kits da VSL aos da task em ordem crescente. Confira antes de gerar as frases.` : 'Use a tabela acima para preencher os valores novos.'}</p>
       ${notes.map(n => `<p class="small warn-text">${esc(n)}</p>`).join('')}</div>`);
-    if (typeof warnDup === 'function') try { warnDup(); } catch (e) { }
+    let clean = true;
+    if (typeof warnDup === 'function') try { clean = warnDup() && !byId('pwarn')?.textContent.trim(); } catch (e) { clean = false; }
+    // Kits e preços coerentes com a tabela da task: as frases novas já são geradas, sem passar pela etapa.
+    const untouched = typeof PR === 'undefined' || !PR.length;
+    if (filled && clean && !notes.length && untouched && typeof applyPrices === 'function' && !byId('pres')?.textContent.trim()) {
+      const note = box.querySelector('.sq-prefill .small');
+      if (note) note.textContent = `Os kits e preços da VSL batem com a tabela da task: preenchi ${filled} ${filled === 1 ? 'campo' : 'campos'} e gerei as frases novas automaticamente. Confira abaixo e desmarque o que não deve mudar.`;
+      applyPrices();
+    }
   }
 
   /* ------------------------------------------------------------------ otimização: solicitação de preços e kits */

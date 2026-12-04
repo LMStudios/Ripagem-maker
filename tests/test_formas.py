@@ -142,3 +142,29 @@ class PendingPlanTests(unittest.TestCase):
   self.assertEqual(T.plan_path(self.out).read_bytes(),before)
   updated=T.save(self.out,[{'id':row['id'],'forma_confirmada':True,'novo':'It comes in capsule form.'}])
   self.assertTrue(updated['itens'][0]['forma_confirmada'])
+
+
+class FormaMantidaTests(unittest.TestCase):
+    def setUp(self):
+        from plataforma import formas
+        self.F=formas
+        self.c=formas.normalize({'ativo':True,'origem':'capsule','destino':'dropper','uso_novo':'Use one dropper daily.'})
+
+    def test_negated_and_competitor_forms_are_kept(self):
+        for text in ("No pill, nothing.","I never trusted those blue pills.","No more pills for me.","Nunca mais tomei comprimido."):
+            new,notes=self.F.adapt(text,self.c)
+            self.assertEqual(new,text)
+            self.assertIn(self.F.KEPT,notes)
+            self.assertFalse(self.F.pending(notes))
+
+    def test_product_form_still_swaps(self):
+        self.assertEqual(self.F.adapt("These capsules changed my life.",self.c)[0],"These droppers changed my life.")
+
+
+class FormaRevisadaTests(unittest.TestCase):
+    def test_explicit_review_confirms_unchanged_text(self):
+        from plataforma import trocas
+        row={'id':'a','original':'No pill.','base_novo':'No pill.','novo':'No pill.','forma_pendente':True}
+        self.assertFalse(trocas.form_ready(row,'No pill.'))
+        row['forma_revisada_texto']='No pill.'
+        self.assertTrue(trocas.form_ready(row,'No pill.'))

@@ -1,5 +1,13 @@
 # Notas de versão
 
+## 3.19.0
+
+- Modo de uso: frases que negam a forma antiga ("No pill, nothing.", "nunca mais tomar comprimido") ou que falam de outro produto ("those blue pills", "sleeping pills", "tried every pill") ficam como estão, com o aviso "Mantida", em vez de virar a forma nova.
+- "Revisei a frase e confirmo a adaptação" agora libera a frase mesmo quando você decide manter o texto original.
+- Nova aba **3.0 Conferir speakers** em Falas: uma tabela só com as frases de speaker a conferir, com o trecho original, a frase nova, a sugestão de voz e o botão Confirmar lado a lado. "Aceitar as sugestões" confirma todas de uma vez.
+- Lista de falas, vozes e conferência de speakers podem ser redimensionadas (puxe o canto para baixo ou para o lado) e o conteúdo se ajusta à largura sem quebrar.
+- Preços e kits são detectados ao abrir o projeto. Numa demanda do Squad, quando os kits e preços da VSL batem com a tabela da task, as frases com os valores novos já são geradas automaticamente.
+
 ## 3.18.0
 
 - Conectar ao Squad ganhou uma tela de entrada com o mesmo peso da tela de login do app: marca, o que a integração faz e o botão em degradê do Squad.
