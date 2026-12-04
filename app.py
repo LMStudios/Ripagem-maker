@@ -990,6 +990,9 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
     except Exception as e:  # noqa: BLE001
         set_state(jid, status="error", step=str(e), pct=100)
     finally:
+        if (prod or {}).get("squad"):
+            from plataforma import squad as SQ
+            SQ.preparation_ended(prod["squad"])
         for f in (src, src.with_suffix(".work.wav"), src.with_suffix(".transcricao.mp3")):
             try:
                 f.unlink()

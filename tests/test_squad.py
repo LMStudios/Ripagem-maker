@@ -300,9 +300,21 @@ class SquadProjectTests(Base):
         [row] = SQ.pending()['itens']
         self.assertEqual((row['estado'], row['arquivo']), ('pronto', 'vsl.mp4'))
 
+        # Transcrição que falha depois de criar a pasta: "em preparação" só enquanto ela roda.
+        failed = SQ.STORAGE.current('fatiador') / 'Falhou'
+        failed.mkdir(parents=True)
+        PROJ.create_meta(failed, 'Velho', 'Erehoney')
+        SQ.link_project(failed, t['id'])
+        self.assertEqual(SQ.project_of(t['id']), {'pasta': 'Falhou', 'pronto': False})
+        self.assertEqual(SQ.pending(), {'itens': []})
+        SQ.preparation_ended(t['id'].upper())
+        self.assertIsNone(SQ.project_of(t['id']))
+        self.assertEqual(SQ.pending()['itens'][0]['estado'], 'pronto')
+
         # A transcrição cria o projeto e liga à task: nome da demanda e selo Squad.
         out = self.project()
         SQ.link_project(out, t['id'])
+        SQ.preparation_ended(t['id'])
         self.assertEqual(SQ.pending(), {'itens': []})
         self.assertEqual(SQ.project_of(t['id']), {'pasta': out.name, 'pronto': True})
         self.assertEqual(SQ.material_state(t)['projeto'], {'pasta': out.name, 'pronto': True})
@@ -365,6 +377,7 @@ class SquadTranscriptionTests(Base):
         self.assertEqual((row['nome'], row['squad']['tipo']), ('VSL 55 - GLYCOWISE', 'Otimização'))
         self.assertEqual(SQ.project_of(t['id']), {'pasta': out.name, 'pronto': True})
         self.assertEqual(SQ.load_setup(t['id'])['projeto'], out.name)
+        self.assertNotIn(t['id'], SQ.PREPARING)
 
 
 class QuietHandler(SimpleHTTPRequestHandler):

@@ -732,14 +732,10 @@ def project_of(task_id, index=None):
     index = _project_index() if index is None else index
     if task_id in index:
         return {'pasta': index[task_id].name, 'pronto': True}
-    name = (load_setup(task_id) or {}).get('projeto')
-    if isinstance(name, str) and name and Path(name).name == name:
-        # Criado agora há pouco: a transcrição ainda está em andamento.
-        for root in STORAGE.roots('fatiador'):
-            folder = root / name
-            if (PROJ.read_meta(folder).get('squad') or {}).get('task_id') == task_id:
-                return {'pasta': name, 'pronto': PROJ.is_project(folder)}
-    return None
+    # A pasta já existe, mas a transcrição que cria o projeto ainda está rodando. Se ela falhar
+    # (ou o app fechar no meio), a task volta a mostrar o material e os botões de começar.
+    name = PREPARING.get(task_id)
+    return {'pasta': name, 'pronto': False} if name else None
 
 
 def _active_download(task_id):
@@ -754,10 +750,21 @@ LINK_FIELDS = ('task_id', 'nome', 'funil', 'produto_novo', 'produto_antigo', 'ti
                'tabela', 'oferta', 'task_link')
 
 
+PREPARING = {}  # task -> pasta do projeto enquanto a transcrição que o cria está rodando
+
+
+def preparation_ended(task_id):
+    try:
+        PREPARING.pop(_uuid(task_id), None)
+    except SquadError:
+        pass
+
+
 def link_project(out, task_id):
     """Liga o projeto recém-criado à task: nome da demanda e o que foi combinado nela."""
     from . import projetos as PROJ
     task_id = _uuid(task_id)
+    PREPARING[task_id] = Path(out).name
     setup = load_setup(task_id) or {'task_id': task_id}
     changes = {'squad': {k: setup.get(k) for k in LINK_FIELDS}}
     if setup.get('nome'):

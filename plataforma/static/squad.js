@@ -64,9 +64,13 @@
     if (job) return `<div class="sq-mat" data-job="${job}"><div class="small mute" data-step>Preparando download…</div><div class="bar ind"><i></i></div><button class="btn sm ghost" data-cancel="${job}">Cancelar</button></div>`;
     if (t.status === 'a_iniciar') return `<div class="sq-mat sq-mat-quiet"><p class="small mute">Ao iniciar a edição, o projeto nasce com os dados desta task${m.link ? ' e o app pergunta se pode baixar a VSL' : ''}.</p></div>`;
     if (project) {
+      // Link da VSL corrigido no Squad depois do download: o projeto foi feito com a versão anterior.
+      const stale = project.pronto && m.baixado && m.desatualizado
+        ? `<p class="small warn-text">O link da VSL mudou no Squad depois do download: este projeto usa a versão anterior. Baixe a nova e comece outra ripagem se precisar.</p>
+          <div class="row"><button class="btn sm ghost" data-download="${t.id}">Baixar versão nova</button><a class="btn sm ghost" href="${fatiador({ squad: t.id, inicio: 'novo' })}">Nova ripagem desta task</a></div>` : '';
       return `<div class="sq-mat"><div class="row"><span class="chip ok">${project.pronto ? 'Projeto criado' : 'Projeto em preparação'}</span>
         <span class="small mute">${project.pronto ? 'Com o nome e a configuração desta task.' : 'A transcrição está em andamento.'}</span><span class="sp"></span>
-        ${project.pronto ? `<a class="btn sm pri" href="${fatiador({ trabalho: project.pasta })}">Abrir projeto →</a>` : ''}</div></div>`;
+        ${project.pronto ? `<a class="btn sm pri" href="${fatiador({ trabalho: project.pasta })}">Abrir projeto →</a>` : ''}</div>${stale}</div>`;
     }
     const error = failed[t.id] ? `<p class="small warn-text">${esc(failed[t.id])}</p>` : '';
     if (m.baixado) {
@@ -222,7 +226,7 @@
   };
 
   /* ------------------------------------------------------------------ Projetos recentes */
-  let pendingTimer = null;
+  let pendingTimer = null, pendingGen = 0;
   function pendingRow(i) {
     const loading = i.estado === 'baixando', pct = Math.round((i.pct || 0) * 100);
     return `<div class="sq-pend"><div class="sq-pend-main"><div><b>${esc(i.nome)}</b> <span class="chip sq-chip">Squad</span>${i.tipo_nome ? ` <span class="chip lead">${esc(i.tipo_nome)}</span>` : ''}</div>
@@ -231,11 +235,13 @@
       ${loading ? '<span class="chip run">Baixando material…</span>' : `<a class="btn sm pri" href="${fatiador({ squad: i.task_id, inicio: 'novo' })}">Começar ripagem →</a>`}</div>`;
   }
   async function pendingBox() {
+    // Só a chamada mais recente desenha e agenda a próxima: nunca há duas consultas em paralelo.
     clearTimeout(pendingTimer);
+    const gen = ++pendingGen;
     const heading = [...document.querySelectorAll('#view h2')].find(h => /projetos recentes/i.test(h.textContent));
     if (!heading) return;
     let d; try { d = await api('/api/squad/pendentes'); } catch (e) { return; }
-    if (!document.body.contains(heading)) return;
+    if (gen !== pendingGen || !document.body.contains(heading)) return;
     let box = document.getElementById('sq-pending');
     // "Nenhum projeto ainda" some enquanto houver demanda baixando ou pronta.
     const empty = heading.closest('section')?.querySelector('.empty');
@@ -247,6 +253,7 @@
       head.after(box);
     }
     box.innerHTML = d.itens.map(pendingRow).join('');
+    clearTimeout(pendingTimer);
     if (d.itens.some(i => i.estado === 'baixando')) pendingTimer = setTimeout(pendingBox, 1500);
   }
 

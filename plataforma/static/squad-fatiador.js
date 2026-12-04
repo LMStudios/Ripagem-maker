@@ -13,6 +13,24 @@
   const day = d => d ? String(d).split('-').reverse().slice(0, 2).join('/') : '';
   const pots = n => `${n} ${Number(n) === 1 ? 'pote' : 'potes'}`;
   let config = null, note = null, filledFor = null;
+  // A configuração vale só para o projeto desta task. Se o editor abrir ou começar outro na mesma
+  // página, o aviso some e nada mais é preenchido nem ligado à task.
+  let active = true, owner = isTask ? null : work, linkSent = false, observer = null, timer = null;
+  const openFolder = () => (typeof folder !== 'undefined' ? folder : '');
+  const mine = () => active && (!owner || openFolder() === owner);
+  function teardown() {
+    active = false;
+    observer?.disconnect(); clearInterval(timer);
+    note?.remove(); note = null;
+    delete window.RMSquadTask;
+  }
+  document.addEventListener('ripagem:transcription-job', () => { if (window.RMSquadTask) linkSent = true; });
+  document.addEventListener('ripagem:project-opened', () => {
+    if (!active) return;
+    if (isTask && !owner && linkSent) { owner = openFolder(); delete window.RMSquadTask; return; }  // projeto criado pela task
+    if (!owner || openFolder() !== owner) teardown();  // abriu outro projeto
+  });
+  document.addEventListener('ripagem:new-project-draft', () => { if (owner) teardown(); });
 
   /* ------------------------------------------------------------------ aviso da demanda */
   // Fica no topo da área de trabalho, visível em todas as etapas.
@@ -63,11 +81,13 @@
 
   /* ------------------------------------------------------------------ preços e kits (troca de potes) */
   function openPricesPanel() {
+    if (!mine()) return;
     const panel = byId('pcard')?.closest('details');
     if (panel && !panel.dataset.squadOpened) { panel.dataset.squadOpened = '1'; panel.open = true; }
   }
 
   function prefillPrices() {
+    if (!mine()) return;
     const table = config?.tabela, box = byId('pdet');
     // PD é o resultado de "Detectar preços e kits" da página.
     const detected = typeof PD !== 'undefined' ? PD : null;
@@ -111,7 +131,7 @@
   /* ------------------------------------------------------------------ otimização: solicitação de preços e kits */
   function prefillOffer() {
     const field = byId('offer-demand');
-    if (!field || !config?.oferta || field.dataset.squadTouched || field.value.trim()) return;
+    if (!mine() || !field || !config?.oferta || field.dataset.squadTouched || field.value.trim()) return;
     field.value = config.oferta;
     if (!field.dataset.squad) {
       field.dataset.squad = '1';
@@ -125,9 +145,9 @@
   }
 
   function watchPage() {
-    const observer = new MutationObserver(() => { if (config?.tabela) { openPricesPanel(); prefillPrices(); } prefillOffer(); });
+    observer = new MutationObserver(() => { if (config?.tabela) { openPricesPanel(); prefillPrices(); } prefillOffer(); });
     observer.observe(document.body, { childList: true, subtree: true });
-    if (config?.oferta) setInterval(prefillOffer, 1000);  // a página restaura o campo depois de criá-lo
+    if (config?.oferta) timer = setInterval(prefillOffer, 1000);  // a página restaura o campo depois de criá-lo
     if (config?.tabela) { openPricesPanel(); prefillPrices(); }
   }
 
@@ -140,24 +160,35 @@
   }
 
   async function fromTask() {
-    window.RMSquadTask = task;  // a transcrição liga o projeto novo a esta task
     note = document.createElement('section'); note.className = 'squad-fatiador';
     note.innerHTML = '<p class="sqf-status" role="status">Carregando a demanda do Squad…</p>';
     place(note);
     let info;
     try { info = await json(`/api/squad/task/${task}/projeto`); }
     catch (error) { note.innerHTML = `<p class="sqf-status">${esc(error.message)} <a href="/#/squad">Voltar às demandas do Squad</a></p>`; return; }
+    if (!active) return;
     config = info.config;
+    window.RMSquadTask = task;  // a transcrição liga o projeto novo a esta task
     fillProducts();
     watchPage();
     const project = info.projeto;
-    const existing = project?.pronto ? ` Esta task já tem um projeto: <a href="/fatiador?${new URLSearchParams({ trabalho: project.pasta })}">abrir o projeto</a>.` : '';
+    const open = project?.pronto ? `<a href="/fatiador?${new URLSearchParams({ trabalho: project.pasta })}">abrir o projeto</a>` : '';
+    const existing = open ? ` Esta task já tem um projeto: ${open}. Uma nova transcrição cria outro projeto para a mesma task.` : '';
     const offline = info.aviso ? ` <span class="warn-text">${esc(info.aviso)} Usei os dados guardados da task.</span>` : '';
     if (external || !info.material) {
       banner(`${info.material || external ? '' : 'A VSL desta task não foi baixada no app. '}Escolha a VSL que você baixou por fora: arraste o arquivo ou use Escolher arquivo. O projeto nasce com a configuração desta task.${existing}${offline}`);
       return;
     }
     const m = info.material;
+    if (open) {
+      // Já existe projeto: não escolhe a VSL sozinho, para não criar um segundo projeto sem querer.
+      banner(`Esta task já tem um projeto: ${open}. <button type="button" class="btn sm ghost" data-squad-again>Fazer outra ripagem desta task</button>${offline}`);
+      note.querySelector('[data-squad-again]').onclick = () => {
+        if (typeof pick === 'function' && pick({ name: m.arquivo, size: m.tamanho, squadTask: task }))
+          banner(`VSL da task selecionada: ${esc(m.arquivo)}. A nova transcrição cria outro projeto para esta task.`);
+      };
+      return;
+    }
     if (typeof pick !== 'function' || !pick({ name: m.arquivo, size: m.tamanho, squadTask: task })) {
       banner(`Aguarde a tarefa atual terminar e abra a demanda de novo.${existing}`);
       return;
