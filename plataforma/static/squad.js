@@ -7,7 +7,6 @@
     iniciar: 'Iniciar edição', enviar_revisao: 'Enviar p/ revisão', concluir_alteracoes: 'Concluí as alterações',
     subir_vturb: 'Subir no VTURB', corrigir_previsao: 'Corrigir previsão'
   };
-  const STATUS_CHIP = { a_iniciar: '', em_edicao: 'run', disponivel_revisao: 'run', em_revisao: 'warn', revisado: 'ok', em_ajustes: 'err' };
   const downloads = {};  // task id -> job id em andamento
   let data = null, filter = 'hoje', timer = null;
 
@@ -71,7 +70,7 @@
     ].filter(Boolean).join('');
     const links = [link(t.vsl_link, 'VSL'), link(t.task_link, 'Task'), link(t.frame_link, 'Frame.io'), link(t.drive_link, 'Drive')].filter(Boolean).join(' · ');
     return `<article class="card sq-card" data-task="${t.id}">
-      <div class="row sq-top"><h3>${esc(t.name)}</h3><span class="sp"></span>${late}${t.tipo_nome ? `<span class="chip lead">${esc(t.tipo_nome)}</span>` : ''}<span class="chip ${STATUS_CHIP[t.status] || ''}">${esc(t.status_nome)}</span></div>
+      <div class="row sq-top"><h3>${esc(t.name)}</h3><span class="sp"></span>${late}${t.tipo_nome ? `<span class="chip lead">${esc(t.tipo_nome)}</span>` : ''}<span class="chip sq-st" data-st="${esc(t.status)}">${esc(t.status_nome)}</span></div>
       ${info ? `<div class="sq-info small">${info}</div>` : ''}
       ${t.creation_obs ? `<p class="sq-obs small"><b>Obs do gestor:</b> ${esc(t.creation_obs)}</p>` : ''}
       ${t.status === 'em_ajustes' && t.review_note ? `<p class="sq-obs small"><b>Nota da revisão:</b> ${esc(t.review_note)}</p>` : ''}

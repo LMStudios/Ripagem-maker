@@ -46,3 +46,12 @@
 .sq-buttons{gap:8px}
 .squad-fatiador{margin:0 0 12px;padding:10px 14px;border-radius:var(--r);background:var(--acc-soft);border:1px solid var(--acc-line);font-size:13px}
 @media (max-width:640px){.sq-pitch{flex-wrap:wrap}.sq-pitch input[name=ptime]{flex:1 1 100%}}
+
+/* Status com as cores do Squad (STATUS_COLORS do site) */
+html body .chip.sq-st[data-st="a_iniciar"]{background:rgba(100,116,139,.15);border:1px solid rgba(100,116,139,.4);color:rgb(100,116,139)}
+html body .chip.sq-st[data-st="em_edicao"]{background:rgba(6,182,212,.15);border:1px solid rgba(6,182,212,.4);color:rgb(6,182,212)}
+html body .chip.sq-st[data-st="disponivel_revisao"]{background:rgba(59,130,246,.15);border:1px solid rgba(59,130,246,.4);color:rgb(59,130,246)}
+html body .chip.sq-st[data-st="em_revisao"]{background:rgba(245,158,11,.15);border:1px solid rgba(245,158,11,.4);color:rgb(245,158,11)}
+html body .chip.sq-st[data-st="revisado"]{background:rgba(139,92,246,.15);border:1px solid rgba(139,92,246,.4);color:rgb(139,92,246)}
+html body .chip.sq-st[data-st="em_ajustes"]{background:rgba(236,72,153,.15);border:1px solid rgba(236,72,153,.4);color:rgb(236,72,153)}
+html body .chip.sq-st{filter:brightness(1.25)}
