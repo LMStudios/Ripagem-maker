@@ -5,7 +5,7 @@
 .sp-head{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between}
 .sp-head h3{margin:0 0 4px}
 .sp-table{display:grid;gap:8px;margin-top:12px}
-.sp-row{display:grid;grid-template-columns:72px minmax(220px,1.2fr) minmax(200px,1fr) minmax(170px,220px);gap:12px;align-items:start;padding:12px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:12px}
+.sp-row{display:grid;grid-template-columns:72px minmax(240px,1.3fr) minmax(220px,1fr) minmax(180px,230px);gap:12px;align-items:start;padding:12px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:12px}
 .sp-num{display:flex;flex-direction:column;font-weight:700}
 .sp-text{margin:6px 0 0;overflow-wrap:anywhere}
 .sp-pick{display:flex;flex-direction:column;gap:8px}
@@ -18,3 +18,6 @@
 #flist textarea,#flist select,#flist audio,.sp-check audio{max-width:100%;width:100%;box-sizing:border-box}
 #flist textarea{resize:vertical;min-height:3.2em}
 .ux-workspace,.ux-workspace>*{min-width:0}
+.sp-label{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.04em;opacity:.7;margin-bottom:6px}
+.sp-compare{min-width:0}
+.sp-pick input{width:100%;box-sizing:border-box}

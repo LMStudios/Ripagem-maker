@@ -137,11 +137,24 @@ class PendingPlanTests(unittest.TestCase):
   row.update(forma_detectada=True,forma_pendente=True,novo='Just 2 drops per day.',base_novo='Just 2 drops per day.')
   T.write(T.plan_path(self.out),plan)
   before=T.plan_path(self.out).read_bytes()
+  # Aprovação em lote não libera texto com a instrução original.
   with self.assertRaisesRegex(ValueError,'modo de uso original'):
-   T.save(self.out,[{'id':row['id'],'forma_confirmada':True,'novo':' Just 2 drops per day. '}])
+   T.save(self.out,[{'id':row['id'],'forma_confirmada':True,'forma_texto_esperado':'Just 2 drops per day.'}])
   self.assertEqual(T.plan_path(self.out).read_bytes(),before)
-  updated=T.save(self.out,[{'id':row['id'],'forma_confirmada':True,'novo':'It comes in capsule form.'}])
+  # "Revisei a frase e confirmo" na própria frase é decisão do editor, mesmo sem mudar o texto.
+  updated=T.save(self.out,[{'id':row['id'],'forma_confirmada':True}])
   self.assertTrue(updated['itens'][0]['forma_confirmada'])
+  self.assertTrue(T.load(self.out)['itens'][0]['forma_confirmada'])
+
+ def test_discard_form_suggestion_restores_text(self):
+  plan=T.load(self.out);row=plan['itens'][0]
+  row.update(forma_detectada=True,forma_pendente=True,novo='No drop, nothing.',base_novo='No drop, nothing.',forma_sem_adaptacao='No pill, nothing.')
+  T.write(T.plan_path(self.out),plan)
+  item=T.save(self.out,[{'id':row['id'],'forma_descartada':True}])['itens'][0]
+  self.assertEqual(item['novo'],'No pill, nothing.');self.assertTrue(item['forma_confirmada'])
+  self.assertTrue(T.load(self.out)['itens'][0]['forma_confirmada'])
+  item=T.save(self.out,[{'id':row['id'],'forma_descartada':False}])['itens'][0]
+  self.assertEqual(item['novo'],'No drop, nothing.');self.assertFalse(item['forma_confirmada'])
 
 
 class FormaMantidaTests(unittest.TestCase):

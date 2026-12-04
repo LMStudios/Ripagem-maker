@@ -1,5 +1,14 @@
 # Notas de versão
 
+## 3.19.1
+
+- "Revisei a frase e confirmo a adaptação" na própria frase agora sempre libera, mesmo mantendo o texto (a aprovação em lote continua exigindo a adaptação pronta).
+- Novo "Descartar sugestão · manter a forma original": volta a frase ao texto sem a troca de forma (só com o nome novo) e libera a geração. Dá para reconsiderar depois.
+- Conferir speakers: cada linha mostra o trecho original e, ao lado, a amostra da voz do speaker escolhido para comparar; trocar o speaker na lista troca a amostra. Nova opção "Nenhum destes · novo speaker…" cria um speaker novo para a frase. Quando o trecho original não estiver pronto, o botão "Preparar trecho original" gera na hora.
+- Relatório: é enviado assim que o XML de entrega é gerado, sem depender de salvar a cópia.
+- Windows: ffmpeg, OCR e os demais processos de preparo (como a preparação de takes) não abrem mais janelas de console; o andamento aparece só no app.
+- Salvar uma cópia no Windows: se o arquivo de destino estiver aberto, no OneDrive ou em outro disco, a cópia é feita por cima em vez de falhar.
+
 ## 3.19.0
 
 - Modo de uso: frases que negam a forma antiga ("No pill, nothing.", "nunca mais tomar comprimido") ou que falam de outro produto ("those blue pills", "sleeping pills", "tried every pill") ficam como estão, com o aviso "Mantida", em vez de virar a forma nova.

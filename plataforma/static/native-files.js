@@ -34,6 +34,20 @@
   document.dispatchEvent(new CustomEvent('ripagem:studio-saved',{detail:{folder:project,summary}}));
   return summary;
  }
+ // Relatório: assim que o XML de entrega aparece pronto, o tempo é encerrado e o relatório é enviado,
+ // sem depender de salvar a cópia (que pode falhar ou ser feita depois).
+ const reported=new Set();
+ function reportGenerated(root){
+  (root.querySelectorAll?root.querySelectorAll('a[data-studio-xml]'):[]).forEach(a=>{
+   const xml=a.dataset.studioXml;let address;try{address=new URL(a.href,location.href);}catch{return;}
+   if(!xml||address.origin!==location.origin||!address.pathname.startsWith('/files/'))return;
+   const project=decodeURIComponent(address.pathname.split('/')[2]||''),key=project+'|'+xml;
+   if(!project||reported.has(key))return;reported.add(key);
+   finishStudio(project,xml).catch(()=>reported.delete(key));
+  });
+ }
+ new MutationObserver(records=>{for(const r of records)for(const n of r.addedNodes||[])if(n.nodeType===1)reportGenerated(n.matches?.('a[data-studio-xml]')?n.parentElement||n:n);}).observe(document.documentElement,{childList:true,subtree:true});
+ reportGenerated(document);
  document.addEventListener('click',async e=>{
   const a=e.target.closest('a');if(!a||!a.href)return;
   const address=new URL(a.href,location.href);

@@ -132,7 +132,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
             key=digest([p['start'],p['end'],p['text'],p['origem']]);prior=old.get(key,{})
             speaker,pending_speaker,speaker_notice=E.speaker_info(p,raw)
             row={'id':key,'inicio_ms':p['start'],'fim_ms':p['end'],'original':p['text'],'novo':p.get('novo') or p['text'],'speaker':speaker,'speaker_pendente':pending_speaker,'speaker_aviso':speaker_notice,'origem':p['origem'],'aprovado':False}
-            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','forma_revisada_texto','mencao_descartada') if k in prior})
+            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','forma_revisada_texto','forma_descartada','mencao_descartada') if k in prior})
             if p.get('mencoes_revisar'):
                 row['mencoes_revisar']=p['mencoes_revisar']
                 if p.get('novo_sem_sugestoes') and p.get('novo')==p.get('novo_com_sugestoes'):
@@ -143,6 +143,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
             row['original_audio']=prior.get('original_audio') or p.get('file')
             if p.get('forma_detectada'):
                 row.update(forma_detectada=True,forma_avisos=p.get('forma_avisos',[]),forma_pendente=p.get('forma_pendente',False))
+                if p.get('forma_sem_adaptacao'):row['forma_sem_adaptacao']=p['forma_sem_adaptacao']
                 if previous.get('forma')!=form:row['forma_confirmada']=False
                 elif prior.get('forma_ia_aplicada') and prior.get('base_novo')==row['base_novo']:
                     row.update(forma_ia_aplicada=True,forma_pendente=True,forma_avisos=prior.get('forma_avisos',[]))
@@ -190,9 +191,17 @@ def save(out,updates):
                 row['mencao_descartada']=False
             if not new or len(new)>8000:raise ValueError('Cada frase nova precisa ter entre 1 e 8000 caracteres.')
             if speaker not in plan['speakers']:raise ValueError('Speaker não identificado nesta transcrição.')
-            if new!=row['novo']:row['forma_confirmada']=False
+            if 'forma_descartada' in change and (row.get('forma_detectada') or row.get('forma_pendente')):
+                # Descartar a sugestão volta ao texto sem a adaptação de forma (só a troca do nome) e libera a frase.
+                if change['forma_descartada'] is True:
+                    new=str(row.get('forma_sem_adaptacao') or row['original']).strip()
+                    row.update(forma_descartada=True,forma_revisada_texto=new,forma_confirmada=True)
+                else:
+                    row.update(forma_descartada=False,forma_confirmada=False);row.pop('forma_revisada_texto',None);new=row.get('base_novo') or new
+            if new!=row['novo'] and not change.get('forma_descartada'):row['forma_confirmada']=False
             if change.get('forma_confirmada') is True:
-                if change.get('forma_revisada') is True:row['forma_revisada_texto']=new
+                # Confirmação de uma frase só (sem texto esperado, que é o lote) é revisão explícita do editor.
+                if change.get('forma_revisada') is True or 'forma_texto_esperado' not in change:row['forma_revisada_texto']=new
                 if not form_ready(row,new):
                     raise ValueError('Ainda há modo de uso original na fala. Adapte o texto antes de aprovar.')
                 row['forma_confirmada']=True

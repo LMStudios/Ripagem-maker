@@ -7,6 +7,7 @@
  const panel=document.createElement('section');panel.className='card sp-check';panel.id='speaker-check';panel.hidden=true;nav.after(panel);
  const pending=()=>(U.plan?.itens||[]).filter(r=>r.speaker==='A_CONFIRMAR'||r.speaker_pendente);
  let open=false,busy=false;
+ const sample=s=>{const a=U.plan?.samples?.[s];return a?.arquivo?`<b>Speaker ${esc(s)}</b><span data-audio-placeholder="${url(a.arquivo)}"></span>`:`<p class="meta">Speaker ${esc(s)} ainda sem amostra. Prepare as amostras em 3.2 para comparar.</p>`;};
  async function save(items,status){
   if(busy||U.busy)return;busy=true;status.textContent='Salvando…';
   try{if(U.flushDraft&&await U.flushDraft()===false)throw Error('Não foi possível salvar os textos.');await U.save();U.acceptPlan(await U.call('salvar',{itens:items}));status.textContent='';}
@@ -20,10 +21,22 @@
   const speakers=(U.plan?.speakers||[]).filter(s=>s!=='A_CONFIRMAR');
   const suggested=rows.filter(r=>r.speaker_sugerido&&speakers.includes(r.speaker_sugerido));
   panel.innerHTML=`<div class="sp-head"><div><h3>Conferir speakers</h3><p class="meta">Ouça o trecho original de cada frase e confirme quem fala. ${rows.length?rows.length+' frase(s) a conferir.':'Nenhum speaker pendente.'}</p></div>${suggested.length?`<button type="button" data-sp-all>Aceitar as ${suggested.length} sugestões</button>`:''}</div><p class="meta" data-sp-status role="status"></p>`+
-   (rows.length?`<div class="sp-table" role="table">${rows.map(r=>{const n=all.indexOf(r)+1;return `<div class="sp-row" role="row" data-sp-row="${esc(r.id)}"><div class="sp-num">#${n}<span class="meta">${fmt(r.inicio_ms)}–${fmt(r.fim_ms)}</span></div><div class="sp-audio">${r.original_audio?`<span data-audio-placeholder="${url(r.original_audio)}"></span>`:'<span class="meta">Sem trecho original preparado.</span>'}<p class="sp-text"><b>Original:</b> ${esc(r.original)}</p></div><div class="sp-new"><p class="sp-text"><b>Frase nova:</b> ${esc(r.novo)}</p>${r.speaker_aviso?`<p class="meta">${esc(r.speaker_aviso)}</p>`:''}</div><div class="sp-pick"><label>Speaker<select data-sp-speaker>${r.speaker==='A_CONFIRMAR'?'<option value="A_CONFIRMAR" selected>Escolha…</option>':''}${speakers.map(s=>`<option value="${esc(s)}" ${s===r.speaker?'selected':''}>Speaker ${esc(s)}${s===r.speaker_sugerido?' · sugerido':''}</option>`).join('')}</select></label><button type="button" data-sp-ok>Confirmar</button></div></div>`;}).join('')}</div>`:'');
+   (rows.length?`<div class="sp-table" role="table">${rows.map(r=>{const n=all.indexOf(r)+1,current=r.speaker==='A_CONFIRMAR'?(r.speaker_sugerido||speakers[0]):r.speaker;return `<div class="sp-row" role="row" data-sp-row="${esc(r.id)}"><div class="sp-num">#${n}<span class="meta">${fmt(r.inicio_ms)}–${fmt(r.fim_ms)}</span></div><div class="sp-audio"><span class="sp-label">Trecho original</span>${r.original_audio?`<span data-audio-placeholder="${url(r.original_audio)}"></span>`:`<button type="button" class="ghost" data-sp-prepare>Preparar trecho original</button>`}<p class="sp-text"><b>Original:</b> ${esc(r.original)}</p><p class="sp-text meta"><b>Frase nova:</b> ${esc(r.novo)}</p></div><div class="sp-compare"><span class="sp-label">Compare com a voz de</span><div data-sp-sample>${sample(current)}</div>${r.speaker_aviso?`<p class="meta">${esc(r.speaker_aviso)}</p>`:''}</div><div class="sp-pick"><label>Quem fala neste trecho<select data-sp-speaker>${r.speaker==='A_CONFIRMAR'&&!r.speaker_sugerido?'<option value="A_CONFIRMAR" selected>Escolha…</option>':''}${speakers.map(s=>`<option value="${esc(s)}" ${s===current?'selected':''}>Speaker ${esc(s)}${s===r.speaker_sugerido?' · sugerido':s===r.speaker?' · atual':''}</option>`).join('')}<option value="__novo">Nenhum destes · novo speaker…</option></select></label><input data-sp-new placeholder="Nome do novo speaker, ex.: DEPO_01" maxlength="40" hidden><button type="button" data-sp-ok>Confirmar</button></div></div>`;}).join('')}</div>`:'');
   const status=panel.querySelector('[data-sp-status]');
   panel.querySelector('[data-sp-all]')?.addEventListener('click',()=>save(suggested.map(r=>({id:r.id,speaker:r.speaker_sugerido,confirmar_speaker:true})),status));
-  panel.querySelectorAll('[data-sp-row]').forEach(line=>line.querySelector('[data-sp-ok]').onclick=()=>{const speaker=line.querySelector('[data-sp-speaker]').value;if(speaker==='A_CONFIRMAR'){status.textContent='Escolha o speaker da frase.';return;}save([{id:line.dataset.spRow,speaker,confirmar_speaker:true}],status);});
+  panel.querySelectorAll('[data-sp-row]').forEach(line=>{
+   const id=line.dataset.spRow,pick=line.querySelector('[data-sp-speaker]'),name=line.querySelector('[data-sp-new]');
+   pick.onchange=()=>{name.hidden=pick.value!=='__novo';line.querySelector('[data-sp-sample]').innerHTML=pick.value==='__novo'?'<p class="meta">Um speaker novo ganha a própria amostra, preparada a partir das frases dele em 3.2.</p>':sample(pick.value);if(!name.hidden)name.focus();};
+   line.querySelector('[data-sp-prepare]')?.addEventListener('click',async e=>{e.target.disabled=true;e.target.textContent='Preparando…';try{await U.startJob(await U.call('original',{id}));}catch(err){status.textContent=err.message;e.target.disabled=false;e.target.textContent='Preparar trecho original';}});
+   line.querySelector('[data-sp-ok]').onclick=async()=>{
+    const speaker=pick.value;if(speaker==='A_CONFIRMAR'){status.textContent='Escolha o speaker da frase.';return;}
+    if(speaker!=='__novo')return save([{id,speaker,confirmar_speaker:true}],status);
+    const value=name.value.trim();if(!/^[\w -]{1,40}$/.test(value)){status.textContent='Dê um nome ao novo speaker (letras, números, espaço, - ou _).';name.focus();return;}
+    if(busy||U.busy)return;busy=true;status.textContent='Criando speaker '+value+'…';
+    try{if(U.flushDraft&&await U.flushDraft()===false)throw Error('Não foi possível salvar os textos.');await U.save();U.acceptPlan(await U.call('speaker-confirmar',{ids:[id],speaker:value}));status.textContent='';}
+    catch(e){status.textContent=e.message;}finally{busy=false;render();}
+   };
+  });
  }
  button.onclick=()=>{open=!open;render();if(open)panel.scrollIntoView({block:'start',behavior:'smooth'});};
  ['speech-texts','speech-generate','speech-listen'].forEach(id=>$(id)?.addEventListener('click',()=>{if(open){open=false;render();}}));

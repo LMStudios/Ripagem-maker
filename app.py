@@ -13,6 +13,7 @@ Uso:  python3 app.py        (abre http://localhost:8765 no navegador)
 Requisitos: python3 + requests + ffmpeg/ffprobe no PATH.
 A chave fica em .env ao lado deste arquivo:  ASSEMBLYAI_API_KEY=...
 """
+import plataforma.sem_janela  # noqa: F401  (Windows: sem janelas de console externas)
 import json
 import math
 import os

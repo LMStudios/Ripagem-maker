@@ -286,6 +286,7 @@ def augment(phrases,raw,config,old_names,new_name):
         rows.sort(key=lambda r:r['start'])
     for row in rows:
         if row.get('forma_detectada') or match(row.get('novo') or row['text'],config):
+            row['forma_sem_adaptacao']=row.get('novo') or row['text']
             row['novo'],row['forma_avisos']=adapt(row.get('novo') or row['text'],config);row['forma_detectada']=True
             if row.pop('forma_contexto_isolado',False) and not row['forma_avisos']:row['forma_avisos']=[PENDING]
             row['forma_pendente']=pending(row['forma_avisos'])
