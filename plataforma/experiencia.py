@@ -52,13 +52,22 @@ def cached_pitch(out):
             report=V.analyze(words,[]);cache={'assinatura':signature,'pitch':report['pitch'],'candidatos':report['candidatos_pitch']};plan['pitch_transcricao']=cache;T.write(T.plan_path(out),plan)
     return cache
 
+def first_price(cache):
+    """Pitch = primeiro valor citado na fala (costuma ser o preço de $49), com ou sem contexto de 6 potes."""
+    cache=cache or {}
+    rows=[c for c in cache.get('candidatos') or [] if isinstance(c,dict) and isinstance(c.get('tempo'),(int,float)) and not isinstance(c.get('tempo'),bool)]
+    if rows:return min(rows,key=lambda c:c['tempo'])
+    return cache.get('pitch')
+
 def mapped_pitch(plan,out):
     from . import montagem as MT,fechamento as F
-    found=(plan.get('pitch_transcricao') or {}).get('pitch')
+    found=first_price(plan.get('pitch_transcricao'))
     if not found:return None
+    original=found['tempo']
     rows=sorted([r for r in plan['itens'] if r.get('aprovado') and r.get('audio',{}).get('fit')],key=lambda r:r['inicio_ms'])
-    if any(not (Path(out)/r['audio']['fit']).is_file() for r in rows):return dict(found,confirmar=True)
-    # Dentro de uma fala regravada não há alinhamento palavra a palavra: pedir confirmação.
-    if any(r['inicio_ms']<=found['tempo']*1000<r['fim_ms'] for r in rows):return dict(found,confirmar=True)
-    changes=MT.edits(out,rows,{'fps':plan['fps']});cuts=F.windows(changes,plan['fps']);frame=MT.shift(round(found['tempo']*plan['fps']),changes)
-    return dict(found,tempo=F.position(frame,cuts)/plan['fps'],confirmar=False)
+    if any(not (Path(out)/r['audio']['fit']).is_file() for r in rows):return dict(found,original=original,confirmar=True,aproximado=False)
+    changes=MT.edits(out,rows,{'fps':plan['fps']});cuts=F.windows(changes,plan['fps'])
+    # Dentro de uma fala regravada não há alinhamento palavra a palavra: usa o início dessa fala e pede conferência.
+    inside=next((r for r in rows if r['inicio_ms']<=original*1000<r['fim_ms']),None)
+    frame=MT.shift(round((inside['inicio_ms']/1000 if inside else original)*plan['fps']),changes)
+    return dict(found,original=original,tempo=F.position(frame,cuts)/plan['fps'],confirmar=bool(inside),aproximado=bool(inside))

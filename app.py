@@ -866,12 +866,25 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         terms = list({t.casefold(): t for t in reversed(terms[:20]) if 3 <= len(t) <= 50}.values())
         raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms) if terms else transcribe(jid, asr_src, lang, speakers)
         d = RECORTE.restore_times(raw, selection)
+        detectado = None
+        if prod is not None and not prod.get("otimizacao") and not prod.get("product"):
+            # Identifica o produto antes de criar a pasta: o projeto se chama [produto identificado] → [produto novo].
+            set_state(jid, step="Identificando o produto original…", pct=62)
+            detectado = detect_product(d)
+            ambiguous = detectado and any(
+                candidate['mencoes'] * 3 >= detectado['mencoes'] * 2 for candidate in detectado['alternativas']
+            )
+            if detectado and prod.get('automatico') and ambiguous:
+                detectado['confirmar'] = True
+            if detectado and not detectado.get('confirmar'):
+                prod = {**prod, "product": detectado["product"], "aliases": detectado["aliases"]}
         from plataforma import projetos as PROJ
-        project_name = ((prod or {}).get('projeto') or Path(orig_name).stem).strip()
-        product_name = (prod or {}).get('novo') or (prod or {}).get('product') or ''
-        out = STORAGE.current("fatiador") / PROJ.folder_name(project_name, product_name)
+        original_product, new_product = (prod or {}).get('product', ''), (prod or {}).get('novo', '')
+        out = STORAGE.current("fatiador") / PROJ.folder_name(original_product, new_product)
+        if out.exists():
+            out = out.with_name(out.name + '_' + uuid.uuid4().hex[:4])
         out.mkdir(parents=True)
-        PROJ.create_meta(out, project_name, (prod or {}).get('product', ''), (prod or {}).get('novo', ''))
+        PROJ.create_meta(out, original_product, new_product)
         if prod and prod.get("otimizacao"):
             from plataforma import otimizacao as OT
             OT.prepare(out,prod["product"])
@@ -913,18 +926,8 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
             clips.append({"n": i, "speaker": u["speaker"], "start": u["start"], "end": u["end"],
                           "text": u["text"], "file": f"SPEAKER_{u['speaker']}/{name}"})
 
-        frases, resumo_f, detectado = None, None, None
+        frases, resumo_f = None, None
         shutil.move(str(src), str(out / f"_fonte{src.suffix}"))
-        if prod is not None and not prod.get("otimizacao") and not prod.get("product"):
-            set_state(jid, step="Identificando o produto original…", pct=93)
-            detectado = detect_product(d)
-            ambiguous = detectado and any(
-                candidate['mencoes'] * 3 >= detectado['mencoes'] * 2 for candidate in detectado['alternativas']
-            )
-            if detectado and prod.get('automatico') and ambiguous:
-                detectado['confirmar'] = True
-            if detectado and not detectado.get('confirmar'):
-                prod = {**prod, "product": detectado["product"], "aliases": detectado["aliases"]}
         if prod and prod.get("otimizacao"):
             frases=[]
             resumo_f="Otimização de preços e kits: informe os valores novos na etapa Falas. Menções ao produto não foram buscadas."
@@ -1368,7 +1371,7 @@ class H(BaseHTTPRequestHandler):
         pad = int(self.headers.get("X-Pad-Ms", "120") or 120)
         min_ms = int(self.headers.get("X-Min-Ms", "300") or 300)
         max_ms = int(float(self.headers.get("X-Max-S", "0") or 0) * 1000)
-        prod = {"projeto": unquote(self.headers.get("X-Projeto", "")).strip()[:80], "product": unquote(self.headers.get("X-Product", "")).strip(),
+        prod = {"product": unquote(self.headers.get("X-Product", "")).strip(),
                 "aliases": unquote(self.headers.get("X-Aliases", "")),
                 "novo": unquote(self.headers.get("X-New-Product", "")).strip(),
                 "cut": self.headers.get("X-Cut-Phrases", "1") == "1", "auto_visual": self.headers.get("X-Auto-Visual", "1") != "0"}

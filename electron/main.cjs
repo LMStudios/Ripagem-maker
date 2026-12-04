@@ -100,6 +100,8 @@ function nativeBridge(){
   try{await pipeline(Readable.fromWeb(response.body),fs.createWriteStream(temporary,{flags:'wx'}));const size=(await fsp.stat(temporary)).size;const expected=response.headers.get('content-length');if(expected!==null&&size!==Number(expected))throw Error('Cópia incompleta. Tente novamente.');await fsp.rename(temporary,d.filePath);return {ok:true,arquivo:d.filePath,bytes:size};}finally{await fsp.rm(temporary,{force:true});}
  });
  wrap('files:open',async(file,reveal)=>{if(!path.isAbsolute(file))throw Error('Informe um caminho completo.');const info=await fsp.stat(file);if(!info.isDirectory()&&!info.isFile())throw Error('Caminho não é um arquivo ou pasta.');if(reveal)shell.showItemInFolder(file);else{const error=await shell.openPath(info.isDirectory()?file:path.dirname(file));if(error)throw Error(error);}return {ok:true,arquivo:file};});
+ // Só o cache HTTP do navegador interno: sessão, cookies e dados salvos ficam.
+ wrap('app:clear-cache',async()=>{const ses=win&&!win.isDestroyed()?win.webContents.session:require('electron').session.defaultSession;const before=await ses.getCacheSize();await ses.clearCache();return {ok:true,liberado_bytes:before};});
  wrap('app:logs',async()=>{const error=await shell.openPath(path.dirname(logFile));if(error)throw Error(error);return {ok:true};},true);
  wrap('app:restart-after-update',async()=>{
   const response=await fetch(origin+'/api/desktop/status',{signal:AbortSignal.timeout(2500)});
