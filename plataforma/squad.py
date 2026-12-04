@@ -8,6 +8,7 @@ estiver na etapa que o editor viu, para não sobrescrever uma mudança feita no 
 """
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 import os
@@ -30,6 +31,7 @@ PUBLIC_KEY = 'sb_publishable_lXHWGjhN7h2QnwbjwoLPsg_uWtKZk7E'
 TIMEOUT = (5, 15)
 BRT = timezone(timedelta(hours=-3))
 FOLDER = 'Demandas do Squad'
+SETUP = 'squad.json'  # o que foi combinado na task, guardado ao iniciar a edição
 
 STATUS_LABELS = {
     'a_iniciar': 'A iniciar', 'em_edicao': 'Em edição', 'disponivel_revisao': 'Disponível p/ revisão',
@@ -325,6 +327,7 @@ def demands():
     tasks = [t for t in rows or [] if isinstance(t, dict) and _is_mine(t, user['id']) and t.get('status') in EDITOR_STATUSES]
     names = _people(token, [p for t in tasks for p in _editor_ids(t) + [t.get('copy_id')]])
     today = datetime.now(BRT).date().isoformat()
+    index = _project_index()
     result = []
     for task in sorted(tasks, key=_sort_key):
         view = dict(task)
@@ -333,7 +336,7 @@ def demands():
         view['editores'] = [names.get(i, '') for i in _editor_ids(task)]
         view['copy'] = names.get(task.get('copy_id') or '', '')
         view['acoes'] = actions(task, user)
-        view['material'] = material_state(task)
+        view['material'] = material_state(task, index)
         view['hoje'] = task.get('date') == today or task.get('deadline') == today
         view['atrasada'] = bool(task.get('deadline')) and task['deadline'] < today
         result.append(view)
@@ -476,6 +479,12 @@ def perform(task_id, action, data, expected_status):
                    prefer='return=representation')
     if not rows:
         raise SquadError('Esta task mudou no Squad enquanto você preenchia. Atualize a lista e confira.', 409)
+    if action == 'iniciar':
+        # A task virou trabalho: guarda o que foi combinado para o projeto nascer configurado.
+        try:
+            save_setup(task)
+        except OSError:
+            pass
     return {'ok': True, 'status': rows[0].get('status'), 'status_nome': STATUS_LABELS.get(rows[0].get('status'), '')}
 
 
@@ -503,14 +512,23 @@ def material_url(task):
     return link if HTTP_URL.fullmatch(link) else ''
 
 
-def material_state(task):
+def _source_name(url):
+    host = (urlparse(url).hostname or '').lower()
+    if host.endswith('drive.google.com') or host.endswith('docs.google.com'):
+        return 'Google Drive'
+    return ('CDN · ' + host) if host else ''
+
+
+def material_state(task, index=None):
     url = material_url(task)
     meta = _meta(task['id'])
+    extra = {'projeto': project_of(task['id'], index), 'baixando': _active_download(task['id']),
+             'origem': _source_name(url) if url else ''}
     if meta:
-        return {'baixado': True, 'arquivo': meta['arquivo'], 'tamanho': meta.get('tamanho'),
-                'desatualizado': bool(url) and meta.get('url') != url, 'link': url}
-    return {'baixado': False, 'link': url,
-            'aviso': '' if url else 'A task não tem link da VSL. Peça ao gestor para preencher o link no Squad.'}
+        return extra | {'baixado': True, 'arquivo': meta['arquivo'], 'tamanho': meta.get('tamanho'),
+                        'desatualizado': bool(url) and meta.get('url') != url, 'link': url}
+    return extra | {'baixado': False, 'link': url,
+                    'aviso': '' if url else 'A task não tem link da VSL. Peça ao gestor para preencher o link no Squad.'}
 
 
 def _file_name(task, url):
@@ -528,14 +546,20 @@ def _download(job, task_id, url, name, task_name):
     folder.mkdir(parents=True, exist_ok=True)
     partial = folder / ('.baixando' + Path(name).suffix)
     try:
-        D.fetch_to(job, url, partial, 'VSL da task')
+        try:
+            D.fetch_to(job, url, partial, 'VSL da task')
+        except requests.HTTPError as error:
+            code = error.response.status_code if error.response is not None else ''
+            raise ValueError(f'O link da VSL respondeu com erro {code}. Confira se o link da task no Squad ainda abre o vídeo.') from None
+        except requests.RequestException:
+            raise ValueError('Não foi possível baixar a VSL: o endereço do link não respondeu. Confira a internet e o link da task no Squad.') from None
         job.step = 'Conferindo o arquivo baixado'
         info = M.probe(partial)
         if not info.get('duracao'):
             raise ValueError('O arquivo baixado não é um vídeo ou áudio válido. Confira o link da VSL no Squad.')
         target = folder / name
         for old in folder.iterdir():
-            if old.is_file() and old != partial and old.name != 'material.json':
+            if old.is_file() and old != partial and old.name not in ('material.json', SETUP):
                 old.unlink(missing_ok=True)
         partial.replace(target)
         meta = {'task_id': task_id, 'task': task_name, 'url': url, 'arquivo': name, 'tamanho': target.stat().st_size,
@@ -558,6 +582,7 @@ def download(task_id):
         raise SquadError('A task não tem link da VSL. Peça ao gestor para preencher o link no Squad.')
     from . import demandas as D
     D.check_url(url)
+    save_setup(task)
     return M.submit('squad_material', 'Material do Squad: ' + (task.get('name') or 'VSL'), _download, 'download',
                     dedupe_key=task['id'], task_id=task['id'], url=url, name=_file_name(task, url),
                     task_name=task.get('name') or '').to_dict()
@@ -582,3 +607,224 @@ def copy_material(task_id, destination):
     except OSError:
         shutil.copy2(source, destination)
     return source.name
+
+
+# ------------------------------------------------------------------ projeto pré-configurado
+
+def _uuid(task_id):
+    try:
+        return str(UUID(str(task_id)))
+    except ValueError:
+        raise SquadError('Task inválida.') from None
+
+
+def _task_dirs(task_id):
+    return [root / FOLDER / task_id for root in STORAGE.roots('ferramentas')]
+
+
+def load_setup(task_id):
+    """Configuração guardada da task (leitura local; não precisa do Squad on-line)."""
+    task_id = _uuid(task_id)
+    for folder in _task_dirs(task_id):
+        try:
+            data = json.loads((folder / SETUP).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get('task_id') == task_id:
+            return data
+    return None
+
+
+def _write_setup(task_id, data):
+    task_id = _uuid(task_id)
+    # Fica junto do material, se ele já foi baixado em outra pasta de armazenamento.
+    folder = next((f for f in _task_dirs(task_id) if (f / 'material.json').is_file() or (f / SETUP).is_file()),
+                  _folder(task_id))
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / (SETUP + '.tmp')
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    tmp.replace(folder / SETUP)
+    return data
+
+
+def _number(value):
+    text = format(value.normalize(), 'f')
+    return text
+
+
+def price_table(table):
+    """Tabela de preço da task (snapshot do Squad) com o total de cada kit."""
+    if not isinstance(table, dict):
+        return None
+    quantities, units = table.get('quantities'), table.get('unit_prices')
+    if not isinstance(quantities, list) or not isinstance(units, list) or not 1 <= len(quantities) <= 6 or len(quantities) != len(units):
+        return None
+    kits = []
+    for quantity, unit in zip(quantities, units):
+        try:
+            if isinstance(quantity, bool) or isinstance(unit, bool):
+                raise ValueError
+            quantity, unit = int(quantity), Decimal(str(unit))
+        except (TypeError, ValueError, InvalidOperation):
+            return None
+        if not 1 <= quantity <= 99 or not unit.is_finite() or unit <= 0:
+            return None
+        kits.append({'quantidade': quantity, 'unitario': _number(unit), 'total': _number(unit * quantity)})
+    return {'nome': str(table.get('name') or '').strip()[:60], 'kits': kits}
+
+
+def _product_case(name):
+    # "EREHONEY" vira "Erehoney"; nomes já escritos com maiúsculas e minúsculas ficam como estão.
+    return name.title() if name.isupper() else name
+
+
+def split_name(name):
+    """"FUNIL VSL 03 MOD - EREHONEY" → funil "FUNIL VSL 03 MOD" e produto novo "Erehoney"."""
+    name = re.sub(r'\s+', ' ', str(name or '')).strip()
+    parts = re.split(r'\s+[-–—]\s+', name)
+    if len(parts) < 2 or not parts[-1].strip():
+        return name, ''
+    return ' - '.join(parts[:-1]).strip(), _product_case(parts[-1].strip())[:80]
+
+
+def project_setup(task):
+    funnel, new_product = split_name(task.get('name'))
+    table = price_table(task.get('price_table'))
+    offer = ''
+    if table and len(table['kits']) == 3:
+        kits = table['kits']
+        offer = ('para ' + '/'.join(str(k['quantidade']) for k in kits) + ' (' + '/'.join(k['unitario'] for k in kits)
+                 + ' - ' + '/'.join(k['total'] for k in kits) + ')')
+    link = (task.get('task_link') or '').strip()
+    return {
+        'task_id': _uuid(task['id']), 'nome': re.sub(r'\s+', ' ', str(task.get('name') or '')).strip()[:160] or 'Demanda do Squad',
+        'funil': funnel[:160], 'produto_novo': new_product, 'produto_antigo': str(task.get('old_product_name') or '').strip()[:80],
+        'tipo': task.get('task_type') if task.get('task_type') in TASK_TYPES else None,
+        'tipo_nome': TASK_TYPES.get(task.get('task_type') or '', ''), 'prazo': task.get('deadline'),
+        'obs': str(task.get('creation_obs') or '').strip()[:2000], 'tabela': table, 'oferta': offer,
+        'task_link': link if HTTP_URL.fullmatch(link) else '',
+    }
+
+
+def save_setup(task):
+    """Guarda (ou atualiza) a configuração da task, mantendo o projeto já ligado a ela."""
+    previous = load_setup(task['id']) or {}
+    data = project_setup(task) | {'iniciada_em': previous.get('iniciada_em') or _now_iso(), 'atualizada_em': _now_iso()}
+    if previous.get('projeto'):
+        data['projeto'] = previous['projeto']
+    return _write_setup(task['id'], data)
+
+
+def _project_index():
+    from . import projetos as PROJ
+    index = {}
+    for folder in PROJ.all_projects():
+        link = PROJ.read_meta(folder).get('squad')
+        if isinstance(link, dict) and isinstance(link.get('task_id'), str):
+            index.setdefault(link['task_id'], folder)
+    return index
+
+
+def project_of(task_id, index=None):
+    """Projeto da Troca de potes ligado à task, se já existir."""
+    from . import projetos as PROJ
+    task_id = _uuid(task_id)
+    index = _project_index() if index is None else index
+    if task_id in index:
+        return {'pasta': index[task_id].name, 'pronto': True}
+    name = (load_setup(task_id) or {}).get('projeto')
+    if isinstance(name, str) and name and Path(name).name == name:
+        # Criado agora há pouco: a transcrição ainda está em andamento.
+        for root in STORAGE.roots('fatiador'):
+            folder = root / name
+            if (PROJ.read_meta(folder).get('squad') or {}).get('task_id') == task_id:
+                return {'pasta': name, 'pronto': PROJ.is_project(folder)}
+    return None
+
+
+def _active_download(task_id):
+    from . import ml_core as M
+    for job in list(M.JOBS.values()):
+        if job.kind == 'squad_material' and job.status in ('na_fila', 'executando') and job.params.get('task_id') == task_id:
+            return job.id
+    return ''
+
+
+LINK_FIELDS = ('task_id', 'nome', 'funil', 'produto_novo', 'produto_antigo', 'tipo', 'tipo_nome', 'prazo', 'obs',
+               'tabela', 'oferta', 'task_link')
+
+
+def link_project(out, task_id):
+    """Liga o projeto recém-criado à task: nome da demanda e o que foi combinado nela."""
+    from . import projetos as PROJ
+    task_id = _uuid(task_id)
+    setup = load_setup(task_id) or {'task_id': task_id}
+    changes = {'squad': {k: setup.get(k) for k in LINK_FIELDS}}
+    if setup.get('nome'):
+        changes['nome'] = setup['nome']
+    PROJ.write_meta(out, **changes)
+    _write_setup(task_id, setup | {'projeto': Path(out).name})
+
+
+def project_info(task_id):
+    """Dados para a Troca de potes abrir já configurada: task atualizada (ou a guardada), material e projeto."""
+    task_id = _uuid(task_id)
+    setup, warning = None, ''
+    try:
+        token, user = SESSION.token()
+        task = _fetch_task(token, task_id)
+        if _is_mine(task, user['id']) or user.get('funcao') in ('admin', 'gestor'):
+            setup = save_setup(task)
+    except SquadError as error:
+        warning = str(error)
+    setup = setup or load_setup(task_id)
+    if not setup:
+        raise SquadError(warning or 'Não encontrei os dados desta task. Abra as Demandas do Squad e tente de novo.', 404)
+    meta = _meta(task_id)
+    return {'config': {k: setup.get(k) for k in LINK_FIELDS},
+            'material': {k: v for k, v in meta.items() if k != 'caminho'} if meta else None,
+            'projeto': project_of(task_id), 'aviso': warning}
+
+
+def local_config(folder_name):
+    """Configuração do Squad guardada num projeto (para preencher preços ao reabrir)."""
+    from . import projetos as PROJ
+    link = PROJ.read_meta(PROJ.find(folder_name)).get('squad')
+    return {'config': {k: link.get(k) for k in LINK_FIELDS} if isinstance(link, dict) and link.get('task_id') else None}
+
+
+def pending():
+    """Demandas iniciadas cujo material está baixando ou pronto, mas que ainda não viraram projeto."""
+    from . import ml_core as M
+    active = {j.params.get('task_id'): j for j in list(M.JOBS.values())
+              if j.kind == 'squad_material' and j.status in ('na_fila', 'executando')}
+    index, seen, rows = _project_index(), set(), []
+    limit = datetime.now(timezone.utc) - timedelta(days=30)
+    for root in STORAGE.roots('ferramentas'):
+        base = root / FOLDER
+        if not base.is_dir():
+            continue
+        for folder in base.iterdir():
+            try:
+                task_id = str(UUID(folder.name))
+            except ValueError:
+                continue
+            if task_id in seen or not (folder / SETUP).is_file():
+                continue
+            seen.add(task_id)
+            setup = load_setup(task_id)
+            if not setup or project_of(task_id, index):
+                continue
+            row = {'task_id': task_id, 'nome': setup.get('nome'), 'tipo_nome': setup.get('tipo_nome') or ''}
+            job, meta = active.get(task_id), _meta(task_id)
+            if job:
+                rows.append(row | {'estado': 'baixando', 'job': job.id, 'pct': round(job.pct or 0, 3), 'step': job.step,
+                                   'quando': setup.get('atualizada_em') or ''})
+            elif meta:
+                try:
+                    when = datetime.fromisoformat(str(meta.get('baixado_em')).replace('Z', '+00:00'))
+                except ValueError:
+                    continue
+                if when >= limit:
+                    rows.append(row | {'estado': 'pronto', 'arquivo': meta['arquivo'], 'quando': meta['baixado_em']})
+    return {'itens': sorted(rows, key=lambda r: r['quando'], reverse=True)}

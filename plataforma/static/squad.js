@@ -8,6 +8,7 @@
     subir_vturb: 'Subir no VTURB', corrigir_previsao: 'Corrigir previsão'
   };
   const downloads = {};  // task id -> job id em andamento
+  const failed = {};  // task id -> erro do último download
   let data = null, filter = 'hoje', timer = null;
 
   const usd = n => '$' + (Number.isInteger(Number(n)) ? Number(n) : Number(n).toFixed(2));
@@ -24,38 +25,58 @@
 
   /* ------------------------------------------------------------------ login */
   function loginHTML(message) {
-    return `<section class="card sq-login"><h2>Conectar ao Squad</h2>
-      <p class="mute">Entre com o mesmo e-mail e senha que você usa no Squad Ripagens. A sessão fica salva no cofre deste computador.</p>
-      <form id="sq-login" class="sq-form">
-        <label class="f">E-mail<input type="email" name="email" autocomplete="username" required></label>
-        <label class="f">Senha<input type="password" name="senha" autocomplete="current-password" required></label>
-        <p class="err small" role="alert" ${message ? '' : 'hidden'}>${esc(message || '')}</p>
-        <div class="row"><button class="btn pri" type="submit">Entrar no Squad</button></div>
-      </form></section>`;
+    return `<section class="sq-connect"><div class="sq-connect-card">
+      <header class="sq-connect-brand"><img src="/static/assets/app-icon.png" alt="" width="40" height="40"><span class="sq-connect-plus" aria-hidden="true">+</span><span class="sq-connect-mark" aria-hidden="true">S</span>
+        <span class="sq-connect-names"><b>Squad Ripagens</b><small>integração do Ripagem Maker</small></span></header>
+      <h1>Conecte sua conta do Squad</h1>
+      <p class="sq-connect-lead">Suas demandas chegam direto no app, e cada uma já vira um projeto configurado.</p>
+      <ul class="sq-connect-perks">
+        <li><span><b>Demandas do dia</b> logo na primeira tela</span></li>
+        <li><span><b>VSL baixada num clique</b>, do CDN ou do Drive</span></li>
+        <li><span><b>Projeto pré-configurado</b> com produto e tabela de preço da task</span></li>
+        <li><span><b>Etapas avançadas</b> sem abrir o site do Squad</span></li></ul>
+      <form id="sq-login" class="sq-connect-form">
+        <label>E-mail do Squad<input type="email" name="email" autocomplete="username" maxlength="254" required></label>
+        <label>Senha<input type="password" name="senha" autocomplete="current-password" maxlength="200" required></label>
+        <p class="sq-connect-msg" role="alert" ${message ? '' : 'hidden'}>${esc(message || '')}</p>
+        <button class="sq-connect-btn" type="submit">Entrar no Squad</button>
+      </form>
+      <p class="sq-connect-foot">Use o mesmo e-mail e senha do site do Squad. A sessão fica salva no cofre deste computador e nada muda no Squad.</p>
+    </div></section>`;
   }
   function bindLogin(after) {
     const form = $('#sq-login'); if (!form) return;
+    form.email.focus();
     form.onsubmit = async e => {
       e.preventDefault();
       const btn = form.querySelector('button'), msg = form.querySelector('[role=alert]');
-      btn.disabled = true; msg.hidden = true;
+      btn.disabled = true; btn.textContent = 'Entrando…'; msg.hidden = true;
       try { await post('/api/squad/entrar', { email: form.email.value, senha: form.senha.value }); after(); }
-      catch (error) { msg.textContent = error.message; msg.hidden = false; btn.disabled = false; }
+      catch (error) { msg.textContent = error.message; msg.hidden = false; btn.disabled = false; btn.textContent = 'Entrar no Squad'; form.senha.select(); }
     };
   }
 
   /* ------------------------------------------------------------------ cartões */
+  const fatiador = query => '/fatiador?' + new URLSearchParams(query);
   function materialHTML(t) {
-    const m = t.material || {}, job = downloads[t.id];
+    const m = t.material || {}, job = downloads[t.id], project = m.projeto;
+    const external = `<a class="btn sm ghost" href="${fatiador({ squad: t.id, vsl: 'externa', inicio: 'novo' })}">Usar VSL baixada por fora</a>`;
     if (job) return `<div class="sq-mat" data-job="${job}"><div class="small mute" data-step>Preparando download…</div><div class="bar ind"><i></i></div><button class="btn sm ghost" data-cancel="${job}">Cancelar</button></div>`;
+    if (t.status === 'a_iniciar') return `<div class="sq-mat sq-mat-quiet"><p class="small mute">Ao iniciar a edição, o projeto nasce com os dados desta task${m.link ? ' e o app pergunta se pode baixar a VSL' : ''}.</p></div>`;
+    if (project) {
+      return `<div class="sq-mat"><div class="row"><span class="chip ok">${project.pronto ? 'Projeto criado' : 'Projeto em preparação'}</span>
+        <span class="small mute">${project.pronto ? 'Com o nome e a configuração desta task.' : 'A transcrição está em andamento.'}</span><span class="sp"></span>
+        ${project.pronto ? `<a class="btn sm pri" href="${fatiador({ trabalho: project.pasta })}">Abrir projeto →</a>` : ''}</div></div>`;
+    }
+    const error = failed[t.id] ? `<p class="small warn-text">${esc(failed[t.id])}</p>` : '';
     if (m.baixado) {
-      return `<div class="sq-mat"><div class="small"><span class="chip ok">Material baixado</span> ${esc(m.arquivo)} <span class="mute">${mb(m.tamanho)}</span></div>
-        ${m.desatualizado ? '<p class="small warn-text">O link da VSL mudou no Squad depois do download. Baixe de novo para usar a versão atual.</p>' : ''}
-        <div class="row"><a class="btn sm pri" href="/fatiador?${new URLSearchParams({ squad: t.id, inicio: 'novo' })}">Começar ripagem →</a>
+      return `<div class="sq-mat"><div class="small"><span class="chip ok">VSL baixada</span> ${esc(m.arquivo)} <span class="mute">${mb(m.tamanho)}</span></div>
+        ${m.desatualizado ? '<p class="small warn-text">O link da VSL mudou no Squad depois do download. Baixe de novo para usar a versão atual.</p>' : ''}${error}
+        <div class="row"><a class="btn sm pri" href="${fatiador({ squad: t.id, inicio: 'novo' })}">Começar ripagem →</a>
         <button class="btn sm ghost" data-download="${t.id}">${m.desatualizado ? 'Baixar versão nova' : 'Baixar de novo'}</button></div></div>`;
     }
-    if (!m.link) return `<div class="sq-mat"><p class="small warn-text">${esc(m.aviso || 'A task não tem link da VSL.')}</p></div>`;
-    return `<div class="sq-mat"><div class="row"><button class="btn sm pri" data-download="${t.id}">Baixar material</button><span class="small mute sq-link" title="${esc(m.link)}">${esc(m.link)}</span></div></div>`;
+    if (!m.link) return `<div class="sq-mat"><p class="small warn-text">${esc(m.aviso || 'A task não tem link da VSL.')}</p><div class="row">${external}</div></div>`;
+    return `<div class="sq-mat">${error}<div class="row"><button class="btn sm pri" data-download="${t.id}">Baixar VSL</button>${external}<span class="small mute sq-link" title="${esc(m.link)}">${esc(m.origem || m.link)}</span></div></div>`;
   }
 
   function cardHTML(t) {
@@ -92,7 +113,14 @@
   /* ------------------------------------------------------------------ carregamento */
   async function load() {
     data = await api('/api/squad/demandas');
+    for (const t of data.tasks) if (t.material?.baixando && !downloads[t.id]) downloads[t.id] = t.material.baixando;
     return data;
+  }
+
+  async function startDownload(id, refresh) {
+    const job = await post(`/api/squad/task/${id}/baixar`);
+    downloads[id] = job.id; delete failed[id];
+    refresh(); pendingBox();
   }
 
   function bindCards(container, refresh) {
@@ -101,7 +129,7 @@
       const card = b.closest('[data-task]'), task = card && data.tasks.find(t => t.id === card.dataset.task);
       if (b.dataset.download) {
         b.disabled = true;
-        try { const job = await post(`/api/squad/task/${b.dataset.download}/baixar`); downloads[b.dataset.download] = job.id; refresh(); }
+        try { await startDownload(b.dataset.download, refresh); }
         catch (error) { toast(error.message, true); b.disabled = false; }
       } else if (b.dataset.cancel) {
         await post(`/api/ml/job/${b.dataset.cancel}/cancelar`).catch(() => { });
@@ -122,8 +150,8 @@
         if (box) { box.querySelector('[data-step]').textContent = job.step || ''; const bar = box.querySelector('.bar'); bar.classList.toggle('ind', !job.pct); bar.querySelector('i').style.width = Math.round((job.pct || 0) * 100) + '%'; }
         if (!['na_fila', 'executando'].includes(job.status)) {
           delete downloads[task];
-          if (job.status === 'erro') toast(job.error || 'Não foi possível baixar o material.', true);
-          if (job.status === 'concluido') toast('Material baixado. Clique em Começar ripagem.');
+          if (job.status === 'erro') { failed[task] = job.error || 'Não foi possível baixar a VSL.'; toast(failed[task] + ' Você pode usar uma VSL baixada por fora.', true); }
+          if (job.status === 'concluido') toast('VSL baixada. O projeto está pronto para ripar.');
           refresh(true);
         }
       }
@@ -137,7 +165,8 @@
     view.innerHTML = `<div class="page-h"><div><h1>Demandas do Squad</h1><p>Suas tasks do Squad Ripagens: baixe a VSL, comece a ripagem e avance as etapas sem sair do app.</p></div><span id="sq-account"></span></div><div id="sq-body"><div class="empty">Carregando…</div></div>`;
     const status = await api('/api/squad/status').catch(e => ({ conectado: false, mensagem: e.message }));
     if (!status.conectado) {
-      $('#sq-body').innerHTML = status.estado === 'indisponivel' ? `<div class="banner err">${esc(status.mensagem)}</div>` : loginHTML(status.estado === 'desconectado' ? '' : status.mensagem);
+      if (status.estado === 'indisponivel') { $('#sq-body').innerHTML = `<div class="banner err">${esc(status.mensagem)}</div>`; return; }
+      view.innerHTML = loginHTML(status.estado === 'desconectado' ? '' : status.mensagem);
       bindLogin(page); return;
     }
     const refresh = async (reload) => {
@@ -167,6 +196,7 @@
   const home = routes['/'];
   routes['/'] = async (...args) => {
     await home(...args);
+    pendingBox();
     const anchor = $('#view .page-h'); if (!anchor) return;
     const box = document.createElement('section'); box.className = 'card sq-home'; box.id = 'sq-home';
     box.innerHTML = '<div class="row"><h2>Demandas de hoje · Squad</h2><span class="sp"></span><a class="btn sm ghost" href="#/squad">Ver todas</a></div><div class="small mute">Carregando…</div>';
@@ -190,6 +220,35 @@
     bindCards(box.querySelector('.sq-list'), refresh);
     watchDownloads(refresh);
   };
+
+  /* ------------------------------------------------------------------ Projetos recentes */
+  let pendingTimer = null;
+  function pendingRow(i) {
+    const loading = i.estado === 'baixando', pct = Math.round((i.pct || 0) * 100);
+    return `<div class="sq-pend"><div class="sq-pend-main"><div><b>${esc(i.nome)}</b> <span class="chip sq-chip">Squad</span>${i.tipo_nome ? ` <span class="chip lead">${esc(i.tipo_nome)}</span>` : ''}</div>
+      <div class="small mute">${loading ? esc(i.step || 'Baixando material…') : `VSL baixada · ${esc(i.arquivo || '')}`}</div>
+      ${loading ? `<div class="bar ${pct ? '' : 'ind'}"><i style="width:${pct}%"></i></div>` : ''}</div>
+      ${loading ? '<span class="chip run">Baixando material…</span>' : `<a class="btn sm pri" href="${fatiador({ squad: i.task_id, inicio: 'novo' })}">Começar ripagem →</a>`}</div>`;
+  }
+  async function pendingBox() {
+    clearTimeout(pendingTimer);
+    const heading = [...document.querySelectorAll('#view h2')].find(h => /projetos recentes/i.test(h.textContent));
+    if (!heading) return;
+    let d; try { d = await api('/api/squad/pendentes'); } catch (e) { return; }
+    if (!document.body.contains(heading)) return;
+    let box = document.getElementById('sq-pending');
+    // "Nenhum projeto ainda" some enquanto houver demanda baixando ou pronta.
+    const empty = heading.closest('section')?.querySelector('.empty');
+    if (empty) empty.hidden = !!d.itens.length;
+    if (!d.itens.length) { box?.remove(); return; }
+    if (!box) {
+      box = document.createElement('div'); box.id = 'sq-pending'; box.className = 'sq-pending';
+      const head = heading.closest('.row') || heading;
+      head.after(box);
+    }
+    box.innerHTML = d.itens.map(pendingRow).join('');
+    if (d.itens.some(i => i.estado === 'baixando')) pendingTimer = setTimeout(pendingBox, 1500);
+  }
 
   /* ------------------------------------------------------------------ botões de etapa */
   const yesNo = (name, label) => `<fieldset class="sq-yn"><legend>${label} <span class="req">*</span></legend>
@@ -285,6 +344,33 @@
     })
   };
 
+  function askDownload(task, refresh) {
+    const m = task.material || {};
+    if (!m.link || m.baixado || downloads[task.id]) {
+      if (!m.link) toast('Projeto configurado com a task. Ela não tem link da VSL: use uma VSL baixada por fora.');
+      return;
+    }
+    const dlg = document.createElement('dialog'); dlg.className = 'sq-dialog';
+    dlg.innerHTML = `<form method="dialog"><div><h2>Baixar a VSL desta demanda agora?</h2><p class="small mute">${esc(task.name)}</p></div>
+      <div class="sq-confirm"><small>Origem</small><b class="sq-break">${esc(m.origem || 'Link da VSL')}</b><small class="sq-break">${esc(m.link)}</small></div>
+      <p class="small">Enquanto baixa, o projeto aparece em Projetos recentes. Ele já abre com o nome da demanda, os produtos e a tabela de preço da task.</p>
+      <p class="err small" role="alert" hidden></p>
+      <div class="row sq-buttons"><span class="sp"></span><button type="button" class="btn ghost" data-no>Agora não</button><button type="submit" class="btn pri">Baixar VSL</button></div></form>`;
+    document.body.append(dlg);
+    const close = () => { dlg.close(); dlg.remove(); };
+    const later = () => { close(); toast('Configuração da task guardada. Baixe a VSL ou use uma baixada por fora quando quiser.'); };
+    dlg.querySelector('[data-no]').onclick = later;
+    dlg.addEventListener('cancel', e => { e.preventDefault(); later(); });
+    dlg.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      const button = dlg.querySelector('[type=submit]'), msg = dlg.querySelector('[role=alert]');
+      button.disabled = true;
+      try { await startDownload(task.id, refresh); close(); toast('Baixando a VSL. Acompanhe em Projetos recentes.'); }
+      catch (error) { msg.textContent = error.message; msg.hidden = false; button.disabled = false; }
+    };
+    dlg.showModal();
+  }
+
   function openAction(task, action, refresh) {
     const spec = FORMS[action](task);
     const dlg = document.createElement('dialog'); dlg.className = 'sq-dialog';
@@ -310,7 +396,9 @@
       submit.disabled = true;
       try {
         const r = await post(`/api/squad/task/${task.id}/acao`, { acao: action, status: task.status, dados: payload });
-        close(); toast(`${ACTIONS[action]}: feito. Task agora em ${r.status_nome || r.status}.`); refresh(true);
+        close(); toast(`${ACTIONS[action]}: feito. Task agora em ${r.status_nome || r.status}.`);
+        if (action === 'iniciar') askDownload(task, refresh);
+        refresh(true);
       } catch (error) {
         submit.disabled = false; fail(error.message);
         if (/mudou/.test(error.message)) refresh(true);

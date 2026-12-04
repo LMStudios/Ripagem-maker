@@ -1,6 +1,7 @@
 """Rotas locais da integração com o Squad Ripagens (/api/squad/...)."""
 import json
 import re
+from urllib.parse import parse_qs
 
 from . import squad as SQ
 from .api import _send, _send_file
@@ -23,6 +24,7 @@ def _body(handler):
 def handle(handler, method, path):
     if not path.startswith('/api/squad/'):
         return False
+    path, _, query = path.partition('?')
     try:
         if method == 'GET' and path == '/api/squad/status':
             result = SQ.SESSION.status()
@@ -42,6 +44,12 @@ def handle(handler, method, path):
         elif method == 'GET' and (m := re.fullmatch(TASK + r'/material', path)):
             meta = SQ.material_file(m[1])
             result = {k: v for k, v in meta.items() if k != 'caminho'}
+        elif method == 'GET' and (m := re.fullmatch(TASK + r'/projeto', path)):
+            result = SQ.project_info(m[1])
+        elif method == 'GET' and path == '/api/squad/pendentes':
+            result = SQ.pending()
+        elif method == 'GET' and path == '/api/squad/projeto-local':
+            result = SQ.local_config((parse_qs(query).get('pasta') or [''])[0])
         elif method == 'GET' and (m := re.fullmatch(TASK + r'/material/arquivo', path)):
             _send_file(handler, SQ.material_file(m[1])['caminho'])
             return True

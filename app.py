@@ -885,6 +885,12 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
             out = out.with_name(out.name + '_' + uuid.uuid4().hex[:4])
         out.mkdir(parents=True)
         PROJ.create_meta(out, original_product, new_product)
+        if prod and prod.get("squad"):
+            from plataforma import squad as SQ
+            try:
+                SQ.link_project(out, prod["squad"])
+            except (ValueError, OSError) as error:
+                print(f"Aviso: não foi possível ligar o projeto à task do Squad: {error}", flush=True)
         if prod and prod.get("otimizacao"):
             from plataforma import otimizacao as OT
             OT.prepare(out,prod["product"])
@@ -1028,7 +1034,7 @@ class H(BaseHTTPRequestHandler):
         if EQUIPE_API.handle(self, 'GET', p.path):return
         if not EQUIPE_API.authorize(self, 'GET', p.path):return
         from plataforma import squad_api as SQUAD_API
-        if SQUAD_API.handle(self, 'GET', p.path):return
+        if SQUAD_API.handle(self, 'GET', p.path + ('?' + p.query if p.query else '')):return
         from plataforma import ferramentas_api as FERR
         if FERR.handle(self, "GET", lambda: list(JOBS.values())):return
         if p.path == '/api/limpeza':
@@ -1401,6 +1407,12 @@ class H(BaseHTTPRequestHandler):
         dst = UPLOADS / f"{uuid.uuid4().hex}{Path(name).suffix}"
         from plataforma.uploads import receive
         squad_task = self.headers.get("X-Squad-Material", "").strip()
+        squad_link = squad_task or self.headers.get("X-Squad-Task", "").strip()
+        if squad_link:
+            # Demanda do Squad: o projeto nasce ligado à task (nome da demanda, produtos e tabela de preço).
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", squad_link):
+                return self.send(400, {"erro": "Task do Squad inválida."})
+            prod["squad"] = squad_link
         try:
             if squad_task:
                 # Material já baixado da demanda do Squad: usa o arquivo local em vez de reenviar pelo navegador.

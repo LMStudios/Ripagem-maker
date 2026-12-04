@@ -18,7 +18,6 @@
 .sq-actions{gap:8px;flex-wrap:wrap}
 .sq-filter{gap:8px;margin:6px 0 2px;flex-wrap:wrap}
 .sq-filter .seg{display:flex;gap:6px;flex-wrap:wrap}
-.sq-login{max-width:460px}
 .sq-form{display:grid;gap:12px;margin-top:8px}
 .sq-dialog{width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding:20px 22px;overflow:auto}
 .sq-dialog form{display:grid;gap:14px}
@@ -44,7 +43,61 @@
 .sq-confirm small{color:var(--mute)}
 .sq-break{overflow-wrap:anywhere;font-size:14px!important}
 .sq-buttons{gap:8px}
-.squad-fatiador{margin:0 0 12px;padding:10px 14px;border-radius:var(--r);background:var(--acc-soft);border:1px solid var(--acc-line);font-size:13px}
+/* Troca de potes aberta por uma demanda */
+.squad-fatiador{margin:0 0 14px;padding:14px 16px;border-radius:var(--r);background:linear-gradient(135deg,rgba(139,92,246,.12),rgba(6,182,212,.06));border:1px solid rgba(139,92,246,.35);font-size:13px;display:grid;gap:8px}
+.sqf-head{display:flex;align-items:center;gap:10px}
+.sqf-head>div{display:grid;min-width:0}
+.sqf-head small{color:var(--mute);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}
+.sqf-head b{font-size:15px;overflow-wrap:anywhere}
+.sqf-head .sp{flex:1}
+.sqf-mark,.sq-connect-mark{display:grid;place-items:center;flex:0 0 auto;width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;font-weight:800;font-size:15px;box-shadow:0 6px 18px rgba(139,92,246,.3)}
+.sqf-facts{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--mute)}
+.sqf-facts b{color:var(--ink);font-weight:600}
+.sqf-obs{margin:0;padding:8px 10px;border-radius:var(--r-sm);background:var(--panel-2);white-space:pre-wrap;overflow-wrap:anywhere}
+.sqf-status{margin:0}
+.squad-offer-hint{margin:4px 0 0}
+.sq-prefill{display:grid;gap:6px;margin:0 0 12px;padding:10px 12px;border-radius:var(--r);border:1px solid rgba(139,92,246,.35);background:rgba(139,92,246,.08)}
+.sq-prefill p{margin:0}
+.sq-prefill-kits{display:flex;flex-wrap:wrap;gap:6px}
+input.sq-filled{border-color:rgba(139,92,246,.7)!important;box-shadow:0 0 0 2px rgba(139,92,246,.18)}
+
+/* Projetos recentes: demandas baixando ou prontas para ripar */
+.sq-pending{display:grid;gap:8px;margin:10px 0 12px}
+.sq-pend{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:var(--r);border:1px solid rgba(139,92,246,.3);background:rgba(139,92,246,.06)}
+.sq-pend-main{flex:1;min-width:0;display:grid;gap:4px}
+.sq-pend-main b{overflow-wrap:anywhere}
+.sq-pend .bar{margin:2px 0 0}
+.chip.sq-chip{background:linear-gradient(135deg,rgba(139,92,246,.25),rgba(6,182,212,.2));border:1px solid rgba(139,92,246,.45);color:#c4b5fd}
+.sq-mat-quiet{border-style:dotted}
+.sq-mat-quiet p{margin:0}
+
+/* Conectar ao Squad: mesmo peso da tela de entrada */
+.sq-connect{position:relative;display:grid;place-items:center;min-height:calc(100vh - 80px);padding:24px 0;isolation:isolate}
+.sq-connect::before{content:"";position:absolute;inset:-24px;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 55% 45% at 50% 8%,rgba(139,92,246,.24),transparent 70%),radial-gradient(ellipse 35% 35% at 82% 82%,rgba(6,182,212,.13),transparent 70%),radial-gradient(ellipse 30% 30% at 15% 75%,rgba(236,72,153,.08),transparent 70%)}
+.sq-connect-card{width:min(100%,468px);padding:clamp(24px,5vw,38px);background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 24px 80px rgba(0,0,0,.45),0 0 0 1px rgba(139,92,246,.1)}
+.sq-connect-brand{display:flex;align-items:center;gap:10px;margin-bottom:26px}
+.sq-connect-brand img{border-radius:10px}
+.sq-connect-plus{color:var(--mute);font-weight:600}
+.sq-connect .sq-connect-mark{width:40px;height:40px;border-radius:10px;font-size:18px}
+.sq-connect-names{display:grid;line-height:1.25;margin-left:4px}
+.sq-connect-names b{font-size:15px}
+.sq-connect-names small{color:var(--mute);font-size:12px}
+html body .sq-connect h1{margin:0 0 6px;font-size:28px;line-height:1.2;letter-spacing:-.01em}
+.sq-connect-lead{color:var(--mute);margin:0}
+.sq-connect-perks{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:9px}
+.sq-connect-perks li{display:flex;gap:10px;align-items:baseline;color:var(--mute);font-size:13.5px}
+.sq-connect-perks li::before{content:"";flex:0 0 8px;height:8px;border-radius:50%;background:linear-gradient(135deg,#8b5cf6,#06b6d4);transform:translateY(-1px)}
+.sq-connect-perks b{color:var(--ink);font-weight:600}
+.sq-connect-form{display:grid;gap:15px;margin-top:24px}
+.sq-connect-form label{display:grid;gap:6px;font-size:13px}
+html body .sq-connect-form input{width:100%;min-height:46px;padding:10px 12px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg);font-size:14px}
+html body .sq-connect-form input:focus{border-color:#8b5cf6;box-shadow:0 0 0 3px rgba(139,92,246,.25);outline:none}
+html body .sq-connect-btn{min-height:48px;width:100%;border:0;border-radius:11px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;font-weight:700;font-size:15px;cursor:pointer;box-shadow:0 10px 30px rgba(139,92,246,.35);transition:transform .15s,box-shadow .15s,opacity .15s}
+html body .sq-connect-btn:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 14px 36px rgba(139,92,246,.45)}
+html body .sq-connect-btn:disabled{opacity:.7;cursor:progress}
+.sq-connect-msg{margin:0;color:var(--err);font-size:13px}
+.sq-connect-msg[hidden]{display:none}
+.sq-connect-foot{margin:18px 0 0;font-size:12px;color:var(--mute)}
 @media (max-width:640px){.sq-pitch{flex-wrap:wrap}.sq-pitch input[name=ptime]{flex:1 1 100%}}
 
 /* Status com as cores do Squad (STATUS_COLORS do site) */

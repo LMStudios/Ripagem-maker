@@ -9,7 +9,7 @@
   if (!list.length) return '<div class="empty">Nenhum projeto ainda. Comece pelo fluxo completo ou pela transcrição.</div>';
   return `<div class="rm-project-list"><table class="t rm-project-table"><tr><th></th><th>Projeto</th><th>Produto</th><th>Etapa</th><th>Atualizado</th><th></th></tr>${list.map(p => `<tr>
    <td><button class="ghost btn sm" data-fav="${esc(p.pasta)}" data-on="${p.favorito ? 1 : 0}" aria-pressed="${p.favorito}" title="${p.favorito ? 'Favorito (protegido da limpeza)' : 'Marcar como favorito'}">${p.favorito ? '★' : '☆'}</button></td>
-   <td><b>${esc(p.nome)}</b>${compact ? '' : `<div class="small mute mono">${esc(p.caminho)}</div>`}${p.em_uso ? ' <span class="chip run">em processamento</span>' : ''}</td>
+   <td><b>${esc(p.nome)}</b>${p.squad ? ' <span class="chip sq-chip">Squad</span>' : ''}${compact ? '' : `<div class="small mute mono">${esc(p.caminho)}</div>`}${p.em_uso ? ' <span class="chip run">em processamento</span>' : ''}</td>
    <td>${esc(p.produto || '—')}</td><td class="small">${esc(p.etapa)}</td><td class="small">${date(p.atualizado)}</td>
    <td style="text-align:right;white-space:nowrap"><a class="btn sm pri" href="${deep(p.pasta)}">Continuar</a> <button class="btn sm" data-rm-open="${esc(p.caminho)}">Abrir pasta</button> <button class="btn sm" data-rm-copy="${esc(p.caminho)}">Copiar caminho</button><span role="status" class="small mute"></span></td></tr>`).join('')}</table></div>`;
  }

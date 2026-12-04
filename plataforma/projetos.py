@@ -175,12 +175,17 @@ def summary(out, with_size=False, *, active=None):
         except OSError:
             continue
     modified = max(times, default=folder_stat.st_mtime)
-    row = {'pasta': out.name, 'caminho': str(resolved), 'nome': display_name(original, new_product, meta.get('nome') or out.name), 'produto': product,
+    squad = meta.get('squad') if isinstance(meta.get('squad'), dict) else {}
+    # Projeto de uma demanda do Squad leva o nome da demanda.
+    name = squad.get('nome') or display_name(original, new_product, meta.get('nome') or out.name)
+    row = {'pasta': out.name, 'caminho': str(resolved), 'nome': name, 'produto': product,
            'produto_original': original, 'produto_novo': new_product,
            'criado': meta.get('criado') or datetime.fromtimestamp(folder_stat.st_ctime).isoformat(timespec='seconds'),
            'atualizado': modified, 'etapa': stage, 'favorito': bool(meta.get('favorito')),
            'em_uso': key(resolved) in (active_folders() if active is None else active)}
     row['materiais_removidos'] = (out / 'materiais_removidos.json').is_file()
+    if squad.get('task_id'):
+        row['squad'] = {'task_id': squad['task_id'], 'tipo': squad.get('tipo_nome') or ''}
     if with_size:
         row['bytes'] = size_of(out)
     return row

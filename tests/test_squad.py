@@ -13,6 +13,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs
 
 from plataforma import ml_core as M
+from plataforma import projetos as PROJ
 from plataforma import squad as SQ
 
 ME = '11111111-1111-4111-8111-111111111111'
@@ -93,6 +94,12 @@ class Base(unittest.TestCase):
             patch.object(SQ.segredos, 'delete', lambda name: self.vault.pop(name, None)),
             patch.object(SQ, 'SESSION', SQ._Session()),
         ]
+        # Material, configuração das tasks e projetos ficam numa pasta temporária.
+        self.storage = tempfile.TemporaryDirectory()
+        self.addCleanup(self.storage.cleanup)
+        base = Path(self.storage.name).resolve()
+        self.patches += [patch.object(SQ.STORAGE, 'current', lambda kind: base / kind),
+                         patch.object(SQ.STORAGE, 'roots', lambda kind: [base / kind])]
         for p in self.patches:
             p.start()
         self.addCleanup(lambda: [p.stop() for p in self.patches])
@@ -137,8 +144,7 @@ class SquadTests(Base):
             task(5, editor_ids=[OTHER], editor_id=OTHER),
         ]}
         self.login()
-        with tempfile.TemporaryDirectory() as tmp, patch.object(SQ.STORAGE, 'roots', lambda kind: [Path(tmp)]):
-            result = SQ.demands()
+        result = SQ.demands()
         names = [t['name'] for t in result['tasks']]
         self.assertEqual(names[:2], ['VSL 2', 'VSL 1'])
         self.assertNotIn('VSL 5', names)
@@ -149,7 +155,9 @@ class SquadTests(Base):
         self.assertEqual(by['VSL 3']['acoes'], ['concluir_alteracoes'])
         self.assertEqual(by['VSL 3']['copy'], 'Copy Ana')
         self.assertEqual(by['VSL 4']['acoes'], ['subir_vturb'])
-        self.assertEqual(by['VSL 1']['material'], {'baixado': False, 'link': 'https://cdn.example.com/a.m3u8', 'aviso': ''})
+        self.assertEqual(by['VSL 1']['material'], {'baixado': False, 'link': 'https://cdn.example.com/a.m3u8', 'aviso': '',
+                                                   'projeto': None, 'baixando': '', 'origem': 'CDN · cdn.example.com'})
+        self.assertEqual(by['VSL 2']['material']['aviso'], 'A task não tem link da VSL. Peça ao gestor para preencher o link no Squad.')
 
     def test_start_edit_writes_prevision_only_if_status_unchanged(self):
         t = task(1)
@@ -232,6 +240,133 @@ class SquadTests(Base):
             SQ.download(t['id'])
 
 
+class SquadProjectTests(Base):
+    TABLE = {'id': 'x', 'name': '2/3/6 V1', 'quantities': [2, 3, 6], 'unit_prices': [79, 69, 49]}
+
+    def start(self, t):
+        self.remote.tasks = {t['id']: t}
+        self.login()
+        data = {'potChange': 'sim', 'needsMaterial': 'nao', 'usageChange': 'nao', 'mentionsCount': 2,
+                'complexity': 'simples', 'expectedDelivery': self.future()}
+        SQ.perform(t['id'], 'iniciar', data, 'a_iniciar')
+
+    def project(self, name='Projeto_2026'):
+        folder = SQ.STORAGE.current('fatiador') / name
+        folder.mkdir(parents=True)
+        (folder / 'transcricao_bruta.json').write_text('{}')
+        PROJ.create_meta(folder, 'Velho', 'Erehoney')
+        return folder
+
+    def test_name_and_price_table_from_the_task(self):
+        self.assertEqual(SQ.split_name('FUNIL VSL 03 MOD - EREHONEY'), ('FUNIL VSL 03 MOD', 'Erehoney'))
+        self.assertEqual(SQ.split_name('VSL 02 – Golden Nerves'), ('VSL 02', 'Golden Nerves'))
+        self.assertEqual(SQ.split_name('Sem produto'), ('Sem produto', ''))
+        self.assertEqual(SQ.price_table(self.TABLE), {'nome': '2/3/6 V1', 'kits': [
+            {'quantidade': 2, 'unitario': '79', 'total': '158'}, {'quantidade': 3, 'unitario': '69', 'total': '207'},
+            {'quantidade': 6, 'unitario': '49', 'total': '294'}]})
+        self.assertEqual(SQ.price_table({'quantities': [1], 'unit_prices': [39.9]})['kits'][0]['unitario'], '39.9')
+        for bad in (None, {'quantities': [1, 2], 'unit_prices': [10]}, {'quantities': [0], 'unit_prices': [10]},
+                    {'quantities': ['x'], 'unit_prices': [10]}, {'quantities': [1], 'unit_prices': [-1]}):
+            self.assertIsNone(SQ.price_table(bad))
+
+    def test_start_edit_prepares_the_project_of_the_task(self):
+        t = task(1, name='FUNIL VSL 03 MOD - EREHONEY', price_table=self.TABLE, old_product_name='Velho',
+                 creation_obs='Atenção aos valores', deadline='2026-12-10', task_link='https://app.clickup.com/t/1',
+                 vsl_link='https://drive.google.com/file/d/abc/view')
+        self.start(t)
+        setup = SQ.load_setup(t['id'])
+        self.assertEqual((setup['nome'], setup['funil'], setup['produto_novo'], setup['produto_antigo']),
+                         ('FUNIL VSL 03 MOD - EREHONEY', 'FUNIL VSL 03 MOD', 'Erehoney', 'Velho'))
+        self.assertEqual((setup['tipo'], setup['prazo'], setup['obs']), ('ripagem', '2026-12-10', 'Atenção aos valores'))
+        self.assertEqual(setup['oferta'], 'para 2/3/6 (79/69/49 - 158/207/294)')
+        # Sem material baixado, a demanda ainda não aparece em Projetos recentes.
+        self.assertEqual(SQ.pending(), {'itens': []})
+        info = SQ.project_info(t['id'])
+        self.assertEqual((info['config']['produto_novo'], info['material'], info['projeto']), ('Erehoney', None, None))
+        self.assertEqual(SQ.material_state(t)['origem'], 'Google Drive')
+
+        # Baixando: aparece carregando.
+        job = M.Job('squad_material', 'teste', None, task_id=t['id'])
+        job.status, job.pct, job.step = 'executando', .4, 'Baixando a VSL da task'
+        with patch.dict(M.JOBS, {job.id: job}):
+            [row] = SQ.pending()['itens']
+            self.assertEqual((row['estado'], row['pct'], row['nome']), ('baixando', .4, 'FUNIL VSL 03 MOD - EREHONEY'))
+            self.assertEqual(SQ.material_state(t)['baixando'], job.id)
+        # Baixada: pronta para ripar.
+        folder = SQ.STORAGE.current('ferramentas') / SQ.FOLDER / t['id']
+        (folder / 'vsl.mp4').write_bytes(b'video')
+        (folder / 'material.json').write_text(json.dumps({'arquivo': 'vsl.mp4', 'url': t['vsl_link'], 'tamanho': 5,
+                                                          'baixado_em': SQ._now_iso()}))
+        [row] = SQ.pending()['itens']
+        self.assertEqual((row['estado'], row['arquivo']), ('pronto', 'vsl.mp4'))
+
+        # A transcrição cria o projeto e liga à task: nome da demanda e selo Squad.
+        out = self.project()
+        SQ.link_project(out, t['id'])
+        self.assertEqual(SQ.pending(), {'itens': []})
+        self.assertEqual(SQ.project_of(t['id']), {'pasta': out.name, 'pronto': True})
+        self.assertEqual(SQ.material_state(t)['projeto'], {'pasta': out.name, 'pronto': True})
+        row = PROJ.summary(out)
+        self.assertEqual((row['nome'], row['produto'], row['squad']['task_id']), ('FUNIL VSL 03 MOD - EREHONEY', 'Erehoney', t['id']))
+        local = SQ.local_config(out.name)['config']
+        self.assertEqual((local['tabela']['nome'], local['oferta']), ('2/3/6 V1', 'para 2/3/6 (79/69/49 - 158/207/294)'))
+        # Atualizar a configuração (ex.: gestor mudou a obs) mantém o projeto ligado.
+        SQ.save_setup(t | {'creation_obs': 'Nova obs'})
+        self.assertEqual((SQ.load_setup(t['id'])['obs'], SQ.load_setup(t['id'])['projeto']), ('Nova obs', out.name))
+        self.assertIsNone(SQ.local_config(self.project('Outro').name)['config'])
+
+    def test_project_info_works_offline_with_the_saved_setup(self):
+        t = task(2, name='VSL - Produto', task_type='otimizacao')
+        self.start(t)
+        self.remote.tasks = {}
+        with patch.object(SQ.requests, 'request', side_effect=SQ.requests.ConnectionError()):
+            info = SQ.project_info(t['id'])
+        self.assertEqual((info['config']['tipo'], info['config']['produto_novo']), ('otimizacao', 'Produto'))
+        self.assertIn('internet', info['aviso'])
+        with self.assertRaises(SQ.SquadError) as missing:
+            SQ.project_info(task(3)['id'])
+        self.assertEqual(missing.exception.status_code, 404)
+
+
+class SquadTranscriptionTests(Base):
+    """A transcrição iniciada por uma demanda cria o projeto já ligado à task."""
+
+    @classmethod
+    def setUpClass(cls):
+        import test_trocas_completas as flow
+        flow.FlowTests.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        import test_trocas_completas as flow
+        flow.FlowTests.tearDownClass.__func__(cls)
+
+    def test_new_project_carries_the_task(self):
+        import shutil
+        import app
+        t = task(9, name='VSL 55 - GLYCOWISE', task_type='otimizacao',
+                 price_table={'name': '1/3/6 V1', 'quantities': [1, 3, 6], 'unit_prices': [59, 39, 29]})
+        SQ.save_setup(t)
+        src = Path(self.storage.name) / 'upload.mp4'
+        shutil.copy2(self.source, src)
+        data = {'words': [{'text': 'GlycoWise', 'start': 1000, 'end': 1500, 'speaker': 'A'}],
+                'utterances': [{'text': 'GlycoWise', 'start': 1000, 'end': 1500, 'speaker': 'A'}],
+                'audio_duration': 8, 'language_code': 'en'}
+        selection = {'inicio_ms': 0, 'fim_ms': 8000, 'duracao_original_s': 8, 'segunda_metade': False}
+        states = []
+        with patch.object(app.RECORTE, 'prepare', return_value=(src, selection)), \
+                patch.object(app.RECORTE, 'restore_times', return_value=data), patch.object(app, 'transcribe', return_value=data), \
+                patch.object(app, 'set_state', side_effect=lambda jid, **kw: states.append(kw)):
+            app.run_job('t', src, 'GlycoWise.mp4', 'en', '', 0, 10,
+                        prod={'product': 'Glycowise', 'novo': 'Glycowise', 'otimizacao': True, 'squad': t['id']})
+        self.assertEqual(states[-1]['status'], 'done', states[-1])
+        out = SQ.STORAGE.current('fatiador') / states[-1]['folder']
+        row = PROJ.summary(out)
+        self.assertEqual((row['nome'], row['squad']['tipo']), ('VSL 55 - GLYCOWISE', 'Otimização'))
+        self.assertEqual(SQ.project_of(t['id']), {'pasta': out.name, 'pronto': True})
+        self.assertEqual(SQ.load_setup(t['id'])['projeto'], out.name)
+
+
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -286,7 +421,7 @@ class SquadMaterialTests(Base):
                 # Baixar de novo substitui o arquivo anterior em vez de acumular cópias.
                 SQ._download(M.Job('squad_material', 'teste', None), t['id'], self.url, 'outro.mp4', t['name'])
                 names = sorted(p.name for p in (storage / SQ.FOLDER / t['id']).iterdir())
-                self.assertEqual(names, ['material.json', 'outro.mp4'])
+                self.assertEqual(names, ['material.json', 'outro.mp4', 'squad.json'])
 
     def test_html_page_link_explains_how_to_fix(self):
         with tempfile.TemporaryDirectory() as tmp:

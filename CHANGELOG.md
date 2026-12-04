@@ -1,5 +1,14 @@
 # Notas de versão
 
+## 3.18.0
+
+- Conectar ao Squad ganhou uma tela de entrada com o mesmo peso da tela de login do app: marca, o que a integração faz e o botão em degradê do Squad.
+- Iniciar edição já monta o projeto da demanda: nome da task como nome do projeto, funil e produto novo (o que vem depois do " - " no nome), produto antigo, tipo (Ripagem ou Otimização), prazo, obs do gestor e tabela de preço.
+- Logo depois de iniciar, o app pergunta se pode baixar a VSL. Enquanto baixa, a demanda aparece em Projetos recentes como "Baixando material…"; ao terminar, fica pronta para ripar.
+- Sem link da VSL, ou se o download falhar, "Usar VSL baixada por fora" abre a Troca de potes com a mesma configuração da task para escolher o arquivo do computador.
+- A Troca de potes aberta por uma demanda já vem com os produtos preenchidos e mostra a task (produtos, prazo, tabela e obs) em todas as etapas. Na etapa de preços e kits, a tabela da task preenche os valores e quantidades novos; na Otimização, a solicitação de preços já vem com os kits novos.
+- O projeto fica ligado à task: aparece com o nome da demanda e o selo Squad, e o cartão da demanda passa a mostrar Abrir projeto.
+
 ## 3.17.0
 
 - Integração com o Squad Ripagens: o editor entra com a conta do Squad (a sessão fica no cofre do computador) e vê as próprias tasks em Demandas do Squad e no topo do Painel, por prazo, com atrasadas e as do dia em destaque.
