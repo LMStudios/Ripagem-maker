@@ -1,0 +1,48 @@
+/* Demandas do Squad — usa os tokens do design.css. */
+.sq-home{margin-bottom:18px}
+.sq-home>.row h2,.sq-card h3{margin:0}
+.sq-list{display:grid;gap:12px;margin-top:12px}
+.sq-card{padding:16px 18px;display:grid;gap:10px}
+.sq-card h3{font-size:15.5px;min-width:0;overflow-wrap:anywhere}
+.sq-top{gap:8px;flex-wrap:wrap}
+.sq-info{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--mute)}
+.sq-info b{color:var(--ink);font-weight:600}
+.sq-card>p{margin:0}
+.sq-obs{margin:0;padding:8px 10px;border-radius:var(--r-sm);background:var(--panel-2);color:var(--mute);white-space:pre-wrap;overflow-wrap:anywhere}
+.sq-obs b{color:var(--ink)}
+.sq-card .banner{margin:0;padding:8px 10px}
+.sq-mat{display:grid;gap:8px;padding:10px 12px;border-radius:var(--r);border:1px dashed var(--line-2)}
+.sq-mat .row{gap:8px;flex-wrap:wrap}
+.sq-link{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.warn-text{color:var(--warn);margin:0}
+.sq-actions{gap:8px;flex-wrap:wrap}
+.sq-filter{gap:8px;margin:6px 0 2px;flex-wrap:wrap}
+.sq-filter .seg{display:flex;gap:6px;flex-wrap:wrap}
+.sq-login{max-width:460px}
+.sq-form{display:grid;gap:12px;margin-top:8px}
+.sq-dialog{width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding:20px 22px;overflow:auto}
+.sq-dialog form{display:grid;gap:14px}
+.sq-dialog h2{margin:0;font-size:18px}
+.sq-dialog .sq-step{display:grid;gap:14px}
+.sq-dialog .sq-step[hidden]{display:none}
+.sq-dialog label.f input,.sq-dialog label.f textarea{width:100%}
+.sq-dialog .row>label.f{flex:1 1 200px;min-width:0}
+.sq-yn{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 16px}
+.sq-yn legend{font-size:12.5px;font-weight:500;color:var(--mute);margin-bottom:6px;padding:0}
+.sq-yn label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.sq-col{flex-direction:column}
+.sq-check{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.sq-check input{margin-top:3px}
+.req{color:var(--err)}
+.sq-pitch{gap:8px;margin-bottom:6px;flex-wrap:nowrap}
+.sq-pitch input[name=plabel]{flex:1 1 auto;min-width:0}
+.sq-pitch input[name=ptime]{flex:0 0 130px}
+.sq-price{padding:10px 12px;border-radius:var(--r);background:var(--warn-soft);border:1px solid rgba(241,196,112,.22)}
+.sq-price .t{margin-top:6px;width:100%}
+.sq-confirm{display:grid;gap:4px;padding:12px 14px;border-radius:var(--r);background:var(--acc-soft);border:1px solid var(--acc-line)}
+.sq-confirm b{font-size:17px}
+.sq-confirm small{color:var(--mute)}
+.sq-break{overflow-wrap:anywhere;font-size:14px!important}
+.sq-buttons{gap:8px}
+.squad-fatiador{margin:0 0 12px;padding:10px 14px;border-radius:var(--r);background:var(--acc-soft);border:1px solid var(--acc-line);font-size:13px}
+@media (max-width:640px){.sq-pitch{flex-wrap:wrap}.sq-pitch input[name=ptime]{flex:1 1 100%}}

@@ -1027,6 +1027,8 @@ class H(BaseHTTPRequestHandler):
         p = urlparse(self.path)
         if EQUIPE_API.handle(self, 'GET', p.path):return
         if not EQUIPE_API.authorize(self, 'GET', p.path):return
+        from plataforma import squad_api as SQUAD_API
+        if SQUAD_API.handle(self, 'GET', p.path):return
         from plataforma import ferramentas_api as FERR
         if FERR.handle(self, "GET", lambda: list(JOBS.values())):return
         if p.path == '/api/limpeza':
@@ -1129,6 +1131,8 @@ class H(BaseHTTPRequestHandler):
         p = urlparse(self.path)
         if EQUIPE_API.handle(self, 'POST', p.path):return
         if not EQUIPE_API.authorize(self, 'POST', p.path):return
+        from plataforma import squad_api as SQUAD_API
+        if SQUAD_API.handle(self, 'POST', p.path):return
         from plataforma import atualizacoes, notificacoes
         if p.path in notificacoes.SYNC_TASKS:
             self._task_notice = (notificacoes.SYNC_TASKS[p.path], time.monotonic())
@@ -1396,8 +1400,17 @@ class H(BaseHTTPRequestHandler):
         UPLOADS.mkdir(exist_ok=True)
         dst = UPLOADS / f"{uuid.uuid4().hex}{Path(name).suffix}"
         from plataforma.uploads import receive
+        squad_task = self.headers.get("X-Squad-Material", "").strip()
         try:
-            receive(self.rfile, self.headers.get("Content-Length", 0), dst)
+            if squad_task:
+                # Material já baixado da demanda do Squad: usa o arquivo local em vez de reenviar pelo navegador.
+                from plataforma import squad as SQ
+                try:
+                    SQ.copy_material(squad_task, dst)
+                except SQ.SquadError as error:
+                    raise ValueError(str(error)) from None
+            else:
+                receive(self.rfile, self.headers.get("Content-Length", 0), dst)
             if auto is not None:
                 from plataforma import trocas as T
                 if not T.probe(dst)['video']:raise ValueError('Use um vídeo com áudio no modo automático.')

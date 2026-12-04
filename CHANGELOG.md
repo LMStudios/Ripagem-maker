@@ -1,5 +1,12 @@
 # Notas de versão
 
+## 3.17.0
+
+- Integração com o Squad Ripagens: o editor entra com a conta do Squad (a sessão fica no cofre do computador) e vê as próprias tasks em Demandas do Squad e no topo do Painel, por prazo, com atrasadas e as do dia em destaque.
+- Baixar material: a VSL do link da task (CDN, HLS .m3u8 ou arquivo compartilhado do Drive) é baixada para Ferramentas/Demandas do Squad. Se o link mudar no Squad, o cartão avisa para baixar a versão nova.
+- Começar ripagem abre a Troca de potes já com a VSL baixada, sem reenviar o arquivo pelo navegador.
+- Botões de etapa iguais aos do site: Iniciar edição (previsão), Corrigir previsão, Enviar p/ revisão, Concluí as alterações e Subir no VTURB, com as mesmas validações e confirmação. A gravação só acontece se a task ainda estiver na etapa mostrada, para não sobrescrever mudanças feitas no site. Nada muda no Squad.
+
 ## 3.16.0
 
 - Nova aparência: paleta, tipografia, botões, campos, abas, avisos e diálogos seguem um único sistema visual no painel e na Troca de potes.

@@ -307,12 +307,13 @@ async function startTranscription(automatic=null){
     "X-New-Product":encodeURIComponent($("novo").value),"X-Cut-Phrases":$("cutp").checked?"1":"0"};
   for(const k in h) x.setRequestHeader(k,h[k]);
   if(window.RMStudioStarted)x.setRequestHeader('X-Studio-Start',String(window.RMStudioStarted));
+  if(file.squadTask)x.setRequestHeader('X-Squad-Material',file.squadTask);
   x.setRequestHeader('X-Auto-Visual',document.getElementById('op-auto-upload')?.checked===false?'0':'1');
   x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);
     $("step").textContent="Enviando para o app… "+p+"%";$("pbar").style.width=Math.max(1,p*0.05)+"%"}};
   x.onload=()=>{try{const d=JSON.parse(x.responseText);if(x.status<200||x.status>=300||!d.job){uploadFail(d.erro||'Não foi possível iniciar a transcrição (HTTP '+x.status+').');return;}document.dispatchEvent(new CustomEvent('ripagem:transcription-job',{detail:d.job}));poll(d.job);}catch(e){uploadFail('Resposta inválida do app: '+x.status)}};
   x.onerror=async()=>uploadFail(await uploadFailureMessage(file));
-  try{x.send(file);}catch(error){uploadFailureMessage(file).then(uploadFail);}
+  try{x.send(file.squadTask?null:file);}catch(error){uploadFailureMessage(file).then(uploadFail);}
 }
 $("go").onclick=()=>startTranscription();
 let misses=0;
@@ -626,7 +627,9 @@ initWizard();
 <script src="/static/conferencia-final.js?v=3.13.0"></script>
 <script src="/static/broll.js?v=3.15.0-r1"></script>
 <link rel="stylesheet" href="/static/studio-layout.css?v=3.15.0-r1">
+<link rel="stylesheet" href="/static/squad.css?v=3.17.0">
 <link rel="stylesheet" href="/static/design.css?v=4.0.0">
+<script src="/static/squad-fatiador.js?v=3.17.0"></script>
 <script src="/static/shell.js?v=4.0.0"></script>
 <script src="/static/studio-layout.js?v=3.14.0"></script>
 </body>

@@ -14,6 +14,7 @@
   ['Começar', 'Nova ripagem', 'Troca de potes do vídeo à entrega', '/fatiador?inicio=novo', 'swap', 'novo nova troca potes ripagem comecar'],
   ['Começar', 'Continuar projeto', 'Reabra um trabalho salvo', '/fatiador?inicio=continuar', 'folder', 'continuar retomar abrir'],
   ['Ir para', 'Painel', 'Visão geral e projetos recentes', '/#/', 'home', 'inicio home'],
+  ['Ir para', 'Demandas do Squad', 'Suas tasks do dia, material da VSL e etapas', '/#/squad', 'squad', 'squad tasks demandas hoje vsl baixar material'],
   ['Ir para', 'Projetos', 'Todos os projetos e pastas', '/#/projetos', 'folder', 'pastas trabalhos'],
   ['Ir para', 'Troca de potes', 'Fluxo guiado completo', '/fatiador', 'swap', 'fatiador estudio'],
   ['Ir para', 'Microlead’s', 'Novas aberturas a partir de uma demanda', '/#/demanda', 'merge', 'microlead demanda ml vsl'],

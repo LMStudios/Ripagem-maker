@@ -125,7 +125,8 @@ class Job:
 
 JOBS = {}
 # "visual": leitura de quadros não espera nem trava renders e amostras de voz.
-QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue()}
+# "download": material das demandas do Squad baixa sem esperar renders.
+QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "download": queue.Queue()}
 HISTORY = WS / "tarefas_concluidas.json"
 HISTORY_LOCK = threading.Lock()
 
