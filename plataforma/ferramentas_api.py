@@ -254,6 +254,20 @@ def handle(h, method, legacy_jobs):
                         return L.maintenance(job, work, legacy_jobs)
                     result = M.submit('limpeza', 'Conferir o que pode ser limpo' if path.endswith('conferir') else 'Limpar materiais selecionados',
                                       clean, 'render').to_dict()
+        elif method == 'POST' and path in ('/api/armazenamento/rapida/conferir', '/api/armazenamento/rapida/limpar'):
+            b = _body(h)
+            with S.LOCK:
+                if L.active(legacy=legacy_jobs()):
+                    raise ValueError('Aguarde as tarefas em andamento antes de limpar.')
+                checking = path.endswith('conferir')
+                if checking and b.get('modo') not in ('cache', 'antigos'):
+                    raise ValueError('Limpeza rápida inválida.')
+
+                def quick(job):
+                    work = (lambda: L.quick_plan(job, b.get('modo'))) if checking else (lambda: L.quick_run(job, b.get('token')))
+                    return L.maintenance(job, work, legacy_jobs)
+                title = ('Conferir cache' if b.get('modo') == 'cache' else 'Conferir materiais antigos') if checking else 'Limpeza rápida'
+                result = M.submit('limpeza', title, quick, 'render').to_dict()
         elif method == 'GET' and path == '/api/tratamento/padrao':
             result = S.treatment_settings()
         elif method == 'POST' and path == '/api/tratamento/padrao':

@@ -380,3 +380,126 @@ def _auto(cfg):
 
 def storage_status():
     return {'uso':read(HOME/'uso.json',None),'ultimo_relatorio':read(HOME/'ultimo_relatorio.json',None),'regras':S.cleanup_settings(),'livre_bytes':free_space(),'em_andamento':S.MAINTENANCE}
+
+
+# ====================================================================== limpeza rápida: cache e materiais antigos
+# "Limpar cache" apaga direto (sem Lixeira) só o que o app recria sozinho.
+# "Materiais antigos" mantém os KEEP_RECENT projetos editados por último e, nos demais, manda para a Lixeira
+# só as mídias pesadas (vídeos e áudios). Transcrição, plano, XMLs e textos ficam no projeto.
+KEEP_RECENT=2
+HEAVY={'.mp4','.mov','.m4v','.mkv','.webm','.mp3','.wav','.m4a','.aac'}
+ARCHIVED='materiais_removidos.json'
+
+def _remove(path):
+    path=Path(path)
+    if path.is_dir() and not path.is_symlink():shutil.rmtree(path)
+    else:path.unlink(missing_ok=True)
+
+def _expansions(out):
+    folder=Path(out)/'trocas/expansoes'
+    return [f for f in folder.iterdir() if f.is_file() and not f.is_symlink()] if folder.is_dir() and not folder.is_symlink() else []
+
+def _cache_candidates(job):
+    """O que pode ser recriado: caches do app, temporários, prévias antigas e imagens estendidas não citadas."""
+    from . import projetos as P
+    used=P.all_references();rows=[]
+    def add(path,category,reason):
+        path=Path(path)
+        if not path.exists() or path.is_symlink():return
+        key=_nfc(path)
+        if key in used or (path.is_dir() and any(u.startswith(key+os.sep) for u in used)):return
+        rows.append({'caminho':str(path),'categoria':category,'bytes':_tree(path),'mtime_ns':path.stat().st_mtime_ns,'motivo':reason})
+    for f in cache_files():add(f,'caches','Cache do aplicativo')
+    for f in _loose_temp_files():add(f,'temporarios','Upload temporário antigo')
+    for row in _projects(False):
+        check(job)
+        if row['em_uso']:continue
+        previews,temps=_project_items(row['caminho'])
+        for p in temps:add(p,'temporarios','Sobra de uma tarefa interrompida')
+        for p in previews:add(p,'previas','Prévia antiga, não usada pela prévia atual')
+        for p in _expansions(row['caminho']):add(p,'caches','Imagem estendida que a montagem recria')
+    return rows
+
+def _archived(out):
+    return read(Path(out)/ARCHIVED,None)
+
+def _old_candidates(job):
+    """Projetos além dos KEEP_RECENT editados por último, com as mídias pesadas que podem sair."""
+    from . import projetos as P
+    projects=sorted(_projects(False),key=lambda r:-r['atualizado'])
+    refs={row['caminho']:P.references(row['caminho']) for row in projects}
+    montagens=set()
+    for root in S.roots('montagens'):
+        if root.is_dir():
+            for xml in root.glob('*.xml'):montagens|=P.xml_paths(xml)
+    kept=[{'pasta':r['pasta'],'nome':r['nome'],'atualizado':r['atualizado']} for r in projects[:KEEP_RECENT]]
+    rows=[];protected=[]
+    for row in projects[KEEP_RECENT:]:
+        check(job)
+        others=set(montagens)
+        for path,used in refs.items():
+            if path!=row['caminho']:others|=used
+        info={'pasta':row['pasta'],'caminho':row['caminho'],'nome':row['nome'],'produto':row['produto'],'atualizado':row['atualizado'],'etapa':row['etapa']}
+        if row['protecao']:protected.append(info|{'motivo':row['protecao']});continue
+        files=[];shared=0
+        for parent,dirs,names in os.walk(row['caminho'],followlinks=False):
+            dirs[:]=[d for d in dirs if not d.startswith('.')]
+            for n in names:
+                f=Path(parent)/n
+                if f.suffix.lower() not in HEAVY or f.is_symlink() or not f.is_file():continue
+                if _nfc(f) in others:shared+=1;continue
+                st=f.stat();files.append({'caminho':str(f),'bytes':st.st_size,'mtime_ns':st.st_mtime_ns})
+        z=Path(row['caminho']).with_suffix('.zip')
+        if z.is_file() and not z.is_symlink():st=z.stat();files.append({'caminho':str(z),'bytes':st.st_size,'mtime_ns':st.st_mtime_ns})
+        if not files:continue
+        rows.append(info|{'arquivos':files,'bytes':sum(f['bytes'] for f in files),'compartilhados':shared})
+    return rows,protected,kept
+
+def quick_plan(job,kind):
+    if kind not in ('cache','antigos'):raise ValueError('Limpeza rápida inválida.')
+    job.step='Conferindo o que pode ser limpo';job.progress={'tipo':'limpeza','fase':'Conferindo','indeterminado':True}
+    if kind=='cache':
+        items=_cache_candidates(job);plan={'token':uuid.uuid4().hex,'created':time.time(),'modo':kind,'items':items}
+        result={'itens':items,'estimado_bytes':sum(i['bytes'] for i in items)}
+    else:
+        items,protected,kept=_old_candidates(job);plan={'token':uuid.uuid4().hex,'created':time.time(),'modo':kind,'items':items}
+        result={'projetos':[{k:v for k,v in i.items() if k!='arquivos'}|{'arquivos':len(i['arquivos'])} for i in items],'protegidos':protected,'mantidos':kept,'estimado_bytes':sum(i['bytes'] for i in items)}
+    write(HOME/'plano_rapido.json',plan);job.step='Confira antes de limpar';job.pct=1
+    return result|{'token':plan['token'],'modo':kind,'livre_bytes':free_space()}
+
+def quick_run(job,token):
+    from . import lixeira,projetos as P
+    plan=read(HOME/'plano_rapido.json',{})
+    if not token or plan.get('token')!=token or time.time()-plan.get('created',0)>3600:raise ValueError('A conferência expirou. Confira novamente antes de limpar.')
+    used=P.all_references();active=P.active_folders();done=[];skipped=[];freed=0;rows=plan['items']
+    def busy(path):
+        key=_nfc(path);return any(a==key or key.startswith(a+os.sep) for a in active)
+    for n,row in enumerate(rows):
+        check(job);job.pct=n/max(1,len(rows));path=Path(row['caminho'])
+        if plan['modo']=='cache':
+            job.step=f'Apagando cache · {n+1} de {len(rows)}'
+            if not path.exists():continue
+            key=_nfc(path)
+            if path.is_symlink() or path.stat().st_mtime_ns!=row['mtime_ns'] or busy(path) or key in used or (path.is_dir() and any(u.startswith(key+os.sep) for u in used)):
+                skipped.append({'caminho':str(path),'motivo':'Mudou ou passou a ser usado desde a conferência'});continue
+            _remove(path);done.append({'caminho':str(path),'categoria':row['categoria'],'bytes':row['bytes'],'destino':'apagado'});freed+=row['bytes']
+            continue
+        job.step=f'Enviando materiais antigos para a Lixeira · {n+1} de {len(rows)}'
+        if not path.is_dir() or busy(path):skipped.append({'caminho':str(path),'motivo':'Projeto ausente ou em uso'});continue
+        # Junta as mídias numa pasta só (mesmo disco) e manda essa pasta para a Lixeira: um item por projeto.
+        stage=path/('.materiais_removidos_'+time.strftime('%Y%m%d_%H%M%S'));moved=0;size=0;outside=[]
+        for f in row['arquivos']:
+            src=Path(f['caminho'])
+            try:
+                if src.is_symlink() or not src.is_file() or src.stat().st_mtime_ns!=f['mtime_ns']:continue
+            except OSError:continue
+            if not src.is_relative_to(path):outside.append(f);continue
+            target=stage/src.relative_to(path);target.parent.mkdir(parents=True,exist_ok=True);src.replace(target);moved+=1;size+=f['bytes']
+        result=lixeira.to_trash(stage) if moved else {'destino':'lixeira'}
+        for f in outside:
+            lixeira.to_trash(Path(f['caminho']));moved+=1;size+=f['bytes']
+        write(path/ARCHIVED,{'quando':time.time(),'arquivos':moved,'bytes':size,'destino':result.get('destino'),'recuperar_em':result.get('recuperar_em')})
+        done.append({'caminho':str(path),'categoria':'materiais_antigos','bytes':size,'arquivos':moved,'destino':result.get('destino'),'recuperar_em':result.get('recuperar_em')});freed+=size
+    report={'quando':time.time(),'modo':plan['modo'],'removidos':done,'ignorados':skipped,'liberado_bytes':freed,'automatica':False}
+    _save_report(report);(HOME/'plano_rapido.json').unlink(missing_ok=True)
+    job.step='Limpeza concluída';job.pct=1;return report

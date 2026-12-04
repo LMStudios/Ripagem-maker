@@ -8,7 +8,8 @@ const bridge=Object.freeze({
  open_path:(file,reveal=false)=>ipcRenderer.invoke('files:open',String(file),Boolean(reveal)),
  restart:()=>ipcRenderer.invoke('app:retry'),
  restart_after_update:()=>ipcRenderer.invoke('app:restart-after-update'),
- logs:()=>ipcRenderer.invoke('app:logs')
+ logs:()=>ipcRenderer.invoke('app:logs'),
+ clear_cache:()=>ipcRenderer.invoke('app:clear-cache')
 });
 contextBridge.exposeInMainWorld('ripagemDesktop',bridge);
 // Compatibility with the existing 3.2 file controls when opening an older workspace.

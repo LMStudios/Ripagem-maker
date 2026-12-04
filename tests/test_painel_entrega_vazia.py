@@ -19,3 +19,7 @@ class PanelTests(Isolated):
   self.assertEqual(rows['Projeto antigo']['etapa'],'Transcrição')
   self.assertEqual(rows['Projeto antigo']['nome'],'Projeto antigo')
   self.assertEqual(rows['Projeto atual']['etapa'],'Entregue')
+
+ def test_existing_project_is_listed_as_identified_to_new_product(self):
+  out=self.project('VSL 14 Funil A');P.write_meta(out,nome='VSL 14 Funil A');plan=T.load(out);plan['produto']='Nervelin';plan['produto_novo']='Hemoprime';T.write(T.plan_path(out),plan)
+  row=P.summary(out);self.assertEqual(row['nome'],'Nervelin → Hemoprime');self.assertEqual(row['pasta'],'VSL 14 Funil A')

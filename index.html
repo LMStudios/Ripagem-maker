@@ -107,8 +107,9 @@
       <button id="go" disabled>Transcrever e fatiar</button>
     </div>
     <div class="row prod">
-      <label style="flex:1;min-width:180px">Nome do projeto (opcional · vira o nome da pasta, com produto e data)
-        <input id="projeto-nome" maxlength="80" placeholder="ex.: VSL 14 Funil A"></label>
+      <!-- O nome do projeto é automático: [produto identificado] → [produto novo]. -->
+      <label hidden style="display:none">Nome do projeto
+        <input id="projeto-nome" maxlength="80" tabindex="-1" aria-hidden="true"></label>
       <label style="flex:1;min-width:180px">Produto original (deixe vazio = o app identifica sozinho)
         <input id="prod" placeholder="automático"></label>
       <label style="flex:1;min-width:180px">Variações que o áudio errou (opcional, separe por vírgula)
@@ -303,7 +304,7 @@ async function startTranscription(automatic=null){
     "X-Max-S":$("maxsel").value==="custom"?$("maxs").value:$("maxsel").value,
     "X-Product":encodeURIComponent($("prod").value),"X-Aliases":encodeURIComponent($("alias").value),
     "X-Second-Half":!automatic&&$("transcribe-range").value==="half"?"1":"0",
-    "X-New-Product":encodeURIComponent($("novo").value),"X-Projeto":encodeURIComponent(($("projeto-nome")?.value||"").trim()),"X-Cut-Phrases":$("cutp").checked?"1":"0"};
+    "X-New-Product":encodeURIComponent($("novo").value),"X-Cut-Phrases":$("cutp").checked?"1":"0"};
   for(const k in h) x.setRequestHeader(k,h[k]);
   if(window.RMStudioStarted)x.setRequestHeader('X-Studio-Start',String(window.RMStudioStarted));
   x.setRequestHeader('X-Auto-Visual',document.getElementById('op-auto-upload')?.checked===false?'0':'1');

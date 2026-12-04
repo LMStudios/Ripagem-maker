@@ -66,10 +66,18 @@ class Isolated(unittest.TestCase):
 
 
 class NamingAndSecurityTests(unittest.TestCase):
-    def test_folder_name_has_project_product_and_date(self):
+    def test_folder_name_has_identified_product_new_product_and_date(self):
         from datetime import datetime
-        self.assertEqual(P.folder_name('VSL 14 – Funil A', 'NovaPure', datetime(2026, 11, 4, 9, 5, 7)), 'VSL_14_Funil_A_NovaPure_2026-11-04_090507')
-        self.assertEqual(P.folder_name('NovaPure VSL', 'NovaPure', datetime(2026, 1, 2, 3, 4, 5)), 'NovaPure_VSL_2026-01-02_030405')
+        self.assertEqual(P.folder_name('Nervelin', 'Hemo Prime', datetime(2026, 11, 4, 9, 5, 7)), 'Nervelin_para_Hemo_Prime_2026-11-04_090507')
+        self.assertEqual(P.folder_name('NovaPure', 'novapure', datetime(2026, 1, 2, 3, 4, 5)), 'NovaPure_2026-01-02_030405')
+        self.assertEqual(P.folder_name('', '', datetime(2026, 1, 2, 3, 4, 5)), 'Projeto_2026-01-02_030405')
+        self.assertNotIn('>', P.folder_name('A', 'B'))
+
+    def test_display_name_is_identified_product_to_new_product(self):
+        self.assertEqual(P.display_name('Nervelin', 'Hemoprime'), 'Nervelin → Hemoprime')
+        self.assertEqual(P.display_name('Nervelin', ''), 'Nervelin → Produto novo a definir')
+        self.assertEqual(P.display_name('', 'Hemoprime'), 'Produto a identificar → Hemoprime')
+        self.assertEqual(P.display_name('', '', 'VSL antiga'), 'VSL antiga')
 
     def test_only_local_pages_reach_the_engine(self):
         self.assertTrue(D.local_request({'Host': '127.0.0.1:8765'}, 8765))

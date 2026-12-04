@@ -50,8 +50,15 @@ class ExperienceTests(unittest.TestCase):
  def test_pitch_mapping_uses_ripple_and_does_not_guess_inside_replaced_speech(self):
   p=copy.deepcopy(self.plan);p['pitch_transcricao']={'pitch':{'tempo':10,'valor':'29','status':'contexto_6_potes'}};p['itens'][0]['audio']={'fit':'new.wav'};(self.out/'new.wav').write_bytes(b'test')
   with patch('plataforma.montagem.edits',return_value=[{'a':0,'b':30,'start':0,'end':60,'extra':30}]),patch('plataforma.fechamento.windows',return_value=[(0,6)]):
-   self.assertAlmostEqual(X.mapped_pitch(p,self.out)['tempo'],10.8);self.assertEqual(ID.identity(p,self.out)['origem_pitch'],'transcricao_6_potes_mapeado')
-  p['pitch_transcricao']['pitch']['tempo']=.5;self.assertTrue(X.mapped_pitch(p,self.out)['confirmar'])
+   self.assertAlmostEqual(X.mapped_pitch(p,self.out)['tempo'],10.8);self.assertEqual(ID.identity(p,self.out)['origem_pitch'],'transcricao_primeiro_valor_mapeado')
+   p['pitch_transcricao']['pitch']['tempo']=.5;inside=X.mapped_pitch(p,self.out);self.assertTrue(inside['confirmar']);self.assertTrue(inside['aproximado']);self.assertEqual(inside['original'],.5)
+   self.assertEqual(ID.identity(p,self.out)['origem_pitch'],'transcricao_primeiro_valor_aproximado')
+ def test_pitch_uses_first_price_even_without_six_bottle_context(self):
+  p=copy.deepcopy(self.plan);p['pitch_transcricao']={'pitch':None,'candidatos':[{'tempo':42,'valor':'$49','status':'revisar'},{'tempo':30,'valor':'49','status':'revisar'}]}
+  found=X.mapped_pitch(p,self.out);self.assertEqual(found['tempo'],30);self.assertEqual(found['valor'],'49')
+  r=ID.identity(p,self.out);self.assertEqual(r['pitch'],'00:30');self.assertEqual(r['origem_pitch'],'transcricao_primeiro_valor_mapeado')
+  p['revisao']={'pitch':None,'candidatos_pitch':[{'tempo':75.4,'valor':'49','status':'revisar'},{'tempo':90,'valor':'$49','status':'contexto_6_potes'}]}
+  r=ID.identity(p,self.out);self.assertEqual(r['pitch'],'01:15');self.assertEqual(r['origem_pitch'],'audio_final_primeiro_valor')
  def test_first_run_requires_folder_and_failed_write_does_not_save(self):
   self.assertFalse(S.status()['configuracao_inicial']);target=Path(self.temp.name)/'Destino';S.save(str(target));self.assertTrue(S.status()['pasta_disponivel']);before=S.CONFIG.read_bytes()
   with patch('plataforma.armazenamento.tempfile.TemporaryFile',side_effect=PermissionError('Sem acesso')):
