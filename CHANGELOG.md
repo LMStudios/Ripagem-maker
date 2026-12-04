@@ -1,5 +1,9 @@
 # Notas de versão
 
+## 3.19.2
+
+- Salvar XML/relatório no app desktop: corrige o erro "A JavaScript error occurred in the main process (assert(!this.paused))". A janela Salvar como agora abre antes de baixar o arquivo, em vez de deixar o download parado enquanto você escolhe a pasta.
+
 ## 3.19.1
 
 - "Revisei a frase e confirmo a adaptação" na própria frase agora sempre libera, mesmo mantendo o texto (a aprovação em lote continua exigindo a adaptação pronta).

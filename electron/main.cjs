@@ -90,12 +90,12 @@ function nativeBridge(){
  wrap('files:choose',async()=>{const d=await dialog.showOpenDialog(win,{title:'Escolher pasta de materiais',properties:['openDirectory','createDirectory']});return {ok:true,cancelado:d.canceled,pasta:d.filePaths[0]||''};});
  wrap('files:save',async address=>{
   const u=new URL(address);if(u.pathname.startsWith('/files/'))fileRelative(address,origin);else if(!localURL(address,origin)||!u.pathname.startsWith('/media/out/'))throw Error('Arquivo fora do aplicativo.');
-  const response=await fetch(address,{signal:AbortSignal.timeout(1800000)});if(!response.ok){await response.body?.cancel();throw Error('Arquivo não encontrado. Gere a entrega novamente.');}
-  const disposition=response.headers.get('content-disposition')||'';
-  const encoded=disposition.match(/filename\*=UTF-8''([^;]+)/i);const basic=disposition.match(/filename="([^"]+)"/i);
-  let name=encoded?decodeURIComponent(encoded[1]):basic?basic[1]:decodeURIComponent(u.pathname.split('/').pop());name=path.basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');
+  // A janela Salvar como vem antes do download: com a resposta aberta e parada atrás do diálogo,
+  // o fetch do Node (undici) quebra no processo principal (assert(!this.paused)) quando o servidor fecha a conexão.
+  let name=decodeURIComponent(u.pathname.split('/').pop());name=path.basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');
   const d=await dialog.showSaveDialog(win,{title:'Salvar uma cópia',defaultPath:path.join(app.getPath('downloads'),name)});
-  if(d.canceled){await response.body?.cancel();return {ok:true,cancelado:true,origem:address};}
+  if(d.canceled)return {ok:true,cancelado:true,origem:address};
+  const response=await fetch(address,{signal:AbortSignal.timeout(1800000)});if(!response.ok){await response.body?.cancel();throw Error('Arquivo não encontrado. Gere a entrega novamente.');}
   const temporary=d.filePath+'.'+require('node:crypto').randomUUID()+'.tmp';
   try{await pipeline(Readable.fromWeb(response.body),fs.createWriteStream(temporary,{flags:'wx'}));const size=(await fsp.stat(temporary)).size;const expected=response.headers.get('content-length');if(expected!==null&&size!==Number(expected))throw Error('Cópia incompleta. Tente novamente.');try{await fsp.rename(temporary,d.filePath);}catch(error){/* Windows: destino aberto/bloqueado, OneDrive ou outro disco → copia por cima. */if(!['EPERM','EXDEV','EBUSY','EACCES','EEXIST'].includes(error.code))throw error;await fsp.copyFile(temporary,d.filePath);}return {ok:true,arquivo:d.filePath,bytes:size};}finally{await fsp.rm(temporary,{force:true});}
  });
