@@ -67,9 +67,18 @@ def premiere_file_uri(path_uri):
 
 def plan_path(out):return Path(out)/'trocas'/'plano.json'
 
-def form_ready(row,text):
-    return (not row.get('forma_pendente') or row.get('forma_ia_aplicada')
+def form_residue(row,text,config):
+    """Sinais do modo de uso antigo no texto final; vazio quando a frase está limpa ou foi justificada."""
+    from . import formas
+    if not config or not config.get('ativo') or not (row.get('forma_detectada') or row.get('forma_pendente')):return []
+    if row.get('forma_justificativa') and row.get('forma_justificativa_texto')==text.strip():return []
+    return formas.residue(text,config)
+
+def form_ready(row,text,config=None):
+    # Texto do Gemini não dispensa a conferência: ele também passa pela checagem de resíduos.
+    edited=(not row.get('forma_pendente') or row.get('forma_ia_aplicada')
             or text.strip()!=row.get('base_novo',row['original']).strip())
+    return edited and not form_residue(row,text,config)
 
 def load(out):
     path=plan_path(out)
@@ -77,7 +86,8 @@ def load(out):
     plan=json.loads(path.read_text())
     if plan.get('forma',{}).get('ativo'):
         for row in plan['itens']:
-            if row.get('forma_confirmada') and not form_ready(row,row['novo']):
+            row['forma_residuos']=form_residue(row,row['novo'],plan['forma'])
+            if row.get('forma_confirmada') and not form_ready(row,row['novo'],plan['forma']):
                 row['forma_confirmada']=False
     return plan
 
@@ -130,7 +140,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
             key=digest([p['start'],p['end'],p['text'],p['origem']]);prior=old.get(key,{})
             speaker,pending_speaker,speaker_notice=E.speaker_info(p,raw)
             row={'id':key,'inicio_ms':p['start'],'fim_ms':p['end'],'original':p['text'],'novo':p.get('novo') or p['text'],'speaker':speaker,'speaker_pendente':pending_speaker,'speaker_aviso':speaker_notice,'origem':p['origem'],'aprovado':False}
-            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','mencao_descartada') if k in prior})
+            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','forma_justificativa','forma_justificativa_texto','mencao_descartada') if k in prior})
             if p.get('mencoes_revisar'):
                 row['mencoes_revisar']=p['mencoes_revisar']
                 if p.get('novo_sem_sugestoes') and p.get('novo')==p.get('novo_com_sugestoes'):
@@ -145,6 +155,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
                 elif prior.get('forma_ia_aplicada') and prior.get('base_novo')==row['base_novo']:
                     row.update(forma_ia_aplicada=True,forma_pendente=True,forma_avisos=prior.get('forma_avisos',[]))
             if 'ofertas_incluidas' in p:row['ofertas_incluidas']=p['ofertas_incluidas']
+            if form.get('ativo'):row['forma_residuos']=form_residue(row,row['novo'],form)
             rows.append(row)
         plan={'somente_valores':only_prices,'produto':product,'produto_aliases':meta.get('produto_aliases',''),'produto_novo':product if only_prices else meta.get('produto_novo') or '', 'incluir_precos':include_prices,'speakers':sorted(set(speakers)|{r['speaker'] for r in rows}),'itens':rows,'fps':info['fps'],'duracao_s':info['duration'],'revisao':None,'samples':previous.get('samples',{}),'modo_duracao':previous.get('modo_duracao','fixo' if previous else 'expandir'),'forma':form,'editorial':previous.get('editorial',{}),'trilha':previous.get('trilha',{}),'voz_teste':previous.get('voz_teste'),'recuperadas_visuais':recovered}
         from . import identidade_entrega as ID
@@ -189,10 +200,17 @@ def save(out,updates):
             if not new or len(new)>8000:raise ValueError('Cada frase nova precisa ter entre 1 e 8000 caracteres.')
             if speaker not in plan['speakers']:raise ValueError('Speaker não identificado nesta transcrição.')
             if new!=row['novo']:row['forma_confirmada']=False
+            if new.strip()!=row.get('forma_justificativa_texto'):row.pop('forma_justificativa',None);row.pop('forma_justificativa_texto',None)
             if change.get('forma_confirmada') is True:
-                if not form_ready(row,new):
-                    raise ValueError('Ainda há modo de uso original na fala. Adapte o texto antes de aprovar.')
+                reason=str(change.get('forma_justificativa') or '').strip()
+                if reason:
+                    if len(reason)<10 or len(reason)>500:raise ValueError('Explique em 10 a 500 caracteres por que o texto pode seguir assim.')
+                    row.update(forma_justificativa=reason,forma_justificativa_texto=new.strip())
+                if not form_ready(row,new,plan.get('forma')):
+                    leftovers=form_residue(row,new,plan.get('forma'))
+                    raise ValueError(('Ainda há sinais do modo de uso antigo: '+' '.join(leftovers)+' Reescreva a frase ou justifique para confirmar.') if leftovers else 'Ainda há modo de uso original na fala. Adapte o texto antes de aprovar.')
                 row['forma_confirmada']=True
+            if plan.get('forma',{}).get('ativo'):row['forma_residuos']=form_residue(row,new,plan['forma'])
             if (new,speaker)!=(row['novo'],row['speaker']) and row.get('audio'):row.setdefault('historico_audio',[]).append(copy.deepcopy(row.pop('audio')))
             if speaker!=row['speaker'] and speaker!='A_CONFIRMAR':row.update(speaker_pendente=False,speaker_confirmado=True,speaker_aviso='')
             row.update(novo=new,speaker=speaker,aprovado=accepted)

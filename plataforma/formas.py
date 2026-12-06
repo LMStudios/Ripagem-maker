@@ -37,8 +37,8 @@ def language(text,word):
     if re.search(r'\b(?:el|los|una|parche|parches|gotero|goteros|gomita|gomitas|polvo|pastillas?)\b',text,re.I):return 'es'
     if re.search(r'\b(?:aplique|tome|adesivos?|gotas?|c[áa]psulas?|comprimidos?|pó|l[íi]quido|gomas?)\b',text,re.I) and not re.fullmatch(r'capsules?',word,re.I):return 'pt'
     return 'en'
-SKIN_ROUTE=re.compile(r'\b(?:transdermal|transd[eé]rmic[oa]s?|(?:through|via|on|onto) (?:the|your|my|our) skin|pela pele|atrav[eé]s da pele|sobre a pele|a trav[eé]s de la piel|en la piel)\b',re.I)
-USAGE={'spray':r'\bpress (?:the )?pump\b|\b(?:spray|spraying|sprayed|spritz|borrife|borrifar|pulverize|pulverizar|roc[ií]a(?:lo)?|pulveriza)\b', 'patch':r'\btransdermal\b|\b(?:through|via|on|onto) (?:the|your|my|our) skin\b|\b(?:apply|applied|applying|stick|wear)\b.{0,55}\b(?:skin|body)\b|\b(?:aplique|cole)\b.{0,55}\bpele\b', 'capsule':r'\b(?:swallow|engolir|engula)\b','powder':r'\b(?:mix|misture|dissolve|dissolva)\b.{0,55}\b(?:water|água|drink|bebida)\b','dropper':r'\b(?:under (?:the|your) tongue|debaixo da l[íi]ngua|sublingual)\b'}
+SKIN_ROUTE=re.compile(r'\b(?:transdermal|transd[eé]rmic[oa]s?|(?:through|via|on|onto) (?:the|your|my|our) skin|pela pele|atrav[eé]s da pele|sobre a pele|na (?:sua )?pele|a trav[eé]s de la piel|en la piel)\b',re.I)
+USAGE={'spray':r'\bpress (?:the )?pump\b|\b(?:spray|spraying|sprayed|spritz|borrife|borrifar|pulverize|pulverizar|roc[ií]a(?:lo)?|pulveriza)\b', 'patch':r'\btransdermal\b|\b(?:through|via|on|onto) (?:the|your|my|our) skin\b|\b(?:apply|applied|applying|stick|wear)\b.{0,55}\b(?:skin|body)\b|\b(?:aplique|aplica|aplicar|cole|cola|colar)\b.{0,55}\b(?:pele|bra[çc]o|ombro|barriga|corpo)\b|\bwear(?:ing)?\s+(?:it|them)\b', 'capsule':r'\b(?:swallow|engolir|engula)\b|\b(?:take|tome|tomar)\b.{0,30}\b(?:a day|daily|per day|every day|por dia|ao dia|todos os dias)\b','powder':r'\b(?:mix|misture|dissolve|dissolva|stir|add|adicione|mexa)\b.{0,55}\b(?:water|água|drink|bebida|coffee|café|smoothie|juice|suco|vitamina|milk|leite|shake)\b','dropper':r'\b(?:under (?:the|your) tongue|debaixo da l[íi]ngua|embaixo da l[íi]ngua|sublingual)\b','gummy':r'\b(?:chew|chewing|chewable|mastigue|mastigar|mastigável)\b','liquid':r'\b(?:drops?|gotas?)\b.{0,40}\b(?:water|glass|juice|copo|[áa]gua|suco)\b'}
 def contradiction(text,config):
     negative=r'\b(?:no|not|never|without|n[aã]o|sem|nunca|sin)\b.{0,45}'
     target=FORMS[config['destino']]['pattern']
@@ -86,7 +86,7 @@ def lexical(text,config):
 # Instruções e mecanismos exigem reescrita da frase, não troca isolada de substantivo.
 INSTRUCTIONS={
  'spray':r'\bpress (?:the )?pump\b|\bspray\s+(?:it|them|the|your|once|twice|directly|into|on)\b|\b(?:spraying|sprayed|spritz|pump|pumps|shake|shaking|borrife|borrifar|pulverize|pulverizar|agite|agitar|roc[ií]a(?:lo)?|pulveriza)\b',
- 'patch':r'\b(?:apply|applying|applied|wear|wearing|worn|stick|sticking|stuck|peel|peeling|peeled|remove|removing|removed|replace|replacing|replaced|put\s+(?:it|them|on)|aplique|aplicar|cole|colar|retire|retirar|troque|trocar|pegue|coloque|colocar|aplica|aplicar|ponte|retira)\b|\b(?:on|onto|to)\s+(?:your|the)\s+skin\b|\b(?:na|sobre a|en la)\s+(?:sua\s+)?(?:pele|piel)\b',
+ 'patch':r'\b(?:apply|applying|applied|wear|wearing|worn|stick|sticking|stuck|peel|peeling|peeled|remove|removing|removed|replace|replacing|replaced|put\s+(?:it|them|on)|aplique|aplicar|cole|cola|colar|retire|retirar|troque|trocar|pegue|coloque|colocar|aplica|aplicar|ponte|retira)\b|\b(?:on|onto|to)\s+(?:your|the)\s+skin\b|\b(?:na|sobre a|en la)\s+(?:sua\s+)?(?:pele|piel)\b',
  'dropper':r'\b(?:drops?\s+(?:under|on|into)|drip|dripping|dripped|put|coloque|administered|take|taking|taken|use|using|used|shake|shaking|shaken|tome|tomar|pingue|pingar|agite|agitar|use|usar|toma|tomar|ag[ií]ta(?:l[oa]s?)?)\b|under (?:the|your) tongue|(?:debaixo|embaixo) da l[íi]ngua|sublingual',
  'capsule':r'\b(?:take|taking|taken|swallow|swallowing|swallowed|tome|tomar|engula|engolir|toma|tr[aá]ga(?:l[oa]s?)?|tragar)\b',
  'powder':r'\b(?:mix|mixing|mixed|dissolve|dissolving|dissolved|stir|stirring|stirred|scoop|scoops|misture|misturar|dissolva|dissolver|beba|beber|mezcla|mezclar|disu[eé]lve(?:l[oa]s?)?)\b',
@@ -94,7 +94,7 @@ INSTRUCTIONS={
  'liquid':r'\b(?:take|taking|drink|drinking|mix|mixing|tome|tomar|beba|beber|misture|misturar|b[eé]be(?:l[oa]s?)?|beber|mezcla)\b',
 }
 MECHANISM=re.compile(r'\b(?:transdermal|transdérmic[oa]|transdermic[oa]|absorp\w*|absor[çc][aã]o|absorb\w*|bloodstream|corrente sangu[ií]nea|torrente sangu[ií]neo|bypass\w*|digestive|digestivo|skin|pele|piel|wearable|gelatin|gelatina|waterproof|imperme[aá]vel|adhesive|adhesiv[oa]|(?:camada|tecnologia|material)\s+adesiv[oa]|nicotine|nicotina|hormone|horm[oô]nio|stomach|est[oô]mago|sublingual|layers?.{0,45}(?:dissolv|releas)|releas\w*.{0,60}(?:throughout the day|different times|all day)|camadas?.{0,45}(?:dissolv|libera)|slow.release|release.{0,25}hours|libera.{0,25}horas)\b',re.I)
-DOSE=re.compile(r'\b(?:(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|um|uma|dois|duas|tr[eê]s|un|una|dos|tres)\s*(?:mg|ml|hours?|horas?|times|vezes|drops?|gotas?|pills?|tablets?|comprimidos?|pastillas?|capsules?|c[aá]psulas?|patch(?:es)?|adesivos?|parches?|gumm(?:y|ies)|gomitas?|gomas?|scoops?|sprays?|pumps?|borrifadas?|pulveriza[çc][oõ]es)|once(?!\s+and\s+for\s+all\b)|twice|daily|per day|every (?:day|morning|night|evening)|each (?:day|morning|night|evening)|por dia|ao dia|todos os dias|cada d[ií]a|al d[ií]a|24.hour)\b',re.I)
+DOSE=re.compile(r'\b(?:(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|um|uma|dois|duas|tr[eê]s|un|una|dos|tres)\s*(?:(?:quick|small|tiny|little|easy|simple|short|full|big|large|single|pequen[oa]s?|r[aá]pid[oa]s?|simples)\s+){0,2}(?:mg|ml|hours?|horas?|times|vezes|drops?|gotas?|pills?|tablets?|comprimidos?|pastillas?|capsules?|c[aá]psulas?|patch(?:es)?|adesivos?|parches?|gumm(?:y|ies)|gomitas?|gomas?|scoops?|sprays?|pumps?|borrifadas?|pulveriza[çc][oõ]es)|once(?!\s+and\s+for\s+all\b)|twice|daily|per day|every (?:day|morning|night|evening)|each (?:day|morning|night|evening)|por dia|ao dia|todos os dias|cada d[ií]a|al d[ií]a|24.hour)\b',re.I)
 # Continuações de uma instrução (só contam ao lado de uma frase de modo de uso já captada).
 FOLLOWUP={
  'spray':r'\b(?:press (?:the )?pump|into (?:the|your) mouth|hold (?:it|the spray)|agite|borrife|pulverize|presione|roc[ií]a)\b',
@@ -123,17 +123,56 @@ def followup(text,config):
 
 PENDING='Adaptação completa pendente: informe a instrução/descrição confirmada do produto novo ou reescreva e confirme esta frase. Não será enviada para gerar voz enquanto estiver pendente.'
 
+PACKAGING_PENDING='Quantidade por embalagem ou duração do frasco: confirme o conteúdo do produto novo e reescreva a frase. Não será enviada para gerar voz enquanto estiver pendente.'
+SENSORY_PENDING='Sabor, textura ou característica física da forma antiga: confirme se vale para o produto novo e reescreva a frase. Não será enviada para gerar voz enquanto estiver pendente.'
+RESIDUE_PENDING='A frase adaptada ainda tem sinais da instrução antiga. Reescreva e confirme antes de gerar voz.'
+PENDING_NOTES={PENDING,PACKAGING_PENDING,SENSORY_PENDING,RESIDUE_PENDING}
+PACKAGING=re.compile(r'\b(?:bottles?|jars?|box(?:es)?|packs?|supply|frascos?|potes?|caixas?|embalage(?:m|ns)|suprimento|botes?|envases?|suministro)\b|\b\d+[- ](?:day|dias?|d[ií]as)\b',re.I)
+SENSORY=re.compile(r'\b(?:tastes?|tasty|tasting|flavou?rs?|flavou?red|delicious|yummy|candy|sweet|sour|aftertaste|texture|chewy|smells?|scent|sabor(?:es|oso|osa)?|gosto|gostos[oa]|delicios[oa]s?|doce|bala|textura|cheiro|aroma|sabroso|dulce|olor)\b',re.I)
+
+def _clean_probe(text,config):
+    probe=text
+    # Textos confirmados pelo usuário são a fonte de verdade e não contam como resíduo.
+    for confirmed in (config.get('uso_novo'),config.get('descricao_nova')):
+        if confirmed and confirmed.strip():probe=re.sub(re.escape(finish(confirmed.strip())[:-1]),' ',probe,flags=re.I)
+    return CHECKOUT_ACTION.sub(' ',probe)
+
+GENERIC_VERB=re.compile(r'(?:use|uses|using|used|usar|usa|use|usando|utilize|utilizar)',re.I)
+def _hits(regex,text,config,shared=()):
+    # Verbos genéricos (take, tome) também servem à forma nova: só contam quando não pertencem a ela.
+    found=[]
+    for m in re.finditer(regex,text,re.I):
+        if GENERIC_VERB.fullmatch(m[0]) or any(other and re.search(other,m[0],re.I) for other in shared):continue
+        found.append(m[0])
+    return found
+
+def residue(text,config):
+    """Motivos pelos quais o texto final ainda carrega o modo de uso antigo. Lista vazia = limpo."""
+    if not config or not config.get('ativo') or not text:return []
+    source,target=config['origem'],config['destino'];probe=_clean_probe(text,config);reasons=[]
+    target_rules=(INSTRUCTIONS.get(target),USAGE.get(target),FOLLOWUP.get(target),r'(?<!\w)(?:'+FORMS[target]['pattern']+r')(?!\w)')
+    old=[w for w in pattern(config).findall(probe) if not re.fullmatch(FORMS[target]['pattern'],w,re.I)]
+    if old:reasons.append('Ainda cita a forma antiga: '+', '.join(dict.fromkeys(w.lower() for w in old))+'.')
+    if config.get('uso_original') and config['uso_original'].casefold() in probe.casefold():reasons.append('Ainda contém o trecho exato da orientação antiga.')
+    verbs=_hits(INSTRUCTIONS[source],instruction_probe(probe),config,target_rules)+_hits(USAGE.get(source,r'(?!)'),probe,config,target_rules)+_hits(FOLLOWUP.get(source,r'(?!)'),probe,config,target_rules)
+    if verbs:reasons.append('Ainda tem instrução de uso da forma antiga: '+', '.join(dict.fromkeys(v.lower() for v in verbs))+'.')
+    if source=='patch' and target not in ('patch','spray') and SKIN_ROUTE.search(probe):reasons.append('Ainda fala em aplicação pela pele.')
+    doses=[m[0] for m in DOSE.finditer(probe)]
+    if doses:reasons.append('Dose, quantidade ou frequência fora da instrução confirmada: '+', '.join(dict.fromkeys(d.lower() for d in doses))+'.')
+    return reasons
+
 def finish(text):
     value=text.strip()
     return value if not value or re.search(r'[.!?][\"\')\]]*$',value) else value+'.'
 
-def instruction(text,config):
+def instruction_probe(text):
     # Navegação e compra podem aparecer ao lado do modo de uso na mesma fala.
     probe=CHECKOUT_ACTION.sub(' ',text)
     probe=re.sub(r'\bput(?:ting)?\s+an\s+end\s+to\b','',probe,flags=re.I)
     probe=re.sub(r'\btake(?:s|n|ing)?\s+(?:a\s+(?:(?:closer|good|quick)\s+)?look|(?:our|your|the)\s+\w+\s+to\s+the\s+next\s+level)\b','',probe,flags=re.I)
-    probe=re.sub(r'\b(?:a|the|our|your)\s+mix\s+of\b','',probe,flags=re.I)
-    return bool(re.search(INSTRUCTIONS[config['origem']],probe,re.I))
+    return re.sub(r'\b(?:a|the|our|your)\s+mix\s+of\b','',probe,flags=re.I)
+
+def instruction(text,config):return bool(re.search(INSTRUCTIONS[config['origem']],instruction_probe(text),re.I))
 
 def route_adaptation(text,config):
     """Rota confirmada permite mudar uma pergunta de aplicação sem inventar efeito."""
@@ -156,7 +195,7 @@ def route_adaptation(text,config):
 def adapt(text,config):
     if not config.get('ativo'):return text,[]
     # Frases inteiras são substituídas por orientações confirmadas, sem herdar dose/rota antigas.
-    parts=re.split(r'(?<!\b[Dd][Rr]\.)(?<!\b[Ss][Rr]\.)(?<!\b[A-Z]\.)(?<=[.!?])\s+',text);result=[];notes=[]
+    parts=re.split(r'(?<!\b[Dd][Rr]\.)(?<!\b[Ss][Rr]\.)(?<!\b[A-Z]\.)(?<=[.!?])\s+',text);result=[];notes=[];flagged=[]
     for sentence in parts:
         route_text=route_adaptation(sentence,config)
         if route_text is not None:result.append(route_text);notes.append('Via de uso confirmada aplicada, preservando o tipo de frase, sem dose nem alegação de absorção.');continue
@@ -168,13 +207,17 @@ def adapt(text,config):
             changed=re.sub(re.escape(config['uso_original']),lambda _:config['uso_novo'],sentence,flags=re.I)
             # Confirmação exata protege a orientação nova; verifica resíduos apenas no restante.
             remaining=re.sub(re.escape(config['uso_original']),'',sentence,flags=re.I)
-            if match(remaining,config):
+            if match(remaining,config) or followup(remaining,config):
                 result.append(sentence);notes.append(PENDING);continue
             result.append(changed);notes.append('Instrução específica substituída pela orientação confirmada.');continue
         target_present=re.search(r'(?<!\w)(?:'+FORMS[config['destino']]['pattern']+r')(?!\w)',sentence,re.I)
         if target_present and not match(sentence,config):result.append(sentence);continue
         relevant=match(sentence,config) or has_instruction
         incompatible=contradiction(sentence,config)
+        if relevant and not has_instruction and quantified and PACKAGING.search(sentence):
+            result.append(sentence);notes.append(PACKAGING_PENDING);continue
+        if relevant and not has_instruction and not mechanism and SENSORY.search(sentence):
+            result.append(sentence);notes.append(SENSORY_PENDING);continue
         if relevant and (has_instruction or mechanism or quantified or incompatible):
             # Instruções podem conter a rota antiga (pele/língua); ela é retirada junto da frase.
             description=config.get('descricao_nova','').strip();usage=config.get('uso_novo','').strip()
@@ -186,11 +229,15 @@ def adapt(text,config):
                 # Preserva uma frase legível para editar, em vez de criar uma instrução híbrida.
                 result.append(sentence);notes.append(PENDING)
             continue
-        changed,local_notes=lexical(sentence,config);result.append(changed);notes.extend(local_notes)
-    return _drop_continuations(parts,result,notes,config)
+        changed,local_notes=lexical(sentence,config)
+        if residue(changed,config):
+            # A troca de palavra não pode produzir uma instrução híbrida (ex.: "two quick capsules").
+            flagged.append(len(result));result.append(sentence);notes.append(RESIDUE_PENDING);continue
+        result.append(changed);notes.extend(local_notes)
+    return _drop_continuations(parts,result,notes,config,flagged)
 
 CONTINUATION='Continuação da instrução antiga retirada: o modo de uso confirmado já cobre esta parte.'
-def _drop_continuations(parts,result,notes,config):
+def _drop_continuations(parts,result,notes,config,flagged=()):
     # Uma instrução substituída não pode deixar o resto da instrução antiga ("segure…", "depois engula") nem repetir o modo novo.
     usage=finish(config.get('uso_novo','')) if config.get('uso_novo') else None;description=finish(config.get('descricao_nova','')) if config.get('descricao_nova') else None
     replaced=[bool(r) and r!=s and r in (usage,description) for s,r in zip(parts,result)]
@@ -203,13 +250,15 @@ def _drop_continuations(parts,result,notes,config):
             if replaced[i]:block=True
             elif loose[i] and block:drop[i]=True
             else:block=False
+    # Continuações que saem junto com a instrução substituída não deixam pendência.
+    if flagged and all(drop[i] for i in flagged):notes=[n for n in notes if n!=RESIDUE_PENDING]
     keep=[]
     for i,text in enumerate(result):
         if drop[i] or (replaced[i] and keep and keep[-1]==text):notes.append(CONTINUATION);continue
         keep.append(text)
     return ' '.join(keep) or ' '.join(result),list(dict.fromkeys(notes))
 
-def pending(notes):return any(note==PENDING for note in notes)
+def pending(notes):return any(note in PENDING_NOTES for note in notes)
 
 def augment(phrases,raw,config,old_names,new_name):
     if not config.get('ativo'):return phrases

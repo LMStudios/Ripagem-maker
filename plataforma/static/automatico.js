@@ -28,7 +28,7 @@
   $('drop').after(setup);
   for (const id of ['auto-from', 'auto-to']) {
     $(id).append(new Option('Sem troca de forma', ''));
-    for (const option of $('form-from').options) $(id).append(new Option(option.text, option.value));
+    for (const option of $('form-from').options) if (option.value) $(id).append(new Option(option.text, option.value));
   }
   const progress = document.createElement('section');
   progress.className = 'card';

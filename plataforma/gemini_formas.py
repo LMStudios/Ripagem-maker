@@ -39,6 +39,10 @@ def request(items,product,config,key):
             if not row['pendente'] and (F.pattern(config).search(row['texto']) or (config.get('via_uso') in ('oral','ingerir','sublingual') and F.SKIN_ROUTE.search(row['texto']))):row.update(pendente=True,texto='',motivo='A sugestão manteve referência à forma antiga. Confira a frase e as informações do produto novo antes de adaptar.')
             if not row['pendente'] and not config.get('descricao_nova') and re.search(r'\b(?:absorp\w*|absorb\w*|absor[çc][aã]o|nanograms?|multi.layer|(?:continuous|prolonged|sustained|slow|timed)[ -]release|layers?.{0,45}(?:dissolv|releas)|releas\w*.{0,70}(?:hours?|throughout the day|all day))\b',row['texto'],re.I):row.update(pendente=True,texto='',motivo='A sugestão ainda afirma absorção ou liberação específica. Informe a descrição confirmada do produto novo ou adapte esse mecanismo de forma neutra.')
             if not row['pendente'] and not config.get('uso_novo') and not config.get('descricao_nova') and F.DOSE.search(row['texto']):row.update(pendente=True,texto='',motivo='A sugestão inclui dose ou frequência sem orientação confirmada. Reescreva sem quantidades ou informe a instrução real do produto novo.')
+            if not row['pendente']:
+                # Mesma checagem da confirmação manual: verbo, rota, continuação ou dose fora da instrução confirmada.
+                leftovers=F.residue(row['texto'],config)
+                if leftovers:row.update(pendente=True,texto='',motivo='A sugestão foi recusada: '+' '.join(leftovers)+' Reescreva a frase ou complete a instrução do produto novo.')
             seen.add(row['id'])
         return [{k:r[k] for k in ('id','texto','pendente','motivo')} for r in data]
     except (KeyError,IndexError,TypeError,ValueError):raise ValueError('O Gemini devolveu uma resposta incompleta ou inválida. Nenhuma sugestão deste lote foi aplicada. Tente novamente.') from None

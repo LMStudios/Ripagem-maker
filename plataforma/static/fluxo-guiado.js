@@ -180,7 +180,7 @@
     const original = byId('form-' + field);
     const copy = original.cloneNode(true);
     copy.id = 'guide-form-' + field;
-    if (field === 'from' || field === 'to') copy.prepend(new Option('Selecione a forma', ''));
+    if ((field === 'from' || field === 'to') && ![...copy.options].some(option => !option.value)) copy.prepend(new Option('Selecione a forma', ''));
     const label = block('label', '', '');
     label.textContent = {
       from:'Forma original', to:'Nova forma', route:'Via de uso', 'usage-new':'Instrução de uso confirmada', description:'Descrição confirmada'
