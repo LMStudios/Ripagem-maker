@@ -65,6 +65,7 @@
    ['falas', 'Gerar falas por voz', 'Crie áudios para as frases aprovadas, por pessoa.', 'voice'],
    ['tratamento', 'Limpar áudio', 'Apare o silêncio das bordas e reduza o ruído.', 'audio'],
    ['separacao', 'Separar voz e trilha', 'Extraia voz e música em arquivos separados.', 'split'],
+   ['lote-vozes', 'Gerar áudios em lote', 'Cole uma lista de falas e gere um áudio para cada, com clonagem.', 'voice'],
   ]},
   {name: 'Imagem e entrega', items: [
    ['takes', 'Preparar takes', 'Escolha os vídeos que cobrem as falas substituídas.', 'film'],
@@ -119,7 +120,7 @@
    const needsProject = t.reaproveita && step;
    const unavailable = t.disponivel === false;
    const direct = t.id === 'transcricao' ? ['Transcrever um arquivo', deep('', 1, t.id)]
-    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : 'Escolher arquivo', '#/ferramenta/' + t.id]
+    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : t.id === 'lote-vozes' ? 'Abrir gerador' : 'Escolher arquivo', '#/ferramenta/' + t.id]
     : null;
    const projectControl = needsProject ? d.projetos.length ? `
     <label class="f" for="rm-tool-project">${isTreatment ? 'Ou use os áudios de um projeto' : 'Escolher projeto'}
@@ -153,6 +154,7 @@
 
  const optionsForm = R.treatForm, readOptions = R.readTreat;
  window.RMTreatmentForm = {html: optionsForm, read: readOptions};
+ window.RMToolUpload = (endpoint, file, session, onProgress) => upload(endpoint, file, session, onProgress);
 
  async function upload(endpoint, file, session, onProgress) {
   return new Promise((resolve, reject) => {

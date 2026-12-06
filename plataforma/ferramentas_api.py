@@ -31,6 +31,9 @@ TOOLS = [
     {'id': 'separacao', 'nome': 'Separação de voz e trilha', 'recebe': 'Um áudio ou vídeo com voz e música juntas.',
      'entrega': 'Dois arquivos: só a voz e só a trilha.', 'salva': 'Ferramentas/Separacao de voz.', 'avulsa': True, 'reaproveita': False,
      'custo': 'Local, sem custo (precisa do componente Demucs).'},
+    {'id': 'lote-vozes', 'nome': 'Gerar áudios em lote', 'recebe': 'Uma lista de falas (uma por linha) e o ID de uma voz ou uma amostra para clonar.',
+     'entrega': 'Um MP3 por fala, numerado, para ouvir, refazer, selecionar e baixar.', 'salva': 'Ferramentas/Audios em lote.', 'avulsa': True,
+     'reaproveita': True, 'custo': 'Usa ElevenLabs ou MiniMax (consome créditos). Refazer gera só as falas escolhidas.'},
     {'id': 'broll', 'nome': 'Caçar B-rolls', 'recebe': 'Uma busca ou link de vídeo.',
      'entrega': 'Clipes para assistir e baixar, com avisos de texto na tela e marca-d’água.',
      'salva': 'Ferramentas/Caçar B-rolls.', 'avulsa': True, 'reaproveita': False, 'custo': 'Sem consumo de créditos do app.'},
@@ -285,8 +288,8 @@ def handle(h, method, legacy_jobs):
                 options = TA.normalize(b.get('opcoes') or S.treatment_settings())
                 result = M.submit('tratamento_audio', 'Tratar áudios gerados', TA.treat_rows, 'render', dedupe_key='tratar:' + str(out),
                                   out=str(out), ids=ids, options=options).to_dict()
-        elif method == 'POST' and path in ('/api/ferramentas/tratamento/enviar', '/api/ferramentas/separacao/enviar'):
-            kind = 'Tratamento de audio' if 'tratamento' in path else 'Separacao de voz'
+        elif method == 'POST' and path in ('/api/ferramentas/tratamento/enviar', '/api/ferramentas/separacao/enviar', '/api/ferramentas/lote-vozes/enviar'):
+            kind = 'Tratamento de audio' if 'tratamento' in path else 'Audios em lote' if 'lote-vozes' in path else 'Separacao de voz'
             token, folder = _tool_session(kind, h.headers.get('X-Sessao', ''))
             target = _upload(h, folder)
             result = {'sessao': token, 'arquivo': target.name, 'pasta': str(folder)}
@@ -306,6 +309,31 @@ def handle(h, method, legacy_jobs):
                 raise ValueError('Envie o arquivo antes de separar.')
             result = M.submit('separacao', 'Separar voz e trilha', separate_job, 'render', dedupe_key='separar:' + token,
                               source=str(folder / name), folder=str(folder)).to_dict()
+        elif method == 'GET' and path == '/api/ferramentas/lote-vozes/estado':
+            from . import credenciais as C
+            from . import lote_vozes as LV
+            from . import vozes as V
+            result = {'chaves': {p: C.status(p)['configurada'] for p in V.MODELS}, 'modelos': {p: sorted(m) for p, m in V.MODELS.items()},
+                      'limites': LV.LIMITS, 'max_linhas': LV.MAX_LINES}
+        elif method == 'GET' and path == '/api/ferramentas/lote-vozes/resultado':
+            from . import lote_vozes as LV
+            token, folder = _tool_session('Audios em lote', (q.get('sessao') or [''])[0] or 'x')
+            state = LV.load_state(folder)
+            result = {'pasta': str(folder), 'relativo': S.tool_relative(folder), 'itens': state.get('itens', []),
+                      'voz': state.get('voz_clonada', '')}
+        elif method == 'POST' and path in ('/api/ferramentas/lote-vozes/processar', '/api/ferramentas/lote-vozes/zip'):
+            from . import lote_vozes as LV
+            b = _body(h, 1 << 20)
+            token, folder = _tool_session('Audios em lote', str(b.get('sessao') or ''))
+            if path.endswith('/zip'):
+                result = LV.package(folder, b.get('arquivos'))
+                result.update(relativo=S.tool_relative(folder))
+            else:
+                options, key = LV.normalize(b, folder)
+                result = M.submit('lote_vozes', 'Gerar áudios em lote', lambda job, folder=str(folder): LV.run(job, folder, options, key), 'render',
+                                  dedupe_key='lote:' + token, folder=str(folder))
+                result = result.to_dict()
+                result['sessao'] = token
         elif method == 'POST' and path == '/api/ferramentas/abrir':
             from .sistema import abrir
             target = Path(str(_body(h).get('caminho', ''))).resolve()
