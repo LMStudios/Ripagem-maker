@@ -166,13 +166,14 @@
   $('speech-texts').click();
   document.dispatchEvent(new CustomEvent('mentions:open-review',{detail:mention}));
  }
+ let quickReviewLabel = null;
  function showQuickError(message, action) {
   $('flow-quick-error').textContent = message;
   const button = $('flow-quick-review-mention');
   const mention = action?.tipo === 'revisar_mencao' ? action.trecho : null;
   const usage = action?.tipo === 'revisar_uso';
-  if (!button.dataset.label) button.dataset.label = button.textContent;
-  button.textContent = usage ? 'Abrir a conferência do modo de uso' : button.dataset.label;
+  if (quickReviewLabel === null) quickReviewLabel = button.textContent;
+  if (usage || button.textContent !== quickReviewLabel) button.textContent = usage ? 'Abrir a conferência do modo de uso' : quickReviewLabel;
   button.hidden = !mention && !usage;
   $('flow-quick-review-xml').hidden=!mention;
   button.onclick=mention?()=>focusMention(mention):usage?()=>{
