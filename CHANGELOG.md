@@ -1,5 +1,14 @@
 # Notas de versão
 
+## Próxima versão (não publicada)
+
+- Modo de uso: o texto final de cada frase adaptada, editada ou vinda do Gemini é conferido antes de liberar a voz. Sinais da instrução antiga bloqueiam a confirmação, a menos que haja uma justificativa registrada.
+- Mais frases de uso detectadas sem a palavra da forma ("cola na pele", misturar em bebidas, gotas em água, tomar por dia, mastigar). Sabor, textura e quantidade por embalagem ficam pendentes em vez de troca automática.
+- Conferência final do modo de uso no roteiro inteiro, inclusive nos trechos que ficariam com o áudio original. O XML só é gerado quando cada trecho estiver substituído ou descartado com motivo. Varredura opcional com o Gemini.
+- Ficha do produto novo no perfil do produto (forma, via, instrução, descrição, embalagem e sabor).
+- Relatório do modo de uso em HTML, também gerado junto de cada XML.
+- Etapas de Prévia e Legendas desativadas no fluxo guiado: depois de Takes, o fluxo segue para a Entrega.
+
 ## 3.16.0
 
 - Nova aparência: paleta, tipografia, botões, campos, abas, avisos e diálogos seguem um único sistema visual no painel e na Troca de potes.

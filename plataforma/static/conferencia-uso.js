@@ -10,7 +10,7 @@
  box.innerHTML = `<h3>Conferência final do modo de uso</h3>
   <p class="meta">Todas as frases do roteiro com sinal da forma antiga, inclusive as que ficariam com o áudio original. A entrega do XML só libera quando cada uma estiver substituída por uma fala aprovada ou descartada com motivo.</p>
   <p id="usage-final-summary" role="status"></p>
-  <div class="links"><button type="button" class="ghost" id="usage-final-refresh">Atualizar conferência</button></div>
+  <div class="links"><button type="button" class="ghost" id="usage-final-refresh">Atualizar conferência</button><button type="button" class="ghost" id="usage-final-report">Gerar relatório do modo de uso</button><span id="usage-final-report-link"></span></div>
   <details id="usage-final-ai"><summary>Varredura extra com Gemini · usa cota</summary>
    <p class="meta">O Gemini lê o roteiro inteiro e aponta frases que as regras não pegam, como "It works while you sleep". Ele só aponta; nada é alterado sem você.</p>
    <label><input type="checkbox" id="usage-final-consent"> Autorizo enviar a transcrição deste trabalho ao Gemini.</label>
@@ -83,6 +83,11 @@
  }
  function schedule() { clearTimeout(queued); queued = setTimeout(refresh, 500); }
  $('usage-final-refresh').onclick = () => act($('usage-final-refresh'), refresh);
+ $('usage-final-report').onclick = () => act($('usage-final-report'), async () => {
+  const result = await U.call('uso-relatorio');
+  const href = '/files/' + [folder, ...result.arquivo.split('/')].map(encodeURIComponent).join('/');
+  $('usage-final-report-link').innerHTML = `<a class="btn" target="_blank" rel="noopener" href="${href}">Abrir relatório</a> <a class="btn ghost" download href="${href}?dl=1">Baixar</a> <span class="meta">${result.pronto ? 'Sem pendências de modo de uso.' : 'Ainda há pendências.'}</span>`;
+ });
  $('usage-final-consent').onchange = () => { $('usage-final-gemini').disabled = !$('usage-final-consent').checked; };
  $('usage-final-gemini').onclick = () => act($('usage-final-gemini'), async () => {
   const job = await U.call('uso-gemini', {autoriza_envio: $('usage-final-consent').checked});

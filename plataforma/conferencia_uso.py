@@ -321,3 +321,89 @@ def submit_gemini(out, authorized):
         return gemini_scan(job, out, key)
     return M.submit('gemini_uso', 'Varrer o roteiro com Gemini (modo de uso)', run, 'render',
                     dedupe_key='gemini-uso:' + str(Path(out).resolve()), out=str(out)).to_dict()
+
+
+# ---------------------------------------------------------------- Relatório do modo de uso
+
+FORM_NAMES = {'spray': 'Spray', 'patch': 'Adesivo (patch)', 'dropper': 'Conta-gotas', 'capsule': 'Cápsula',
+              'powder': 'Pó', 'gummy': 'Goma', 'liquid': 'Líquido'}
+ROUTES = {'oral': 'Oral', 'ingerir': 'Ingestão', 'sublingual': 'Sublingual', 'cutanea': 'Cutânea'}
+
+
+def _source(row):
+    if row.get('forma_justificativa'):
+        return 'Justificado'
+    if row.get('forma_ia_aplicada'):
+        return 'Gemini, conferido' if row.get('forma_confirmada') else 'Gemini'
+    if row['novo'].strip() != str(row.get('base_novo', row['original'])).strip():
+        return 'Editado à mão'
+    return 'Automático'
+
+
+def summary(out, plan=None):
+    """Resumo do modo de uso para relatórios e manifestos de entrega."""
+    plan = T.load(out) if plan is None else plan
+    form = config(plan)
+    if not form.get('ativo'):
+        return {'ativo': False}
+    rows = [r for r in plan['itens'] if r.get('forma_detectada') or r.get('forma_pendente')]
+    final = scan(out, plan)
+    adapted = []
+    for r in rows:
+        state = 'pendente' if (r.get('forma_pendente') and not r.get('forma_confirmada')) or r.get('forma_residuos') else 'confirmada'
+        adapted.append({'id': r['id'], 'inicio_ms': r['inicio_ms'], 'original': r['original'], 'novo': r['novo'],
+                        'selecionada': bool(r.get('aprovado')), 'situacao': state, 'fonte': _source(r),
+                        'justificativa': r.get('forma_justificativa', ''), 'sinais': r.get('forma_residuos', [])})
+    statuses = {}
+    for item in final.get('itens', []):
+        statuses[item['status']] = statuses.get(item['status'], 0) + 1
+    return {'ativo': True, 'configuracao': {k: v for k, v in form.items() if k != 'ativo'},
+            'frases_adaptadas': adapted,
+            'totais': {'adaptadas': len(adapted), 'confirmadas': sum(a['situacao'] == 'confirmada' for a in adapted),
+                       'pendentes': sum(a['situacao'] == 'pendente' for a in adapted),
+                       'gemini': sum(a['fonte'].startswith('Gemini') for a in adapted),
+                       'editadas': sum(a['fonte'] == 'Editado à mão' for a in adapted),
+                       'justificadas': sum(a['fonte'] == 'Justificado' for a in adapted),
+                       'conferencia_final': statuses, 'sem_decisao': len(final.get('pendencias', []))},
+            'conferencia_final': [{k: i.get(k) for k in ('inicio_ms', 'texto', 'motivos', 'status', 'motivo_descarte')} for i in final.get('itens', [])],
+            'varredura_gemini': final.get('gemini', {})}
+
+
+def report(out):
+    """Gera trocas/relatorio_modo_uso.html, legível sem o app, com o que mudou e quem decidiu."""
+    import html
+    from datetime import datetime
+    out = Path(out)
+    plan = T.load(out)
+    data = summary(out, plan)
+    if not data['ativo']:
+        raise ValueError('A troca de forma não está ativa neste trabalho.')
+    e = lambda v: html.escape(str(v or ''))
+    t = lambda ms: f"{ms // 60000:02}:{ms // 1000 % 60:02}"
+    c, n = data['configuracao'], data['totais']
+    fields = [('Forma original', FORM_NAMES.get(c['origem'], c['origem'])), ('Forma nova', FORM_NAMES.get(c['destino'], c['destino'])),
+              ('Via de uso', ROUTES.get(c.get('via_uso'), '—')), ('Instrução confirmada', c.get('uso_novo') or '—'),
+              ('Descrição confirmada', c.get('descricao_nova') or '—'), ('Embalagem', c.get('embalagem') or '—'),
+              ('Sabor e textura', c.get('sabor') or '—'), ('Substituição exata', (c.get('uso_original') + ' → ' + c.get('uso_novo')) if c.get('uso_original') else '—')]
+    rows = ''.join(f"<tr class=\"{'warn' if a['situacao'] == 'pendente' else ''}\"><td>{t(a['inicio_ms'])}</td><td>{e(a['original'])}</td><td>{e(a['novo'])}</td>"
+                   f"<td>{e(a['fonte'])}{'<br><small>' + e(a['justificativa']) + '</small>' if a['justificativa'] else ''}</td>"
+                   f"<td>{'Confirmada' if a['situacao'] == 'confirmada' else 'Pendente'}{'<br><small>' + e(' '.join(a['sinais'])) + '</small>' if a['sinais'] else ''}</td>"
+                   f"<td>{'Sim' if a['selecionada'] else 'Não'}</td></tr>" for a in data['frases_adaptadas'])
+    checks = ''.join(f"<tr class=\"{'warn' if i['status'] in PENDING else ''}\"><td>{t(i['inicio_ms'])}</td><td>{e(i['texto'])}</td><td>{e(' · '.join(i['motivos']))}</td>"
+                     f"<td>{e(LABELS[i['status']])}{'<br><small>Motivo: ' + e(i['motivo_descarte']) + '</small>' if i.get('motivo_descarte') else ''}</td></tr>" for i in data['conferencia_final'])
+    g = data['varredura_gemini']
+    gemini = ('Concluída' if g.get('concluido') else 'Parcial' if g.get('frases_analisadas') else 'Desatualizada' if g.get('desatualizado') else 'Não executada') + (f" · {g.get('frases_analisadas', 0)} frases · {e(g.get('modelo'))}" if g.get('frases_analisadas') else '')
+    ok = n['sem_decisao'] == 0 and n['pendentes'] == 0
+    page = f"""<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Modo de uso · {e(plan.get('produto_novo') or plan.get('produto'))}</title>
+<style>body{{font:14px/1.5 system-ui,sans-serif;margin:32px auto;max-width:1100px;padding:0 16px;color:#1d1f24}}h1{{margin-bottom:4px}}table{{border-collapse:collapse;width:100%;margin:12px 0 28px}}th,td{{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top}}th{{background:#f4f4f6}}tr.warn td{{background:#fff4e5}}small{{color:#666}}.ok{{color:#16794b}}.bad{{color:#b3261e}}dl{{display:grid;grid-template-columns:200px 1fr;gap:4px 16px}}dt{{color:#666}}.n{{display:flex;gap:24px;flex-wrap:wrap}}.n b{{font-size:20px;display:block}}</style></head><body>
+<h1>Relatório do modo de uso</h1><p>{e(plan.get('produto'))} → {e(plan.get('produto_novo'))} · gerado em {datetime.now().strftime('%d/%m/%Y %H:%M')}</p>
+<p class="{'ok' if ok else 'bad'}"><b>{'Pronto para entrega: nenhuma pendência de modo de uso.' if ok else 'Ainda há pendências de modo de uso.'}</b></p>
+<div class="n"><div><b>{n['adaptadas']}</b>frases adaptadas</div><div><b>{n['confirmadas']}</b>confirmadas</div><div><b>{n['pendentes']}</b>pendentes</div><div><b>{n['gemini']}</b>vindas do Gemini</div><div><b>{n['editadas']}</b>editadas à mão</div><div><b>{n['justificadas']}</b>justificadas</div><div><b>{n['sem_decisao']}</b>trechos sem decisão</div></div>
+<h2>Configuração</h2><dl>{''.join(f'<dt>{k}</dt><dd>{e(v)}</dd>' for k, v in fields)}</dl>
+<h2>Frases adaptadas</h2><table><tr><th>Tempo</th><th>Original</th><th>Nova</th><th>Origem do texto</th><th>Situação</th><th>Na montagem</th></tr>{rows or '<tr><td colspan=6>Nenhuma.</td></tr>'}</table>
+<h2>Conferência final do roteiro</h2><p>Varredura do Gemini: {gemini}</p><table><tr><th>Tempo</th><th>Trecho</th><th>Por que apareceu</th><th>Decisão</th></tr>{checks or '<tr><td colspan=4>Nenhum trecho com sinal de uso da forma antiga.</td></tr>'}</table>
+<p><small>Confere a transcrição disponível e os textos das falas. Não comprova a pronúncia dos áudios gerados.</small></p></body></html>"""
+    file = out / 'trocas' / 'relatorio_modo_uso.html'
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(page, encoding='utf-8')
+    return {'arquivo': file.relative_to(out).as_posix(), 'totais': n, 'pronto': ok}

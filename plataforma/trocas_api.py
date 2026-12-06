@@ -109,6 +109,7 @@ def handle(h,path,root):
             elif path=='/fatiador/trocas/esquecer-chave':result=V.forget()
             elif path=='/fatiador/trocas/perfis':result=P.read()
             elif path=='/fatiador/trocas/perfil-salvar':result=P.save(body)
+            elif path=='/fatiador/trocas/perfil-ficha':result=P.save_sheet(body)
             elif path=='/fatiador/trocas/chave-status':
                 from . import credenciais as C
                 result={'configurados':[p for p in V.MODELS if C.status(p)['configurada'] or p in V.KEYS]}
@@ -303,6 +304,7 @@ def handle(h,path,root):
                     elif action=='uso-descartar':result=CU.dismiss(out,body.get('id'),body.get('motivo'))
                     elif action=='uso-restaurar':result=CU.restore(out,body.get('id'))
                     elif action=='uso-incluir':result=CU.include(out,body.get('id'))
+                    elif action=='uso-relatorio':result=CU.report(out)
                     elif action=='uso-gemini':result=CU.submit_gemini(out,body.get('autoriza_envio'))
                     else:raise ValueError('Ação de conferência do modo de uso inválida.')
                 elif path in ('/fatiador/trocas/gemini-gerar','/fatiador/trocas/gemini-estado','/fatiador/trocas/gemini-aplicar'):

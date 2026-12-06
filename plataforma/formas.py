@@ -25,7 +25,13 @@ def normalize(config):
     if route and ((target=='patch' and route!='cutanea') or (target not in ('patch','spray') and route=='cutanea')):raise ValueError('Confira a via de uso da forma selecionada.')
     description=str(c.get('descricao_nova','')).strip()
     if len(description)>2000:raise ValueError('Descrição confirmada: máximo de 2000 caracteres.')
-    return {'ativo':True,'origem':source,'destino':target,'uso_original':before,'uso_novo':after,'descricao_nova':description,**({'via_uso':route} if route else {})}
+    # Dados da ficha do produto novo; só entram na configuração quando preenchidos.
+    extra={}
+    for key,label in (('embalagem','Conteúdo da embalagem'),('sabor','Sabor e textura')):
+        value=str(c.get(key,'')).strip()
+        if len(value)>300:raise ValueError(label+': máximo de 300 caracteres.')
+        if value:extra[key]=value
+    return {'ativo':True,'origem':source,'destino':target,'uso_original':before,'uso_novo':after,'descricao_nova':description,**({'via_uso':route} if route else {}),**extra}
 
 FORM_PATTERNS={name:re.compile(r'(?<!\w)(?:'+form['pattern']+r')(?!\w)',re.I) for name,form in FORMS.items()}
 
@@ -157,7 +163,14 @@ def residue(text,config):
     verbs=_hits(INSTRUCTIONS[source],instruction_probe(probe),config,target_rules)+_hits(USAGE.get(source,r'(?!)'),probe,config,target_rules)+_hits(FOLLOWUP.get(source,r'(?!)'),probe,config,target_rules)
     if verbs:reasons.append('Ainda tem instrução de uso da forma antiga: '+', '.join(dict.fromkeys(v.lower() for v in verbs))+'.')
     if source=='patch' and target not in ('patch','spray') and SKIN_ROUTE.search(probe):reasons.append('Ainda fala em aplicação pela pele.')
-    doses=[m[0] for m in DOSE.finditer(probe)]
+    # Quantidades que aparecem na instrução, descrição ou embalagem confirmadas não contam como resíduo.
+    confirmed=' '.join(str(config.get(k,'')) for k in ('uso_novo','descricao_nova','embalagem')).casefold()
+    tokens=set(re.findall(r'\w+',confirmed))
+    def known(dose):
+        if dose.casefold() in confirmed:return True
+        numbers=re.findall(r'\d+(?:[.,]\d+)?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|um|uma|dois|duas|tr[eê]s|un|una|dos|tres)\b',dose,re.I)
+        return bool(numbers) and all(n.casefold() in tokens for n in numbers)
+    doses=[m[0] for m in DOSE.finditer(probe) if not known(m[0])]
     if doses:reasons.append('Dose, quantidade ou frequência fora da instrução confirmada: '+', '.join(dict.fromkeys(d.lower() for d in doses))+'.')
     return reasons
 
@@ -215,9 +228,13 @@ def adapt(text,config):
         relevant=match(sentence,config) or has_instruction
         incompatible=contradiction(sentence,config)
         if relevant and not has_instruction and quantified and PACKAGING.search(sentence):
-            result.append(sentence);notes.append(PACKAGING_PENDING);continue
+            result.append(sentence);notes.append(PACKAGING_PENDING)
+            if config.get('embalagem'):notes.append('Conteúdo confirmado do produto novo: '+config['embalagem'])
+            continue
         if relevant and not has_instruction and not mechanism and SENSORY.search(sentence):
-            result.append(sentence);notes.append(SENSORY_PENDING);continue
+            result.append(sentence);notes.append(SENSORY_PENDING)
+            if config.get('sabor'):notes.append('Sabor/textura confirmados do produto novo: '+config['sabor'])
+            continue
         if relevant and (has_instruction or mechanism or quantified or incompatible):
             # Instruções podem conter a rota antiga (pele/língua); ela é retirada junto da frase.
             description=config.get('descricao_nova','').strip();usage=config.get('uso_novo','').strip()
