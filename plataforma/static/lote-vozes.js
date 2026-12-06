@@ -82,7 +82,12 @@
     : mode() === 'id' && !/^[A-Za-z0-9_-]{1,256}$/.test($('#lv-voice').value.trim()) ? 'Informe o ID da voz.'
     : mode() === 'clone' && !sampleFile && !sample ? 'Envie a amostra.' : mode() === 'clone' && !$('#lv-clone-ok').checked ? 'Confirme a autorização de clonagem.'
     : !$('#lv-send-ok').checked ? 'Autorize o envio e o consumo de créditos.' : running ? 'Aguarde a geração atual.' : '';
-   $('#lv-why').textContent = why; go.disabled = !!why;
+   const has = (result?.itens || []).filter(r => r.arquivo).map(r => r.texto);
+   const plain = l.map(x => x.replace(/^\[[^\[\]]{1,60}\]\s*/, '').replace(/\s+/g, ' ').trim());
+   const missing = plain.filter(t => !has.includes(t)).length;
+   go.textContent = has.length ? (missing ? `Gerar o que falta (${missing})` : 'Tudo gerado') : 'Gerar áudios';
+   const why2 = why || (has.length && !missing ? 'Todas as falas já têm áudio. Para gerar de novo, selecione e use “Refazer selecionadas”.' : '');
+   $('#lv-why').textContent = why2; go.disabled = !!why2;
    $('#lv-redo').disabled = running || !!why || !selected().length;
    return !why;
   }
@@ -145,6 +150,7 @@
      voz: mode() === 'id' ? $('#lv-voice').value.trim() : '', amostra: mode() === 'clone' ? sample : '',
      autoriza_clonagem: $('#lv-clone-ok').checked, excluir_clone: $('#lv-clone-del').checked, autoriza_envio: $('#lv-send-ok').checked};
     if (only) body.somente = only;
+    else if ((result?.itens || []).some(r => r.arquivo)) body.so_faltantes = true;
     const job = await post('/api/ferramentas/lote-vozes/processar', body);
     session = job.sessao; persist();
     R.watch(job, box, {
@@ -160,9 +166,12 @@
   }
   go.onclick = () => start(null);
   $('#lv-redo').onclick = () => {
-   const only = selected(), max = lines().length, valid = only.filter(n => n <= max);
-   if (!valid.length) { $('#lv-err').textContent = 'As falas selecionadas não existem mais na lista.'; return; }
-   if (valid.length !== only.length) toast('Algumas falas selecionadas não estão mais na lista e foram ignoradas.');
+   // A lista pode ter mudado depois da geração: localiza cada fala escolhida pelo texto, não pela posição antiga.
+   const current = lines().map(l => l.replace(/^\[[^\[\]]{1,60}\]\s*/, '').replace(/\s+/g, ' ').trim());
+   const wanted = (result?.itens || []).filter(r => selected().includes(r.n)).map(r => r.texto);
+   const valid = [...new Set(wanted.map(t => current.indexOf(t) + 1).filter(n => n > 0))].sort((a, b) => a - b);
+   if (!valid.length) { $('#lv-err').textContent = 'As falas selecionadas não estão mais na lista. Gere a lista de novo.'; return; }
+   if (valid.length !== wanted.length) toast('Algumas falas selecionadas não estão mais na lista e foram ignoradas.');
    start(valid);
   };
   reload();

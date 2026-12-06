@@ -320,7 +320,7 @@ def handle(h, method, legacy_jobs):
             token, folder = _tool_session('Audios em lote', (q.get('sessao') or [''])[0] or 'x')
             state = LV.load_state(folder)
             result = {'pasta': str(folder), 'relativo': S.tool_relative(folder), 'itens': state.get('itens', []),
-                      'voz': state.get('voz_clonada', '')}
+                      'voz': (state.get('clone') or {}).get('voz') or state.get('voz_clonada', '')}
         elif method == 'POST' and path in ('/api/ferramentas/lote-vozes/processar', '/api/ferramentas/lote-vozes/zip'):
             from . import lote_vozes as LV
             b = _body(h, 1 << 20)
@@ -330,6 +330,9 @@ def handle(h, method, legacy_jobs):
                 result.update(relativo=S.tool_relative(folder))
             else:
                 options, key = LV.normalize(b, folder)
+                if any(getattr(j, 'dedupe_key', None) == 'lote:' + token and j.status in ('na_fila', 'executando') and not j.cancel
+                       for j in list(M.JOBS.values())):
+                    raise ValueError('Já há uma geração em andamento neste lote. Aguarde terminar (ou cancele) antes de gerar ou refazer outras falas.')
                 result = M.submit('lote_vozes', 'Gerar áudios em lote', lambda job, folder=str(folder): LV.run(job, folder, options, key), 'render',
                                   dedupe_key='lote:' + token, folder=str(folder))
                 result = result.to_dict()

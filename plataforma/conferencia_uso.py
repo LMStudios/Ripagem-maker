@@ -360,7 +360,8 @@ def summary(out, plan=None):
     return {'ativo': True, 'configuracao': {k: v for k, v in form.items() if k != 'ativo'},
             'frases_adaptadas': adapted,
             'totais': {'adaptadas': len(adapted), 'confirmadas': sum(a['situacao'] == 'confirmada' for a in adapted),
-                       'pendentes': sum(a['situacao'] == 'pendente' for a in adapted),
+                       # Só frases selecionadas entram na entrega; as demais ficam com o áudio original e passam pela conferência final.
+                       'pendentes': sum(a['situacao'] == 'pendente' and a['selecionada'] for a in adapted),
                        'gemini': sum(a['fonte'].startswith('Gemini') for a in adapted),
                        'editadas': sum(a['fonte'] == 'Editado à mão' for a in adapted),
                        'justificadas': sum(a['fonte'] == 'Justificado' for a in adapted),

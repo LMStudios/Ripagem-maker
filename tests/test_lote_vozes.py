@@ -121,7 +121,7 @@ class LoteVozesTests(unittest.TestCase):
                 result = LV.run(FakeJob(), self.folder, options, key)
             self.assertEqual(clone.call_count, 1)  # reaproveitou o clone
             delete.assert_called_once_with('elevenlabs', 'SEGREDO', 'clone1')
-        self.assertEqual(LV.load_state(self.folder)['voz_clonada'], '')
+        self.assertEqual(LV.load_state(self.folder)['clone'], {})
         self.assertEqual(result['voz'], '')
 
     def test_clone_requiring_verification_fails_all_and_persists(self):
@@ -133,8 +133,51 @@ class LoteVozesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'verificação'):
                 LV.run(FakeJob(), self.folder, options, key)
         speech.assert_not_called()
-        delete.assert_called_once()
-        self.assertEqual([r['status'] for r in LV.load_state(self.folder)['itens']], ['erro'] * 3)
+        delete.assert_not_called()  # a mensagem pede para verificar a voz: ela precisa continuar existindo
+        state = LV.load_state(self.folder)
+        self.assertEqual([r['status'] for r in state['itens']], ['erro'] * 3)
+        self.assertIn('c9', state['itens'][0]['erro'])
+        self.assertEqual(state['clone'], {})  # não reaproveita um clone ainda não verificado
+
+    def test_model_change_and_inserted_line_never_overwrite_or_lose_audio(self):
+        options, key = LV.normalize(body(texto='Primeira fala\nSegunda fala'), self.folder)
+        with patch.object(LV.V, 'speech', return_value=b'v1'):
+            LV.run(FakeJob(), self.folder, options, key)
+        options, key = LV.normalize(body(texto='Primeira fala\nSegunda fala', model='eleven_turbo_v2_5'), self.folder)
+        with patch.object(LV.V, 'speech', return_value=b'v2'):
+            result = LV.run(FakeJob(), self.folder, options, key)
+        self.assertEqual((self.folder / '01_Primeira_fala.mp3').read_bytes(), b'v1')
+        self.assertEqual(result['itens'][0]['arquivo'], '01_Primeira_fala_v2.mp3')
+        # Linha nova no topo: as antigas mudam de número mas continuam com o áudio.
+        options, key = LV.normalize(body(texto='Nova abertura\nPrimeira fala\nSegunda fala', somente=[1]), self.folder)
+        with patch.object(LV.V, 'speech', return_value=b'v3') as speech:
+            result = LV.run(FakeJob(), self.folder, options, key)
+        self.assertEqual(speech.call_count, 1)
+        self.assertEqual([(r['n'], r['status']) for r in result['itens']], [(1, 'gerada'), (2, 'gerada'), (3, 'gerada')])
+        self.assertEqual(result['itens'][1]['arquivo'], '01_Primeira_fala_v2.mp3')
+        self.assertEqual(LV.package(self.folder, [r['arquivo'] for r in result['itens']])['quantidade'], 3)
+
+    def test_generate_missing_only_skips_existing_audio(self):
+        options, key = LV.normalize(body(), self.folder)
+        with patch.object(LV.V, 'speech', side_effect=lambda *a: b'' if a[3] == 'Terceira fala' else b'a'):
+            LV.run(FakeJob(), self.folder, options, key)
+        options, key = LV.normalize(body(texto='Primeira fala\n[cta] Clique no botão\nTerceira fala\nQuarta fala', so_faltantes=True), self.folder)
+        with patch.object(LV.V, 'speech', return_value=b'b') as speech:
+            result = LV.run(FakeJob(), self.folder, options, key)
+        self.assertEqual([c.args[3] for c in speech.call_args_list], ['Terceira fala', 'Quarta fala'])
+        self.assertEqual([r['status'] for r in result['itens']], ['gerada'] * 4)
+
+    def test_id_mode_keeps_previous_clone_remembered(self):
+        (self.folder / 'voz.wav').write_bytes(b'x')
+        options, key = LV.normalize(body(voz='', amostra='voz.wav', autoriza_clonagem=True), self.folder)
+        with patch.object(LV, 'prepare_sample', return_value=self.folder / 'voz.wav'), \
+             patch.object(LV.V, 'clone', return_value=('clone1', False)) as clone, patch.object(LV.V, 'speech', return_value=b'a'):
+            LV.run(FakeJob(), self.folder, options, key)
+            options, key = LV.normalize(body(somente=[1]), self.folder)  # rodada com ID de voz
+            LV.run(FakeJob(), self.folder, options, key)
+            options, key = LV.normalize(body(voz='', amostra='voz.wav', autoriza_clonagem=True, somente=[2]), self.folder)
+            LV.run(FakeJob(), self.folder, options, key)
+        self.assertEqual(clone.call_count, 1)
 
     def test_cancel_keeps_finished_files(self):
         options, key = LV.normalize(body(), self.folder)

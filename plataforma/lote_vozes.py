@@ -106,7 +106,8 @@ def normalize(body, folder):
     except RuntimeError as error:
         raise ValueError(str(error)) from None
     options = {'provider': provider, 'model': model, 'itens': items, 'voz': voice, 'amostra': sample,
-               'excluir_clone': bool(body.get('excluir_clone')), 'somente': only}
+               'excluir_clone': bool(body.get('excluir_clone')), 'somente': only,
+               'so_faltantes': bool(body.get('so_faltantes')) and only is None}
     return options, key
 
 
@@ -129,16 +130,24 @@ def run(job, folder, options, key):
     folder = Path(folder)
     provider, model, items = options['provider'], options['model'], options['itens']
     previous = load_state(folder)
-    old = {(r.get('n'), r.get('texto')): r for r in previous.get('itens', [])} if previous.get('provider') == provider and previous.get('model') == model else {}
+    # Linhas já geradas são reconhecidas pelo texto (não pela posição): inserir ou mover linhas não perde áudio.
+    old = {}
+    for row in previous.get('itens', []):
+        if row.get('arquivo') or row.get('texto') not in old:
+            old[row.get('texto')] = row
     todo = set(options['somente'] or range(1, len(items) + 1))
-    voice, created, reused, warnings = options['voz'], '', '', []
-    if not voice and previous.get('voz_clonada') and previous.get('amostra') == options['amostra'] and previous.get('provider') == provider:
-        voice = reused = previous['voz_clonada']  # clone mantido da rodada anterior: não clona (nem cobra) de novo
+    if options.get('so_faltantes'):  # "Gerar o que falta": só linhas novas, alteradas ou com erro — não cobra de novo o que já existe
+        todo = {n for n, item in enumerate(items, 1) if not old.get(item['texto'], {}).get('arquivo')}
+    clone = previous.get('clone') or ({'voz': previous.get('voz_clonada'), 'amostra': previous.get('amostra'), 'provider': previous.get('provider')}
+                                      if previous.get('voz_clonada') else {})
+    voice, created, reused, unverified, warnings = options['voz'], '', '', '', []
+    if not voice and clone.get('voz') and clone.get('amostra') == options['amostra'] and clone.get('provider') == provider:
+        voice = reused = clone['voz']  # clone mantido da rodada anterior: não clona (nem cobra) de novo
     results = []
     for n, item in enumerate(items, 1):
-        kept = old.get((n, item['texto']))
+        kept = old.get(item['texto'])
         if n not in todo and kept:
-            results.append(kept)
+            results.append(dict(kept, n=n, nome=item['nome']))
         elif n not in todo:
             results.append({'n': n, 'texto': item['texto'], 'nome': item['nome'], 'status': 'nao_gerada'})
         else:
@@ -152,9 +161,14 @@ def run(job, folder, options, key):
                         'erros': sum(1 for r in results if r and r.get('erro')), 'indeterminado': False}
 
     def persist():
-        save_state(folder, {'provider': provider, 'model': model, 'amostra': options['amostra'],
-                            'voz_clonada': '' if options['excluir_clone'] else (reused or created),
-                            'itens': [r for r in results if r]})
+        used = created or reused
+        if unverified or (used and options['excluir_clone']):
+            kept_clone = {}
+        elif used:
+            kept_clone = {'voz': used, 'amostra': options['amostra'], 'provider': provider}
+        else:
+            kept_clone = clone  # rodada com ID de voz: o clone anterior continua lembrado (e na sua conta)
+        save_state(folder, {'provider': provider, 'model': model, 'clone': kept_clone, 'itens': [r for r in results if r]})
 
     progress('Preparando')
     try:
@@ -167,7 +181,9 @@ def run(job, folder, options, key):
             voice, verification = V.clone(provider, key, sample, 'DR Studio · Lote · ' + job.id)
             created = voice
             if verification:
-                raise ValueError('Esta voz exige verificação no ElevenLabs. Verifique a voz na sua conta e informe o ID dela.')
+                unverified = voice
+                raise ValueError(f'Esta voz ({voice}) exige verificação no ElevenLabs. Ela foi mantida na sua conta: verifique-a lá '
+                                 'e depois use "Usar um ID de voz que já existe" com esse ID.')
         for n in pending:
             if job.cancel:
                 raise M.Cancelled()
@@ -180,8 +196,7 @@ def run(job, folder, options, key):
                 if not data:
                     raise ValueError('O serviço devolveu um áudio vazio.')
                 name = file_name(n, item, len(items))
-                kept = old.get((n, item['texto']))
-                if kept and kept.get('arquivo'):  # refazer: nova versão, sem sobrescrever a que você já ouviu
+                if (folder / name).exists():  # refazer: nova versão, sem sobrescrever a que você já ouviu
                     version = 2
                     while (folder / name.replace('.mp3', f'_v{version}.mp3')).exists():
                         version += 1
@@ -205,12 +220,12 @@ def run(job, folder, options, key):
             raise
         raise ValueError(str(error).replace(key, '[chave omitida]')) from None
     finally:
-        clone = created or reused
-        if clone and options['excluir_clone']:
+        used = created or reused
+        if used and options['excluir_clone'] and not unverified:
             try:
-                V.delete_created(provider, key, clone)
+                V.delete_created(provider, key, used)
             except Exception:  # noqa: BLE001
-                warnings.append('Não foi possível excluir o clone criado. Confira a lista de vozes da sua conta: ' + clone)
+                warnings.append('Não foi possível excluir o clone criado. Confira a lista de vozes da sua conta: ' + used)
         elif created:
             warnings.append('O clone ficou salvo na sua conta e será reaproveitado ao refazer falas: ' + created)
     persist()

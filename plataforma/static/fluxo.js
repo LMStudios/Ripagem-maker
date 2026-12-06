@@ -170,9 +170,16 @@
   $('flow-quick-error').textContent = message;
   const button = $('flow-quick-review-mention');
   const mention = action?.tipo === 'revisar_mencao' ? action.trecho : null;
-  button.hidden = !mention;
+  const usage = action?.tipo === 'revisar_uso';
+  if (!button.dataset.label) button.dataset.label = button.textContent;
+  button.textContent = usage ? 'Abrir a conferência do modo de uso' : button.dataset.label;
+  button.hidden = !mention && !usage;
   $('flow-quick-review-xml').hidden=!mention;
-  button.onclick=mention?()=>focusMention(mention):null;
+  button.onclick=mention?()=>focusMention(mention):usage?()=>{
+   // As pendências de modo de uso ficam na etapa Falas, no card "Conferência final do modo de uso".
+   document.querySelector('[data-flow-step="3"]')?.click();
+   setTimeout(()=>{window.RipagemConferenciaUso?.refresh();$('usage-final')?.scrollIntoView({block:'start'});},400);
+  }:null;
  }
  async function startQuick(revisaoPendencias=false){
   if(quickStarting||quickJob||previewJob||U.busy||V.busy)return;
