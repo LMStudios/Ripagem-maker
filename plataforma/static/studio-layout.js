@@ -117,7 +117,7 @@
   function sync() {
     const step = current(), panel = qa('.wizard-panel').find(p => !p.hidden);
     // Números das etapas na ordem visível; o título não repete "Etapa N de 7".
-    qa('[data-flow-step]', nav).forEach((b, i) => {
+    qa('[data-flow-step]', nav).filter(b => !b.dataset.desativada).forEach((b, i) => {
       b.dataset.slN = String(i + 1);
       const text = b.textContent.replace(/^\s*\d+\.\s*/, '');
       if (text !== b.textContent) b.textContent = text;

@@ -248,10 +248,12 @@ routes['/ajustes'] = async () => {
  if (!header || !location.hash.startsWith('#/ajustes')) return;
  const card = document.createElement('section');
  card.className = 'card';
- card.innerHTML = '<h2>Fluxo de Troca de potes</h2><label class="f"><span><input type="checkbox"> Incluir prévia no fluxo</span></label><p class="small mute">Com a opção desligada, depois de Takes você pode gerar o XML diretamente; a legenda é opcional. Você pode abrir a prévia na entrega quando precisar.</p>';
+ card.innerHTML = '<h2>Fluxo de Troca de potes</h2><label class="f"><span><input type="checkbox"> Incluir prévia no fluxo</span></label><p class="small mute">As etapas de Prévia e Legendas estão desativadas nesta versão. Depois de Takes, o fluxo segue direto para a entrega do XML.</p>';
  const input = card.querySelector('input');
  const key = 'ripagem.flow.preview';
- input.checked = localStorage.getItem(key) === '1';
- input.onchange = () => localStorage.setItem(key, input.checked ? '1' : '0');
+ // Prévia desativada: a opção fica visível, mas travada em desligado.
+ localStorage.setItem(key, '0');
+ input.checked = false;
+ input.disabled = true;
  header.after(card);
 };
