@@ -8,6 +8,8 @@
 !/LEIA-ME*.txt
 !/LEIA-ME*.md
 !/CHANGELOG.md
+!/qa
+/qa/__pycache__
 !/plataforma
 /plataforma/*
 !/plataforma/*.py

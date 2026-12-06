@@ -453,10 +453,10 @@ function renderPR(d){
       <a href="${url("precos_TROCA_NOVO.txt")}" target="_blank">Arquivo (.txt)</a>${PR.some(f=>f.file)?`<a href="#" id="popen">Abrir pasta dos áudios</a>`:""}
       ${PIGN.size?`<button class="ghost" id="preset">Voltar a incluir todas</button>`:""}</div>
     <div class="meta" style="margin-bottom:6px">Desmarque as frases que não devem mudar (ex.: “ganhe 3 frascos grátis”) e clique em Atualizar.</div>
-    ${PR.map((f,i)=>`<div class="utt pr" data-k="${f.speaker}"><div class="t">${fmt(f.start)}<br><b>${f.n}</b><br><input type="checkbox" checked data-pi="${f.start}" title="incluir esta frase" style="min-width:0"></div>
-      <div><span class="tag" style="background:${colorOf[f.speaker]||COLORS[0]}">Speaker ${f.speaker}</span> ${f.trocas.map(t=>`<span class="tag" style="background:#8d6e00">${esc(t)}</span>`).join(" ")}
+    ${PR.map((f,i)=>`<div class="utt pr" data-k="${esc(f.speaker)}"><div class="t">${fmt(f.start)}<br><b>${f.n}</b><br><input type="checkbox" checked data-pi="${f.start}" title="incluir esta frase" style="min-width:0"></div>
+      <div><span class="tag" style="background:${colorOf[f.speaker]||COLORS[0]}">Speaker ${esc(f.speaker)}</span> ${f.trocas.map(t=>`<span class="tag" style="background:#8d6e00">${esc(t)}</span>`).join(" ")}
       ${(f.revisar||[]).map(t=>`<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#fff4df;color:#8a5300;font-size:12.5px">⚠ ${esc(t)}</div>`).join("")}
-      <p>${esc(f.text)}</p><p style="color:var(--acc)">→ [Speaker ${f.speaker}] ${esc(f.novo)}</p>
+      <p>${esc(f.text)}</p><p style="color:var(--acc)">→ [Speaker ${esc(f.speaker)}] ${esc(f.novo)}</p>
       ${f.file?`<span data-audio-placeholder="${url(f.file)}"></span>`:""}
       <div class="links" style="margin-top:6px"><button class="ghost" style="padding:4px 10px;font-size:12px" data-pc="${i}">Copiar novo</button></div></div></div>`).join("")}
     ${PR.length?`<div class="row" style="margin-top:10px"><button id="pupd">Atualizar sem as desmarcadas</button></div>`:""}`;
@@ -487,7 +487,7 @@ function show(s){
     $("filters").querySelectorAll("button").forEach(x=>x.className="ghost");b.className="";
     document.querySelectorAll(".utt").forEach(u=>u.classList.toggle("hidden",b.dataset.k!=="Todos"&&u.dataset.k!==b.dataset.k));
   });
-  $("utts").innerHTML=s.clips.map(c=>`<div class="utt" data-k="${c.speaker}"><div class="t">${fmt(c.start)}</div>
+  $("utts").innerHTML=s.clips.map(c=>`<div class="utt" data-k="${esc(c.speaker)}"><div class="t">${fmt(c.start)}</div>
     <div>${tag(c.speaker)}<p>${esc(c.text)}</p><span data-audio-placeholder="${url(c.file)}"></span></div></div>`).join("");
   $("prod2").value=s.produto||$("prod").value;$("alias2").value=s.produto_aliases||$("alias").value;$("novo2").value=s.produto_novo||$("novo").value;
   renderFrases(s.frases,s.resumo_frases,s.produto_novo,s.detectado?{...s.detectado}:null,s.metricas,false);

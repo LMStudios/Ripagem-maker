@@ -1265,9 +1265,14 @@ class H(BaseHTTPRequestHandler):
         if p.path == "/fatiador/reabrir":
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                if not isinstance(body.get("folder"), str) or not body["folder"]:
+                    return self.send(400, {"erro": "Escolha o projeto para reabrir."})
                 out = STORAGE.job_folder(body["folder"])
                 if not STORAGE.is_job(out):
                     return self.send(404, {"erro": "pasta não encontrada"})
+                missing = [n for n in ("resumo.json", "transcricao_bruta.json") if not (out / n).is_file()]
+                if missing:
+                    return self.send(400, {"erro": "Este projeto está incompleto (falta " + ", ".join(missing) + "). Transcreva o arquivo de novo para recriá-lo."})
                 summary = json.loads((out / "resumo.json").read_text())
                 raw = json.loads((out / "transcricao_bruta.json").read_text())
                 from plataforma import projetos as PROJ
