@@ -6,7 +6,7 @@
   const setup = document.createElement('section');
   setup.className = 'card';
   setup.innerHTML = `<h3>Ripagem automática</h3>
-    <p class="meta">Configure a troca, selecione o vídeo e indique a pasta dos takes. O app transcreve o vídeo inteiro, prepara as falas, monta os takes e gera XML e legendas. Se encontrar uma pendência, ele pausa na etapa certa.</p>
+    <p class="meta">Configure a troca, selecione o vídeo e indique a pasta dos takes. O app transcreve o vídeo inteiro, prepara as falas, monta os takes e gera o XML para o Premiere (legendas desativadas). Se encontrar uma pendência, ele pausa na etapa certa.</p>
     <label><input type="checkbox" id="auto-enabled"> Usar o modo automático neste trabalho</label>
     <div id="auto-setup" hidden>
       <div class="row"><label>Trabalho<select id="auto-scope"><option value="produto">Troca de potes</option><option value="precos">Somente preços e kits</option></select></label>
@@ -20,7 +20,7 @@
         <label>Instrução confirmada do produto novo<input id="auto-usage" maxlength="1000"></label></div>
         <label>IDs das vozes existentes, um por linha<textarea id="auto-voices" rows="2" placeholder="A=id_da_voz&#10;B=outro_id"></textarea></label>
         <p class="meta">Usa o serviço de voz salvo em Ajustes. Se faltar um ID, o app prepara amostras locais e pausa para você definir a voz.</p>
-        <label><input type="checkbox" id="auto-video"> Renderizar também o vídeo com legendas</label>
+        <label hidden><input type="checkbox" id="auto-video" disabled> Renderizar também o vídeo com legendas</label>
       </details>
       <label><input type="checkbox" id="auto-consent"> Autorizo a transcrição, o uso de créditos das vozes configuradas e a entrega automática dos materiais sem alertas.</label>
       <p id="auto-setup-status" class="meta" role="status"></p>

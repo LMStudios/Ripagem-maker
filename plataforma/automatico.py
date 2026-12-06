@@ -71,7 +71,9 @@ def view(out):
     delivery = state.get('entrega')
     if delivery and not job:
         from .finalizacao import state as final_state
-        if not final_state(out)['entrega']['atual']:
+        # Sem legendas, a entrega vale enquanto o XML corresponder à montagem atual.
+        current = T.flow_state(out)['entrega_atual'] if not CAPTIONS else final_state(out)['entrega']['atual']
+        if not current:
             delivery = None
             message = 'A montagem ou os arquivos mudaram. Prepare uma nova entrega na etapa Entrega.'
     return {'ativo': True, 'estado': status, 'fase': state['fase'], 'mensagem': message,
@@ -149,6 +151,10 @@ def prepare_offer_mentions(out, rows):
         for row in rows
     ], basis=VIS.basis(out))
     VIS.write(out, state)
+
+
+# Legendas desligadas na ripagem automática (mesma escolha do fluxo guiado). True volta ao comportamento anterior.
+CAPTIONS = False
 
 
 def verify_offer_audio(job, out):
@@ -269,6 +275,18 @@ def run(job, out):
                 prepare_offer_mentions(out, T.approved(T.load(out)))
             VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6))
 
+        if not CAPTIONS:
+            # Legendas desativadas: a automática entrega só o XML, como o botão "Gerar XML para o Premiere".
+            phase('entrega', 'Conferindo e exportando o XML para o Premiere')
+            plan = T.load(out)
+            if plan.get('trilha', {}).get('modo', 'nao_definida') == 'nao_definida':
+                E.soundtrack(out, {'modo': 'original'})
+            if prices:
+                verify_offer_audio(job, out)
+            result = T.fast_delivery_job(job, out, True)
+            result['autorizacao'] = 'Lote autorizado pela ripagem automática, sem prévia e sem legenda'
+            checkpoint('entrega', 'Entrega automática pronta · XML para o Premiere.', 'concluido', entrega=result)
+            return result
         phase('legendas', 'Gerando legendas e conferindo o áudio da montagem')
         plan = T.load(out)
         if plan.get('trilha', {}).get('modo', 'nao_definida') == 'nao_definida':
