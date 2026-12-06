@@ -297,6 +297,14 @@ def handle(h,path,root):
                     from . import otimizacao as OT
                     if OT.active(out):raise ValueError('Este trabalho altera somente preços e kits, sem adaptar o modo de uso.')
                     plan=T.load(out);result=T.build(out,plan['produto'],plan.get('incluir_precos',False),body.get('forma',{}),only_prices=OT.active(out))
+                elif path.startswith('/fatiador/trocas/uso-'):
+                    from . import conferencia_uso as CU
+                    if action=='uso-estado':result=CU.scan(out)
+                    elif action=='uso-descartar':result=CU.dismiss(out,body.get('id'),body.get('motivo'))
+                    elif action=='uso-restaurar':result=CU.restore(out,body.get('id'))
+                    elif action=='uso-incluir':result=CU.include(out,body.get('id'))
+                    elif action=='uso-gemini':result=CU.submit_gemini(out,body.get('autoriza_envio'))
+                    else:raise ValueError('Ação de conferência do modo de uso inválida.')
                 elif path in ('/fatiador/trocas/gemini-gerar','/fatiador/trocas/gemini-estado','/fatiador/trocas/gemini-aplicar'):
                     from . import gemini_formas as G
                     if path.endswith('gerar'):result=G.submit(out,body.get('autoriza_envio'))

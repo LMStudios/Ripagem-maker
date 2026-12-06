@@ -76,7 +76,9 @@ def form_residue(row,text,config):
 
 def form_ready(row,text,config=None):
     # Texto do Gemini não dispensa a conferência: ele também passa pela checagem de resíduos.
-    edited=(not row.get('forma_pendente') or row.get('forma_ia_aplicada')
+    # Uma justificativa registrada para este texto exato libera falsos alarmes, mesmo sem edição.
+    justified=bool(row.get('forma_justificativa') and row.get('forma_justificativa_texto')==text.strip())
+    edited=(justified or not row.get('forma_pendente') or row.get('forma_ia_aplicada')
             or text.strip()!=row.get('base_novo',row['original']).strip())
     return edited and not form_residue(row,text,config)
 
@@ -454,6 +456,9 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     if not revisao_pendencias:
         rows=[] if visual_only else approved(plan,True)
         coverage={} if visual_only else CM.require(out,plan,job=job)
+        if not visual_only:
+            from . import conferencia_uso as CU
+            CU.require(out,plan,job=job)
     if revisao_pendencias:
         visual_state = VIS.load(out)
         if not (visual_state.get('sem_takes') or visual_state.get('incluir')):
@@ -820,6 +825,8 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
     require_takes(out)
     from . import conferencia_mencoes as CM
     CM.require(out,job=job)
+    from . import conferencia_uso as CU
+    CU.require(out,job=job)
     plan=load(out);rows=approved(plan,True);mode=plan.get('modo_duracao','fixo')
     if any(not r.get('audio',{}).get('raw') or not (Path(out)/r['audio']['raw']).is_file() for r in rows):raise ValueError('Há falas selecionadas sem áudio gerado. Gere ou importe os áudios antes da entrega rápida.')
     if any(not r['audio'].get('fit') or r['audio'].get('modo_duracao','fixo')!=mode for r in rows):

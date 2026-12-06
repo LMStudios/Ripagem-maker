@@ -112,6 +112,12 @@ class ConfirmationTests(unittest.TestCase):
         self.assertNotIn('forma_justificativa', row)
         self.assertTrue(row['forma_residuos'])
 
+    def test_justification_unlocks_unchanged_false_alarm(self):
+        rid = self.pending_row()
+        plan = T.save(self.out, [{'id': rid, 'forma_confirmada': True, 'forma_justificativa': 'O produto novo continua sendo aplicado no braço.'}])
+        self.assertTrue(plan['itens'][0]['forma_confirmada'])
+        self.assertTrue(T.load(self.out)['itens'][0]['forma_confirmada'])
+
     def test_short_justification_is_refused(self):
         rid = self.pending_row()
         with self.assertRaisesRegex(ValueError, '10 a 500'):

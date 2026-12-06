@@ -260,15 +260,20 @@ def _drop_continuations(parts,result,notes,config,flagged=()):
 
 def pending(notes):return any(note in PENDING_NOTES for note in notes)
 
+def split_sentences(words):
+    """Frases da transcrição: quebra na pontuação final e na troca de speaker."""
+    result=[];current=[]
+    for word in words:
+        if current and word.get('speaker')!=current[-1].get('speaker'):result.append(current);current=[]
+        current.append(word)
+        if re.search(r'[.!?]["\')\]]*$',word['text']) and word['text'].lower() not in {'dr.','mr.','mrs.','u.s.','etc.'}:result.append(current);current=[]
+    if current:result.append(current)
+    return result
+
 def augment(phrases,raw,config,old_names,new_name):
     if not config.get('ativo'):return phrases
     rows=[dict(r) for r in phrases]
-    words=raw.get('words') or [];sentences=[];current=[]
-    for word in words:
-        if current and word.get('speaker')!=current[-1].get('speaker'):sentences.append(current);current=[]
-        current.append(word)
-        if re.search(r'[.!?]["\')\]]*$',word['text']) and word['text'].lower() not in {'dr.','mr.','mrs.','u.s.','etc.'}:sentences.append(current);current=[]
-    if current:sentences.append(current)
+    sentences=split_sentences(raw.get('words') or [])
     texts=[' '.join(w['text'] for w in sentence) for sentence in sentences]
     plain=[match(t,config) for t in texts]
     # Only already detected rows can seed usage through a timeline overlap.
