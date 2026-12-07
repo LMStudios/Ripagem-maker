@@ -108,11 +108,21 @@ def takes_for(out, item_id):
     final = bool(prepared.get('timeline_final'))
     closed = FC.windows(changes, fps) if any(s.get('timeline_fechada') for s in segments) else []
     position = (lambda ms: FC.position(MT.shift(round(ms / 1000 * fps), changes), closed)) if final else (lambda ms: round(ms / 1000 * fps))
+    frame_ms = 1000 / fps
+    result['pontos'] = []
+    for label, ms in [('Antes da entrada', item['inicio_ms'] - 2 * frame_ms), ('Entrada', item['inicio_ms']),
+                      ('Último quadro', item['fim_ms'] - frame_ms), ('Após a saída', item['fim_ms'] + 2 * frame_ms)]:
+        ms = max(0, min(info['duration'] * 1000 - frame_ms, ms))
+        frame = position(ms)
+        index = next((j for j, s in enumerate(segments) if s['start_frame'] <= frame < s['end_frame']), None)
+        result['pontos'].append({'rotulo': label, 'original_s': round(ms / 1000, 3), 'timeline_s': round(frame / fps, 3),
+                                 'take_indice': index})
     a, b = position(result['cobertura_inicio_ms']), position(result['cobertura_fim_ms'])
     assets = {x['id']: x for x in state.get('assets', [])}
     folder_name = out.name
+    boundary_indices = {point['take_indice'] for point in result['pontos']}
     for index, segment in enumerate(segments):
-        if segment['end_frame'] <= a or segment['start_frame'] >= b:
+        if index not in boundary_indices and (segment['end_frame'] <= a or segment['start_frame'] >= b):
             continue
         asset = assets.get(segment['asset'], {})
         if segment.get('source_original'):
@@ -121,7 +131,7 @@ def takes_for(out, item_id):
             url = '/files/' + folder_name + '/' + segment['file']
         result['takes'].append({'indice': index, 'asset': segment['asset'], 'nome': asset.get('name', ''), 'kit': segment.get('kit'),
                                 'url': url, 'inicio_s': round(segment['start_frame'] / fps, 3), 'fim_s': round(segment['end_frame'] / fps, 3),
-                                'cobre_de_s': round(max(a, segment['start_frame']) / fps, 3), 'cobre_ate_s': round(min(b, segment['end_frame']) / fps, 3)})
+                                'cobre_de_s': round(max(segment['start_frame'], min(a, segment['end_frame'] - 1)) / fps, 3), 'cobre_ate_s': round(min(segment['end_frame'], max(b, segment['start_frame'] + 1)) / fps, 3)})
     if result['preparado']:
         report = V.gap_report(out)
         result['frestas'] = [p for p in report.get('frestas', []) if item_id in p.get('aparicoes', [])]

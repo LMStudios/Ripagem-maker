@@ -10,14 +10,15 @@
   const make = (tag, cls, html = '') => { const n = document.createElement(tag); if (cls) n.className = cls; n.innerHTML = html; return n; };
 
   /* ---------- cabeçalho de uma linha ---------- */
-  const head = make('header', 'sl-head', '<a class="sl-brand" href="/" title="Painel"><i></i>Ripagem Maker</a><span class="sl-project" id="sl-project">Troca de potes</span><span id="sl-head-slot" style="display:flex;align-items:center;gap:10px"></span><button type="button" class="ghost" id="sl-folder" hidden>Pasta do projeto</button><button type="button" class="ghost" id="sl-tools" hidden>Ferramentas da etapa</button><a class="sl-link" href="/#/ajustes">Ajustes</a>');
+  const head = make('header', 'sl-head', '<a class="sl-brand" href="/" title="Painel"><img class="sl-brand-logo" src="/static/assets/app-icon.png" alt="" width="28" height="28">Ripagem Maker</a><span class="sl-project" id="sl-project">Troca de potes</span><span id="sl-head-slot" style="display:flex;align-items:center;gap:10px"></span><button type="button" class="ghost" id="sl-folder" hidden>Pasta do projeto</button><button type="button" class="ghost" id="sl-tools" hidden>Ferramentas da etapa</button><button type="button" class="ghost" id="sl-theme" title="Alternar tema claro e escuro">Tema</button><a class="sl-link" href="/#/ajustes">Ajustes</a>');
   document.body.prepend(head);
+  $('sl-theme').onclick=()=>window.toggleRipagemTheme();
   const slot = $('sl-head-slot');
   for (const node of [$('ov-next'), guided.querySelector('.graphite-help'), document.querySelector('.equipe-conta')]) if (node) slot.append(node);
 
   /* ---------- etapas à esquerda ---------- */
   const rail = make('aside', 'sl-rail');
-  rail.append(nav, make('p', 'sl-rail-note', 'O ✓ indica etapa preparada. Etapas apagadas liberam quando a anterior termina.'));
+  rail.append(nav, make('p', 'sl-rail-note', 'O ✓ indica etapa preparada.'));
   document.body.append(rail);
 
   /* ---------- barra de ação ---------- */
@@ -40,7 +41,7 @@
   const panelOf = n => qa('.wizard-panel').find(p => p.contains(n) || p === n);
   // Ferramentas secundárias de cada etapa (data-flow-step) saem da página e vão para a gaveta.
   const tools = {
-    3: () => [document.querySelector('section.practical-form'), document.querySelector('section.studio-summary'), document.querySelector('section.practical-pitch'), document.querySelector('details.studio-extras'), $('treat-panel'), $('old-product-early')],
+    3: () => [document.querySelector('section.practical-form'), document.querySelector('section.studio-summary'), document.querySelector('section.practical-pitch'), document.querySelector('details.studio-extras'), $('treat-panel')],
     4: () => [document.querySelector('section.studio-quick'), $('practical-take-config')],
     6: () => [bySummary(guided, 'Exportações avulsas'), bySummary(guided, 'Identificação e nome do XML'), bySummary(guided, 'Opcional · entregar também a legenda')],
     7: () => [$('subtitle-video-panel')],
@@ -62,14 +63,24 @@
   const placeholder = make('p', 'meta', 'Prepare os takes para conferir a cobertura real em V2.');
   if (takesPanel && host) {
     takesPanel.dataset.slTabbed = '';
-    const tabs = make('div', 'sl-tabs', '<button type="button" class="ghost" data-sl-go="preparo">Preparar takes</button><button type="button" class="ghost" data-sl-go="aparicoes">Produto antigo<span class="sl-count" id="sl-count-aparicoes"></span></button><button type="button" class="ghost" data-sl-go="cobertura">Cobertura<span class="sl-count" id="sl-count-cobertura"></span></button><button type="button" class="ghost" data-sl-go="broll">B-roll<span class="sl-count" id="sl-count-broll"></span></button>');
+    const tabs = make('div', 'sl-tabs', '<button type="button" class="ghost" data-sl-go="preparo">Preparar takes</button><button type="button" class="ghost" data-sl-go="aparicoes">Revisar produto na imagem<span class="sl-count" id="sl-count-aparicoes"></span></button><button type="button" class="ghost" data-sl-go="cobertura">Cobertura<span class="sl-count" id="sl-count-cobertura"></span></button><button type="button" class="ghost" data-sl-go="broll">B-roll<span class="sl-count" id="sl-count-broll"></span></button>');
     tabs.setAttribute('role', 'tablist');
     takesPanel.querySelector(':scope > p.meta')?.after(tabs);
     const mark = (n, k) => n && (n.dataset.slTab = k);
     qa(':scope > .flow-automation, :scope > .flow-choice', takesPanel).forEach(n => mark(n, 'preparo'));
     [...host.children].forEach(n => mark(n, n.id === 'old-product-panel' ? 'aparicoes' : n.id === 'ov-gaps' ? 'cobertura' : n.id === 'broll-panel' ? 'broll' : 'preparo'));
     mark(placeholder, 'cobertura'); host.append(placeholder);
+    const usage = make('section','card','<h3>Conferir cenas do modo de uso</h3><p class="meta">A fala indica que pode haver adesivo ou pele na imagem. Confira o vídeo antes de decidir a cobertura.</p><div id="sl-usage-scenes"></div>');
+    usage.id='sl-usage-visual';usage.hidden=true;mark(usage,'aparicoes');host.append(usage);
     const product = $('old-product-panel'); if (product) product.open = true;
+    const review = make('div', 'card', '<h3>Conferência visual</h3><p class="meta" id="sl-visual-status" role="status"></p><button type="button" id="sl-visual-review">Revisar produto na imagem</button>');
+    tabs.after(review);mark(review,'preparo');
+    $('sl-visual-review').onclick=()=>{
+      tab='aparicoes';syncTabs();
+      const panel=$('old-product-panel');
+      panel?.scrollIntoView({block:'start'});
+      $('op-correct-product')?.focus({preventScroll:true});
+    };
     tabs.addEventListener('click', e => { const b = e.target.closest('[data-sl-go]'); if (b) { tab = b.dataset.slGo; syncTabs(); } });
   }
   function syncTabs() {
@@ -79,6 +90,49 @@
     const product = $('old-product-panel'); if (product && tab === 'aparicoes') product.open = true;
     const gaps = $('ov-gaps'); placeholder.hidden = !!gaps && !gaps.hidden;
     const state = window.OldProductUX?.state, pending = (state?.intervalos || []).filter(i => i.status === 'sugerido' && !i.coberto_pela_fala).length;
+    const reviewStatus = $('sl-visual-status');
+    if (reviewStatus) {
+      $('sl-visual-review').closest('.card').hidden = state?.tem_video===false || !!window.SwapUX?.plan?.somente_valores;
+      $('sl-visual-review').textContent = window.OldProductUX?.busy ? 'Acompanhar busca na imagem' : 'Revisar produto na imagem';
+      reviewStatus.textContent = state?.nome_confirmado===false ? 'Confirme o nome do produto em Falas para iniciar a busca.' : pending ? pending+' aparição(ões) para conferir antes de finalizar os takes.' :
+        window.OldProductUX?.busy ? 'Busca visual em andamento. Você pode continuar preparando os takes.' :
+        state?.analise && !state.desatualizado ? 'Busca concluída. Confira os resultados e a cobertura.' :
+        'Encontre aparições do produto antigo que precisam de cobertura em V2.';
+    }
+    const usageScenes=$('sl-usage-scenes');
+    if(usageScenes){
+      const blocks=new Map();
+      for(const row of window.SwapUX?.plan?.itens||[]){
+        const block=row.forma_bloco;
+        if(block?.imagem)blocks.set(block.inicio_ms+':'+block.fim_ms,{...row,inicio_ms:block.inicio_ms,fim_ms:block.fim_ms});
+      }
+      const rows=[...blocks.values()];
+      $('sl-usage-visual').hidden=!rows.length||state?.tem_video===false;
+      const signature=JSON.stringify(rows.map(row=>[row.id,row.inicio_ms,row.fim_ms]));
+      if(usageScenes.dataset.signature!==signature){
+        usageScenes.dataset.signature=signature;
+        usageScenes.replaceChildren(...rows.map(row=>{
+          const time=Math.floor(row.inicio_ms/60000)+':'+String(Math.floor(row.inicio_ms/1000)%60).padStart(2,'0');
+          const button=make('button','ghost');button.type='button';button.textContent=time+' · Abrir fala';
+          button.onclick=()=>{
+            nav.querySelector('[data-flow-step="3"]')?.click();
+            document.dispatchEvent(new CustomEvent('mentions:focus-speech',{detail:{id_fala:row.id},cancelable:true}));
+          };
+          const entry=make('details','sl-usage-scene');
+          const title=make('summary','');title.textContent=time+' · Conferir no vídeo';
+          entry.append(title,button);
+          entry.addEventListener('toggle',()=>{
+            if(!entry.open){entry.querySelector('video')?.pause();return;}
+            const visual=window.OldProductUX;
+            if(entry.querySelector('video')||!visual?.state?.extensao)return;
+            const video=make('video','');video.controls=true;video.preload='metadata';video.style.maxWidth='100%';
+            video.src=visual.file('_fonte'+visual.state.extensao)+'#t='+row.inicio_ms/1000+','+row.fim_ms/1000;
+            entry.append(video);
+          });
+          return entry;
+        }));
+      }
+    }
     const summary = window.VisualReview?.summary, open = summary?.cobertura?.frestas || 0;
     const a = $('sl-count-aparicoes'), c = $('sl-count-cobertura');
     if (a) { a.textContent = pending ? pending + ' para revisar' : ''; a.hidden = !pending; a.className = 'sl-count warn'; }
@@ -92,13 +146,17 @@
   const current = () => Number(nav.querySelector('[aria-current="step"]')?.dataset.flowStep || 1);
   const visible = n => !!n && !n.hidden && !n.closest('[hidden]') && getComputedStyle(n).display !== 'none';
   // Ação principal de cada etapa quando ela não é o "Continuar" da própria etapa.
-  const stage31 = () => $('speech-texts') && !$('speech-texts').classList.contains('ghost');
+  const speechStage = id => $(id)?.getAttribute('aria-current') === 'step';
   // Próxima etapa pela barra de etapas, quando o fluxo libera e a etapa não tem botão próprio.
   const stepButton = n => { const b = nav.querySelector(`[data-flow-step="${n}"]`); return b && !b.disabled ? Object.assign(b, {slLabel: 'Continuar para ' + b.textContent.trim()}) : null; };
-  const primaryOf = {1: () => $('go'), 3: () => { const next = document.querySelector('[data-w-panel="3"] [data-w-next]'); return next && !next.hidden ? null : stage31() ? $('swap-all') : stepButton(4); }, 4: () => { const v = window.VisualUX?.state; return v?.prepared && !v.issues?.length && !v.cobertura_desatualizada ? stepButton(6) : $('flow-auto-takes'); }, 5: () => $('flow-finish'), 6: () => $('final-xml'), 7: () => $('final-caption-save')};
+  const primaryOf = {1: () => $('go'), 3: () => { const next = document.querySelector('[data-w-panel="3"] [data-w-next]'); return next && !next.hidden ? null : speechStage('speech-texts') ? $('swap-all') : speechStage('speech-generate') && !$('swap-generate')?.disabled ? $('swap-generate') : stepButton(4); }, 4: () => { const v = window.VisualUX?.state; if(v?.sem_takes&&Number.isFinite(window.SwapUX?.plan?.inicio_precos_ms))return $('flow-quick'); return v?.prepared && !v.issues?.length && !v.cobertura_desatualizada ? stepButton(6) : $('flow-auto-takes'); }, 5: () => $('flow-finish'), 6: () => $('final-xml-files')?.querySelector('a[data-studio-xml]') || $('final-xml'), 7: () => $('final-caption-save')};
   const proxy = make('button', 'sl-primary'); proxy.type = 'button'; proxy.hidden = true;
   let target = null, movedRow = null, rowHome = null;
-  proxy.onclick = () => target?.click();
+  proxy.onclick = () => {
+    const previous = target;
+    sync();
+    if (target === previous && target && !target.disabled && !proxy.hidden) target.click();
+  };
   function placeRow(panel) {
     if (movedRow && rowHome && !panel?.contains(rowHome)) { rowHome.after(movedRow); movedRow = rowHome = null; }
     if (!panel || movedRow) return;
@@ -117,19 +175,21 @@
   function sync() {
     const step = current(), panel = qa('.wizard-panel').find(p => !p.hidden);
     // Números das etapas na ordem visível; o título não repete "Etapa N de 7".
-    qa('[data-flow-step]', nav).forEach((b, i) => {
+    qa('[data-flow-step]', nav).filter(b => !b.dataset.desativada).forEach((b, i) => {
       b.dataset.slN = String(i + 1);
       const text = b.textContent.replace(/^\s*\d+\.\s*/, '');
       if (text !== b.textContent) b.textContent = text;
     });
     qa('.wizard-panel > h2').forEach(h => { const t = h.textContent.replace(/^Etapa \d+ de \d+ · /, ''); if (t !== h.textContent) h.textContent = t; });
     placeRow(panel);
-    target = primaryOf[step]?.() || null;
+    const nextTarget = primaryOf[step]?.() || null;
+    if (target && target !== nextTarget) delete target.dataset.slProxied;
+    target = nextTarget;
     // Botão escondido pelo próprio fluxo (atributo hidden) não vira ação principal.
     const fromNav = !!target && nav.contains(target);
-    if (target && !fromNav && (target.hidden || target.closest('[hidden]') || (!target.dataset.slProxied && !visible(target)))) target = null;
+    if (target && !fromNav && (target.hidden || target.closest('[hidden]') || (!target.dataset.slProxied && !visible(target)) || (target.parentElement && !visible(target.parentElement)))) { delete target.dataset.slProxied; target = null; }
     if (target) {
-      if (!fromNav) { target.dataset.slProxied = '1'; target.style.display = 'none'; }
+      if (!fromNav) { target.dataset.slProxied = '1'; }
       proxy.textContent = fromNav ? target.slLabel : target.textContent.trim(); proxy.disabled = target.disabled; proxy.hidden = false;
       if (proxy.parentElement !== actions) actions.append(proxy);
     } else proxy.hidden = true;
@@ -137,7 +197,8 @@
     qa('button', movedRow || document.createElement('div')).forEach(b => b.classList.toggle('sl-primary', !target && !b.classList.contains('ghost') && !b.hasAttribute('data-w-back') && !/^Voltar/.test(b.textContent.trim()) && visible(b)));
     $('sl-status').textContent = statusText(step);
     const plan = window.SwapUX?.plan;
-    $('sl-project').innerHTML = plan ? `<b>${(plan.produto || '').replace(/[<>&]/g, '')} → ${(plan.produto_novo || '').replace(/[<>&]/g, '')}</b>` : 'Troca de potes';
+    $('sl-project').textContent = Number.isFinite(plan?.inicio_precos_ms) || guided.dataset.entry === 'optimize'
+      ? 'Otimização de preços' : plan ? `${plan.produto || ''} → ${plan.produto_novo || ''}` : 'Troca de potes';
     let work = ''; try { work = folder; } catch (e) { work = ''; }
     $('sl-folder').hidden = !work;
     $('sl-tools').hidden = !counts[step];

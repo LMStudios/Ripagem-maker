@@ -115,6 +115,13 @@ class Profiles:
             return speaker
         return None
 
+    def ambiguous(self, vector, assigned):
+        if not self.ok or vector is None or assigned not in self.center:
+            return False
+        own = self.distance(vector, assigned)
+        return any(abs(self.distance(vector, name)-own) <= .18 * max(own, .35)
+                   for name in self.center if name != assigned)
+
     def coherent(self, vector, speaker):
         """O trecho combina com a própria voz do speaker (para amostras de clonagem)."""
         if not self.ok or speaker not in self.center:

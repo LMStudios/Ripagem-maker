@@ -8,6 +8,8 @@ def build():
  files={p.relative_to(ROOT).as_posix():p.read_bytes() for p in P.files()}
  for name in ('iniciar.py','requirements.txt'):files[name]=(ROOT/'distribuicao'/name).read_bytes()
  for name in ('desktop_boot.py','desktop_win.py','prepare_windows.py'):files[name]=(ROOT/'distribuicao/windows'/name).read_bytes()
+ notes=(ROOT/'CHANGELOG.md').read_text(encoding='utf-8')
+ files['plataforma/static/notas-versao.html']=notes.encode('utf-8')
  manifest={'formato':'ripagem-update-v1','versao':version,'arquivos':{name:hashlib.sha256(raw).hexdigest() for name,raw in files.items()}}
  dest=ROOT/'distribuicao/pacotes'/('Ripagem-Maker-Atualizacao-'+version+'.zip');dest.parent.mkdir(exist_ok=True)
  with zipfile.ZipFile(dest,'w',zipfile.ZIP_DEFLATED) as z:
@@ -15,7 +17,6 @@ def build():
   z.writestr('atualizacao.json',json.dumps(manifest,ensure_ascii=False))
  digest=hashlib.sha256(dest.read_bytes()).hexdigest()
  dest.with_suffix('.sha256').write_text(digest+'  '+dest.name+'\n')
- notes=(ROOT/'CHANGELOG.md').read_text(encoding='utf-8') if (ROOT/'CHANGELOG.md').is_file() else ''
  section=notes.split(f'## {version}\n',1)
  summary=section[1].split('\n## ',1)[0].strip() if len(section)==2 else ''
  dest.with_suffix('.latest.json').write_text(json.dumps({'versao':version,'sha256':digest,'notas':summary[:2000]},ensure_ascii=False),encoding='utf-8')

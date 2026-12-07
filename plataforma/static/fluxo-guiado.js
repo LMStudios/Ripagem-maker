@@ -18,10 +18,13 @@
   const setup = start.closest('.card');
   const name = byId('projeto-nome');
   const destination = byId('novo');
-  const projectChoices = { usage: '', prices: '', fields: {} };
-  const formFields = ['from', 'to', 'route', 'usage-new', 'description'];
-  const formDefaults = {from:'', to:'', route:'oral', 'usage-new':'', description:''};
-  let entryMode = query.has('trabalho') || query.get('inicio') === 'continuar' ? 'resume' : query.get('inicio') === 'novo' ? 'new' : 'home';
+  const projectChoices = { usage: '', prices: '', videoForm: '', fields: {} };
+  const formFields = ['from', 'to', 'route', 'usage-new', 'description', 'advantages', 'rival'];
+  const formDefaults = {from:'', to:'', route:'oral', 'usage-new':'', description:'', advantages:'', rival:''};
+  const route = {continuar:'resume', novo:'new', otimizacao:'optimize'};
+  const initial = query.get('inicio');
+  let entryMode = query.has('trabalho') ? 'resume' : Object.hasOwn(route, initial) ? route[initial] : 'home';
+  let draftMode = entryMode;
   let pendingNew = false;
   let guidedWork = '';
   let resumeWork = '';
@@ -38,11 +41,11 @@
 
   document.body.classList.add('guided-ripagem');
   const landing = block('section', 'guide-landing', `
-    <p class="guide-kicker">ESTÚDIO DE EDIÇÃO</p><h2>Troca de potes</h2>
-    <p>Prepare uma nova versão da sua VSL ou retome um trabalho salvo.</p>
+    <h2>Estúdio de edição</h2>
     <div class="guide-entry-actions">
-      <button type="button" data-entry="new"><b>Nova ripagem</b><span>Comece com um vídeo ou áudio.</span></button>
-      <button type="button" class="ghost" data-entry="resume"><b>Continuar projeto</b><span>Volte à próxima pendência.</span></button>
+      <button type="button" class="ghost" data-entry="resume"><b>Continuar ripagem</b><span>Retome um projeto salvo.</span></button>
+      <button type="button" data-entry="new"><b>Iniciar ripagem</b><span>Adapte uma nova VSL.</span></button>
+      <button type="button" class="ghost" data-entry="optimize"><b>Iniciar otimização</b><span>Altere preços na segunda metade da VSL.</span></button>
     </div>`);
   const back = block('button', 'ghost guide-back', '← Voltar ao início');
   back.type = 'button';
@@ -58,20 +61,25 @@
   if (identity) {
     const naming = block('details', 'guide-naming', '<summary>Nome da sequência e equipe</summary>');
     naming.append(identity);
-    advanced.append(naming);
+    const namePreview = block('p', 'meta', '');
+    namePreview.setAttribute('data-delivery-name-preview','');
+
+    const source=identity.querySelector('[data-delivery-preview]');
+    const update=()=>{namePreview.textContent=source.textContent?'Nome previsto no Premiere · '+source.textContent:'';};
+    new MutationObserver(update).observe(source,{childList:true});
+    update();
+    upload.append(namePreview,naming);
   }
   const profile = byId('ux-profile-setup')?.closest('details');
   if (profile) advanced.append(profile);
   const autoSetup = byId('auto-enabled')?.closest('section');
   if (autoSetup) advanced.append(autoSetup);
-  if (byId('optimize-card')) advanced.append(byId('optimize-card'));
   const automatic = byId('op-auto-upload')?.closest('label');
   if (automatic) advanced.append(automatic);
 
   const entryFields = block('div', 'guide-fields', '');
-  name.closest('label').firstChild.textContent = 'Nome do projeto';
   destination.closest('label').replaceChildren(document.createTextNode('Produto novo'), destination);
-  entryFields.append(name.closest('label'), destination.closest('label'));
+  entryFields.append(destination.closest('label'), block('p', 'meta', 'O projeto recebe o nome automaticamente: produto identificado → produto novo.'));
   upload.prepend(entryFields);
   const saveTo = block('p', 'meta guide-path', 'Consultando a pasta dos projetos…');
   const launch = block('div', 'guide-launch', '');
@@ -101,21 +109,35 @@
   document.addEventListener('ripagem:storage-configured', e => storage(e.detail));
 
   function entry() {
+    const optimize = entryMode === 'optimize';
+    window.RipagemOptimization?.set(optimize ? 'half-prices' : '0');
     shell.hidden = entryMode === 'home';
     landing.hidden = entryMode !== 'home';
     shell.dataset.entry = entryMode;
-    upload.hidden = entryMode !== 'new';
+    upload.hidden = entryMode !== 'new' && !optimize;
     saved.hidden = entryMode !== 'resume';
     back.hidden = entryMode === 'work';
-    title.textContent = entryMode === 'resume' ? 'Continuar projeto' : 'Nova ripagem';
+    title.textContent = entryMode === 'resume' ? 'Continuar ripagem' : optimize ? 'Otimização de preços' : 'Iniciar ripagem';
     help.textContent = entryMode === 'resume'
       ? 'Escolha um trabalho para voltar à próxima pendência.'
-      : 'Confira o arquivo e o nome do produto. A transcrição começa ao clicar em Começar ripagem.';
+      : optimize ? 'Envie a VSL pronta. Da metade até o fim, o app localiza os preços para você informar os novos valores.'
+        : 'Confira o arquivo e o nome do produto. A transcrição começa ao clicar em Começar ripagem.';
+    destinationText.textContent = optimize ? 'Nome do produto · opcional' : 'Produto novo';
+    start.textContent = optimize ? 'Buscar preços na segunda metade' : 'Começar ripagem →';
+    for (const field of advancedFields.slice(1)) field.hidden = optimize;
+    if (autoSetup) autoSetup.hidden = optimize;
+    if (automatic) automatic.hidden = optimize;
   }
   landing.querySelectorAll('[data-entry]').forEach(button => {
     button.onclick = () => {
       entryMode = button.dataset.entry;
-      if (entryMode === 'new' && guidedWork) {
+      if ((entryMode === 'new' || entryMode === 'optimize') && entryMode !== draftMode) {
+        destination.value = '';
+        byId('prod').value = '';
+        byId('alias').value = '';
+        draftMode = entryMode;
+      }
+      if ((entryMode === 'new' || entryMode === 'optimize') && guidedWork) {
         file = null;
         wizardReady = false;
         transcriptionConfirmed = false;
@@ -131,7 +153,7 @@
         updateWizard();
       }
       entry();
-      if (entryMode === 'new') document.dispatchEvent(new CustomEvent('ripagem:new-project-draft'));
+      if (entryMode === 'new' || entryMode === 'optimize') document.dispatchEvent(new CustomEvent('ripagem:new-project-draft'));
       step(1).click();
     };
   });
@@ -140,7 +162,7 @@
     entry();
     landing.querySelector('[data-entry]').focus();
   };
-  const workBack = block('button', 'ghost guide-work-back', '← Nova ripagem ou continuar projeto');
+  const workBack = block('button', 'ghost guide-work-back', '← Voltar ao início');
   workBack.type = 'button';
   workBack.onclick = back.onclick;
   slot(1).append(workBack);
@@ -156,12 +178,15 @@
       name.value = suggested;
       name.dispatchEvent(new Event('input', {bubbles:true}));
     }
-    byId('fname').textContent = 'Arquivo pronto. Clique em Começar ripagem quando quiser iniciar.';
+    byId('fname').textContent = entryMode === 'optimize'
+      ? 'Arquivo pronto para buscar os preços.' : 'Arquivo pronto. Clique em Começar ripagem quando quiser iniciar.';
   });
 
   const prep = block('section', 'card guide-prep', `
     <h3>Enquanto a transcrição acontece</h3><p class="meta">Indique o que também precisa mudar. Você pode ajustar suas escolhas em Falas.</p>
-    <fieldset data-choice="usage"><legend>Precisa mudar a forma ou o modo de uso?</legend>
+    <label class="guide-video-form">Forma do produto neste vídeo<select id="guide-video-form"><option value="">Não sei · o app identifica pela transcrição</option></select></label>
+    <p class="meta">Com a forma definida, o app confere que a VSL nunca fala mal da forma do produto e alinha as trocas com ela.</p>
+    <fieldset data-choice="usage"><legend>O produto novo tem outra forma ou outro modo de uso?</legend>
       <button type="button" class="ghost" value="yes">Sim</button><button type="button" class="ghost" value="no">Não</button>
       <div class="guide-form-fields" hidden></div>
     </fieldset>
@@ -177,14 +202,25 @@
   byId('wizard-title-2').textContent = 'Transcrição em andamento';
   byId('wizard-title-2').nextElementSibling.hidden = true;
 
+  const videoForm = byId('guide-video-form');
+  for (const option of byId('form-from').options) videoForm.append(new Option(option.text, option.value));
+  videoForm.addEventListener('change', () => {
+    projectChoices.videoForm = videoForm.value;
+    if (videoForm.value && !projectChoices.fields.from) {
+      projectChoices.fields.from = videoForm.value;
+      byId('guide-form-from').value = videoForm.value;
+    }
+    persist();
+  });
   for (const field of formFields) {
     const original = byId('form-' + field);
     const copy = original.cloneNode(true);
     copy.id = 'guide-form-' + field;
-    if (field === 'from' || field === 'to') copy.prepend(new Option('Selecione a forma', ''));
+    if ((field === 'from' || field === 'to') && ![...copy.options].some(option => !option.value)) copy.prepend(new Option('Selecione a forma', ''));
     const label = block('label', '', '');
     label.textContent = {
-      from:'Forma original', to:'Nova forma', route:'Via de uso', 'usage-new':'Instrução de uso confirmada', description:'Descrição confirmada'
+      from:'Forma original', to:'Nova forma', route:'Via de uso', 'usage-new':'Instrução de uso confirmada', description:'Descrição confirmada',
+      advantages:'Vantagens confirmadas da forma nova · uma por linha', rival:'Forma criticada no lugar da nova'
     }[field];
     label.append(copy);
     prep.querySelector('.guide-form-fields').append(label);
@@ -213,8 +249,10 @@
       input.value = projectChoices.fields[field] ?? formDefaults[field];
       projectChoices.fields[field] = input.value;
     }
+    videoForm.value = projectChoices.videoForm || '';
     routes();
     const priceOnly = window.RipagemOptimization?.pending() || U.plan?.somente_valores;
+    prep.hidden = !!priceOnly;
     prep.querySelector('[data-choice="usage"]').hidden = !!priceOnly;
     prep.querySelector('[data-choice="prices"]').hidden = !!priceOnly;
   }
@@ -238,7 +276,7 @@
   }
   function persist() {
     if (pendingNew) {
-      sessionStorage.setItem(uploadKey, JSON.stringify({...pendingUpload, choices:projectChoices}));
+      sessionStorage.setItem(uploadKey, JSON.stringify({...pendingUpload, choices:projectChoices, entryMode}));
     } else if (guidedWork) {
       const key = projectKey(guidedWork);
       localStorage.setItem(key, JSON.stringify({...read(key), choices:projectChoices}));
@@ -248,7 +286,7 @@
   const originalStart = start.onclick;
   start.onclick = async () => {
     if (!file || wizardBusy || starting) return;
-    if (byId('auto-enabled')?.checked) {
+    if (entryMode !== 'optimize' && byId('auto-enabled')?.checked) {
       document.dispatchEvent(new Event('ripagem:guide-automatic-start'));
       return;
     }
@@ -256,7 +294,7 @@
     if (!name.value.trim()) {
       name.value = suggested || file.name.replace(/\.[^.]+$/, '').slice(0, 80);
     }
-    if (!pendingNew) Object.assign(projectChoices, {usage:'', prices:'', fields:{}});
+    if (!pendingNew) Object.assign(projectChoices, {usage:'', prices:'', videoForm:'', fields:{}});
     pendingUpload = {};
     choiceUI();
     transcriptionConfirmed = true;
@@ -275,7 +313,7 @@
   retry.onclick = () => {
     retry.hidden = true;
     if (file) originalStart();
-    else { entryMode = 'new'; entry(); step(1).click(); }
+    else { entry(); step(1).click(); }
   };
   new MutationObserver(() => {
     const error = byId('step').classList.contains('err');
@@ -353,6 +391,7 @@
   let mentionCoverage = null;
   document.addEventListener('mentions:coverage', e => {mentionCoverage = e.detail; renderReview();});
   function renderReview() {
+    const prices = !!U.plan?.somente_valores || document.body.classList.contains('optimization-only');
     const rows = U.plan?.itens || [];
     const keys = new Set(rows.filter(row => row.mencoes_revisar?.length && !row.mencao_descartada && !row.aprovado).map(row => row.id));
     if (mentionCoverage?.folder === folder) for (const item of mentionCoverage.coverage?.pendencias || []) if (['sem_fala','fora_da_selecao','texto_antigo'].includes(item.status)) keys.add(item.id_fala || item.id);
@@ -364,11 +403,28 @@
       button.querySelector('span').textContent = group.length;
       button.classList.toggle('guide-pending', group.length > 0);
     }
-    review.querySelector('[data-review="search"]').hidden = !!U.plan?.somente_valores;
-    review.querySelector('[data-review="usage"]').hidden = !!U.plan?.somente_valores;
-    review.querySelector('[data-review="prices"]').hidden = projectChoices.prices !== 'yes' || !!U.plan?.somente_valores;
+    review.querySelector('[data-review="search"]').hidden = prices;
+    review.querySelector('[data-review="mentions"]').hidden = prices;
+    review.querySelector('[data-review="usage"]').hidden = prices;
+    review.querySelector('[data-review="prices"]').hidden = projectChoices.prices !== 'yes' || prices;
   }
 
+  async function productForm() {
+    // A forma escolhida no início é conferida com a transcrição; o alerta aparece antes da revisão.
+    const config = projectChoices.fields, changed = projectChoices.usage === 'yes' && config.from && config.to && config.from !== config.to;
+    const original = changed ? config.from : projectChoices.videoForm;
+    try {
+      const state = original ? await U.call('forma-video', {original, novo:changed ? config.to : original}) : await U.call('forma-video-estado');
+      const found = state.detectado;
+      const parts = [];
+      if (state.alerta) parts.push(state.alerta);
+      else if (!original && found?.forma) parts.push('Forma identificada na transcrição: ' + (byId('form-from').querySelector(`option[value="${found.forma}"]`)?.text || found.forma) + '. Confirme em Configurar adaptação.');
+      if (state.aviso_criticas) parts.push(state.aviso_criticas);
+      if (parts.length) notice.textContent = (notice.textContent ? notice.textContent + ' ' : '') + parts.join(' ');
+    } catch (error) {
+      if (!/desconhecida/.test(error.message)) notice.textContent = 'Não foi possível conferir a forma do produto. ' + error.message;
+    }
+  }
   async function applyChoices() {
     if (applying || !guidedWork || !U.plan || U.busy || U.plan.somente_valores) return;
     const key = projectKey(guidedWork), state = read(key);
@@ -386,7 +442,8 @@
           if (await U.flushDraft() === false || U.hasDraft()) throw Error('Salve as edições antes de aplicar o modo de uso.');
           const plan = await U.call('forma', {forma:{
             ativo:true, origem:config.from, destino:config.to, via_uso:config.route,
-            uso_novo:config['usage-new'] || '', descricao_nova:config.description || ''
+            uso_novo:config['usage-new'] || '', descricao_nova:config.description || '',
+            vantagens:(config.advantages || '').split('\n').map(v => v.trim()).filter(Boolean), rival:config.rival || ''
           }});
           if (key !== projectKey(folder)) return;
           if (U.hasDraft()) {
@@ -397,6 +454,7 @@
           notice.textContent = 'Modo de uso aplicado. Confira as sugestões antes de aprovar.';
         }
       }
+      await productForm();
       if (projectChoices.prices === 'yes') {
         if (extras) extras.open = true;
         if (offerPanel) offerPanel.open = true;
@@ -440,7 +498,7 @@
       localStorage.setItem(key, JSON.stringify({choices:projectChoices, newProject:true}));
       sessionStorage.removeItem(uploadKey);
     } else {
-      Object.assign(projectChoices, {usage:'', prices:'', fields:{}}, read(key).choices || {});
+      Object.assign(projectChoices, {usage:'', prices:'', videoForm:'', fields:{}}, read(key).choices || {});
       resumeWork = folder;
     }
     renderReview();
@@ -468,7 +526,7 @@
     notice.textContent = U.plan?.incluir_precos
       ? 'Preços e kits incluídos na revisão de falas.' : 'Não foi possível incluir os preços. Use Incluir trocas de preços na revisão.';
   });
-  document.addEventListener('optimization:state', choiceUI);
+  document.addEventListener('optimization:state', () => { choiceUI(); renderReview(); });
 
   const previewButton = byId('flow-to-preview');
   const quickButton = byId('flow-quick');
@@ -533,7 +591,7 @@
         pendingUpload = task;
         pendingNew = true;
         Object.assign(projectChoices, task.choices || {});
-        entryMode = 'new';
+        entryMode = task.entryMode === 'optimize' ? 'optimize' : 'new';
         entry();
         choiceUI();
         transcriptionConfirmed = true;

@@ -40,7 +40,7 @@ Execute Ripagem-Maker-{version}-Windows-x64.exe e siga o instalador.
 Os dois pacotes completos incluem o motor Python e FFmpeg. Os modelos de transcrição local são baixados no primeiro uso. No Windows, o componente oficial do Microsoft Visual C++ pode ser solicitado se ainda não estiver instalado.
 
 ATUALIZAÇÃO OPCIONAL PARA QUEM JÁ TEM O APP
-Use Ripagem-Maker-Atualizacao-{version}.zip em Ajustes → Atualizações. Esse ZIP é uma alternativa aos instaladores completos.
+Use Ripagem-Maker-Atualizacao-{version}.zip em Ajustes → Atualizações. Esse ZIP atualiza o código do app. Para receber correções da janela, dos diálogos nativos ou do Electron, use o instalador completo.
 
 Os dados e as chaves existentes são preservados. Cada colega configura suas próprias integrações em Ajustes. Os pacotes não incluem projetos, vídeos ou chaves do autor.
 A edição Mac deste pacote é para chip Apple; não é uma edição Intel. Os aplicativos têm assinatura local no Mac e não possuem assinatura comercial/notarização.

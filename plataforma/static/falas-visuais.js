@@ -8,13 +8,13 @@
   panel.innerHTML = '<summary><b>Conferência completa das menções</b><span data-recovery-count></span></summary><p class="meta">Confere toda a transcrição e complementa com os achados na imagem. Inclui falas que já existem, mas ficaram fora da seleção. Uma aparição no rótulo não confirma uma menção falada. A conferência local não usa créditos de API.</p><button class="ghost" data-recovery-refresh>Atualizar sugestões</button><p role="status" data-recovery-status></p><div class="links" data-recovery-pages hidden><button class="ghost" data-recovery-prev>← Anterior</button><span class="meta" data-recovery-page></span><button class="ghost" data-recovery-next>Próxima →</button></div><div data-recovery-list></div>';
   const anchor = document.createElement('span'); host.before(anchor, panel);
   const early = document.createElement('div'); early.className = 'ux-toast'; early.hidden = true;
-  early.innerHTML = '<p data-recovery-early></p><p data-recovery-coverage class="meta"></p><p class="meta">Autorizar em lote inclui e aprova os textos das menções prováveis. Não gera vozes, não aprova áudios e não muda de etapa. Dúvidas de áudio, speaker, modo de uso ou sobreposição continuam pendentes.</p><div class="links"><button data-recovery-bulk></button><button class="ghost" data-recovery-open>Conferir todas as menções</button></div><p role="status" data-recovery-result></p>';
+  early.innerHTML = '<p data-recovery-early></p><p data-recovery-coverage class="meta"></p><p class="meta">Autorizar em lote inclui e aprova os textos das menções exatas. Não gera vozes, não aprova áudios e não muda de etapa. Dúvidas de áudio, speaker, modo de uso ou sobreposição continuam pendentes.</p><div class="links"><button data-recovery-bulk></button><button class="ghost" data-recovery-open>Conferir todas as menções</button></div><p role="status" data-recovery-result></p>';
   $('swap-controls').before(early);
   const status = panel.querySelector('[data-recovery-status]'), list = panel.querySelector('[data-recovery-list]');
   const bulk = early.querySelector('[data-recovery-bulk]'), report = early.querySelector('[data-recovery-result]');
   let scope = '', state = null, pending = false, editing = false, workJob = null, page = 0, visualDirty = false;
   const rows = () => (state?.itens || []).filter(r => r.status === 'pendente');
-  const eligible = () => rows().filter(r => r.situacao === 'mencao_provavel' && !r.conflito && !r.forma_pendente && r.speaker !== 'A_CONFIRMAR' && (U.plan?.speakers || []).includes(r.speaker));
+  const eligible = () => rows().filter(r => r.situacao === 'mencao_provavel' && !(r.mencoes_encontradas||[]).some(hit=>!hit.exata) && !r.conflito && !r.forma_pendente && r.speaker !== 'A_CONFIRMAR' && (U.plan?.speakers || []).includes(r.speaker));
   const time = ms => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
   async function post(action, body = {}, work = scope) {
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 20000);
@@ -29,7 +29,7 @@
   }
   function controls() {
     const count = eligible().length;
-    bulk.textContent = `Autorizar todas as menções prováveis (${count})`;
+    bulk.textContent = `Autorizar menções exatas (${count})`;
     early.querySelectorAll('button').forEach(b => b.disabled = pending || !!workJob);
     bulk.disabled = pending || !!workJob || !count;
     panel.querySelectorAll('button').forEach(b => b.disabled = pending || !!workJob || b.hasAttribute('data-r-conflict'));
@@ -42,7 +42,7 @@
     early.querySelector('[data-recovery-coverage]').textContent = coverage && !coverage.ignorado ? `${coverage.itens.length} menção(ões) na transcrição · ${coverage.itens.filter(r => r.status === 'coberta').length} com substituição pronta · ${coverage.pendencias.length} pendente(s). Tempos referentes ao vídeo original; o XML pode ter deslocamentos.` : '';
     const items = rows(); page = Math.max(0, Math.min(page, items.length - 1));
     early.hidden = (!items.length && !report.textContent) || !!state?.somente_valores;
-    early.querySelector('[data-recovery-early]').textContent = `${items.length} sugestão(ões) para revisar · ${eligible().length} menção(ões) provável(is) para autorizar em lote.` + ((state?.cobertura_mencoes?.pendencias || []).some(r => r.status === 'fora_da_selecao') ? ' Há falas já identificadas que ficaram fora da seleção da entrega.' : '');
+    early.querySelector('[data-recovery-early]').textContent = `${items.length} sugestão(ões) para revisar · ${eligible().length} menção(ões) exata(s) para autorizar em lote.` + ((state?.cobertura_mencoes?.pendencias || []).some(r => r.status === 'fora_da_selecao') ? ' Há falas já identificadas que ficaram fora da seleção da entrega.' : '');
     panel.hidden = !!state?.somente_valores;
     panel.querySelector('[data-recovery-count]').textContent = items.length ? ` · ${items.length} para revisar` : '';
     panel.querySelector('[data-recovery-pages]').hidden = !panel.open || items.length <= 1;
@@ -52,7 +52,10 @@
     releaseMedia();
     const r = items[page];
     if (!r) {list.innerHTML = '<p class="meta">' + esc(state?.aviso || 'Nenhuma nova fala para revisar na conferência visual atual.') + '</p>'; return;}
-    list.innerHTML = `<section class="card" data-recovery="${esc(r.id)}"><h3>${time(r.inicio_ms)} – ${time(r.fim_ms)} · ${r.situacao === 'conferir_audio' ? 'Conferir áudio' : 'Menção provável'}</h3><p>${esc(r.motivo)}</p>${r.substitui_id && !r.existing_id ? '<p class="ux-toast">Esta sugestão amplia uma fala existente. Seu áudio precisará ser gerado ou importado novamente; as outras gravações serão preservadas.</p>' : ''}${r.conflito ? '<p role="alert">Há intervalos conflitantes. Ajuste as falas existentes antes de incluir.</p>' : ''}<div data-recovery-player><button class="ghost" data-r-play>Ouvir trecho original</button></div><p class="meta">Tempos do vídeo original. O vídeo só é carregado quando você pede para ouvir.</p><div class="row"><label>Início (segundos)<input data-r-start type="number" min="0" step="0.001" value="${r.inicio_ms / 1000}"></label><label>Fim (segundos)<input data-r-end type="number" min="0" step="0.001" value="${r.fim_ms / 1000}"></label></div><label>Fala original completa<textarea data-r-original>${esc(r.original)}</textarea></label><label>Texto adaptado · revise modo de uso, preços e kits<textarea data-r-new>${esc(r.novo)}</textarea></label><label>Speaker<select data-r-speaker><option value="A_CONFIRMAR">Confirme o speaker</option>${(U.plan?.speakers || []).filter(s => s !== 'A_CONFIRMAR').map(s => `<option value="${esc(s)}" ${s === r.speaker ? 'selected' : ''}>Speaker ${esc(s)}</option>`).join('')}</select></label>${(r.avisos || []).map(s => '<p class="meta">' + esc(s) + '</p>').join('')}<label class="row"><input type="checkbox" data-r-confirm> Ouvi o trecho e confirmei o texto, o speaker e a necessidade de adaptação.</label><div class="links"><button data-r-action="adicionar" ${r.conflito ? 'disabled data-r-conflict' : ''}>${r.existing_id ? 'Selecionar fala existente' : r.substitui_id ? 'Atualizar fala existente' : 'Adicionar às falas para revisão'}</button><button class="ghost" data-r-audio>Conferir este áudio localmente</button><button class="ghost" data-r-action="somente_visual">Não há menção falada · somente visual</button><button class="ghost" data-r-action="descartar">Descartar sugestão</button></div></section>`;
+    const found=r.mencoes_encontradas||[];
+    const term=found[0]?.texto;
+    const canDismissTerm=term && found.length===1 && !found[0].exata && r.visual_id!=='transcricao_integral';
+    list.innerHTML = `<section class="card" data-recovery="${esc(r.id)}"><h3>${time(r.inicio_ms)} – ${time(r.fim_ms)} · ${r.situacao === 'conferir_audio' ? 'Conferir áudio' : 'Menção provável'}</h3><p>${esc(r.motivo)}</p>${found.length?`<p class="meta">Encontrado na fala · ${found.map(hit=>`<mark>${esc(hit.texto)}</mark> (${hit.exata?'exata':'aproximada'})`).join(', ')}</p>`:''}${r.substitui_id && !r.existing_id ? '<p class="ux-toast">Esta sugestão amplia uma fala existente. Seu áudio precisará ser gerado ou importado novamente; as outras gravações serão preservadas.</p>' : ''}${r.conflito ? '<p role="alert">Há intervalos conflitantes. Ajuste as falas existentes antes de incluir.</p>' : ''}<div data-recovery-player><button class="ghost" data-r-play>Ouvir trecho original</button></div><p class="meta">Tempos do vídeo original. O vídeo só é carregado quando você pede para ouvir.</p><div class="row"><label>Início (segundos)<input data-r-start type="number" min="0" step="0.001" value="${r.inicio_ms / 1000}"></label><label>Fim (segundos)<input data-r-end type="number" min="0" step="0.001" value="${r.fim_ms / 1000}"></label></div><label>Fala original completa<textarea data-r-original>${esc(r.original)}</textarea></label><label>Texto adaptado · revise modo de uso, preços e kits<textarea data-r-new>${esc(r.novo)}</textarea></label><label>Speaker<select data-r-speaker><option value="A_CONFIRMAR">Confirme o speaker</option>${(U.plan?.speakers || []).filter(s => s !== 'A_CONFIRMAR').map(s => `<option value="${esc(s)}" ${s === r.speaker ? 'selected' : ''}>Speaker ${esc(s)}</option>`).join('')}</select></label>${(r.avisos || []).map(s => '<p class="meta">' + esc(s) + '</p>').join('')}<label class="row"><input type="checkbox" data-r-confirm> Ouvi o trecho e confirmei o texto, o speaker e a necessidade de adaptação.</label><div class="links"><button data-r-action="adicionar" ${r.conflito ? 'disabled data-r-conflict' : ''}>${r.existing_id ? 'Selecionar fala existente' : r.substitui_id ? 'Atualizar fala existente' : 'Adicionar às falas para revisão'}</button><button class="ghost" data-r-audio>Conferir este áudio localmente</button><button class="ghost" data-r-action="somente_visual">Não há menção falada · somente visual</button><button class="ghost" data-r-action="descartar">Descartar sugestão</button>${canDismissTerm?`<button class="ghost" data-r-action="descartar_termo" data-r-term="${esc(term)}">Descartar sugestões de “${esc(term)}”</button>`:''}</div></section>`;
     controls();
   }
   async function refresh(force = false) {
@@ -122,12 +125,13 @@
     try {
       await ready();
       if (button.hasAttribute('data-r-audio')) {const j = await post('audio', {id:rid, base:state.base}, work); workJob = j.id; editing = false; poll(j.id, work); return;}
-      const d = await post('revisar', {id:rid, base:state.base, acao:button.dataset.rAction, confirmou_audio:card.querySelector('[data-r-confirm]').checked, original:card.querySelector('[data-r-original]').value, novo:card.querySelector('[data-r-new]').value, speaker:card.querySelector('[data-r-speaker]').value, inicio_ms:Math.round(Number(card.querySelector('[data-r-start]').value) * 1000), fim_ms:Math.round(Number(card.querySelector('[data-r-end]').value) * 1000)}, work);
+      const d = await post('revisar', {id:rid, base:state.base, termo:button.dataset.rTerm, acao:button.dataset.rAction, confirmou_audio:card.querySelector('[data-r-confirm]').checked, original:card.querySelector('[data-r-original]').value, novo:card.querySelector('[data-r-new]').value, speaker:card.querySelector('[data-r-speaker]').value, inicio_ms:Math.round(Number(card.querySelector('[data-r-start]').value) * 1000), fim_ms:Math.round(Number(card.querySelector('[data-r-end]').value) * 1000)}, work);
       if (folder !== work) return;
       editing = false; state = d.estado;
       if (d.plano) {U.acceptPlan(d.plano); visualDirty = true; status.textContent = 'Fala salva para revisão em Falas. Nenhum áudio foi gerado. Selecione o texto quando estiver pronto.';}
       else status.textContent = 'Sugestão classificada. A conferência visual dos takes foi preservada.';
       render();
+      if(d.id_fala)document.dispatchEvent(new CustomEvent('mentions:recovered',{detail:{id_fala:d.id_fala}}));
     } catch (err) {status.textContent = err.message;}
     finally {pending = false; controls();}
   });

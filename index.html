@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="pt-BR">
 <head>
+<script src="/static/tema.js?v=3.17.0"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Troca de potes</title>
@@ -46,9 +47,9 @@
 <link rel="stylesheet" href="/static/studio.css?v=3.7.1">
 <link rel="stylesheet" href="/static/fluxo-pratico.css?v=3.7.1">
 <link rel="stylesheet" href="/static/graphite.css?v=3.8.2">
-<link rel="stylesheet" href="/static/fluxo-guiado.css?v=3.10.0">
+<link rel="stylesheet" href="/static/fluxo-guiado.css?v=3.16.24">
 <link rel="stylesheet" href="/static/interface-polish.css?v=3.10.11">
-<link rel="stylesheet" href="/static/clean-studio.css?v=3.10.20">
+<link rel="stylesheet" href="/static/clean-studio.css?v=3.16.24">
 <link rel="stylesheet" href="/static/equipe.css?v=3.11.1">
 </head>
 <body>
@@ -107,8 +108,9 @@
       <button id="go" disabled>Transcrever e fatiar</button>
     </div>
     <div class="row prod">
-      <label style="flex:1;min-width:180px">Nome do projeto (opcional · vira o nome da pasta, com produto e data)
-        <input id="projeto-nome" maxlength="80" placeholder="ex.: VSL 14 Funil A"></label>
+      <!-- O nome do projeto é automático: [produto identificado] → [produto novo]. -->
+      <label hidden style="display:none">Nome do projeto
+        <input id="projeto-nome" maxlength="80" tabindex="-1" aria-hidden="true"></label>
       <label style="flex:1;min-width:180px">Produto original (deixe vazio = o app identifica sozinho)
         <input id="prod" placeholder="automático"></label>
       <label style="flex:1;min-width:180px">Variações que o áudio errou (opcional, separe por vírgula)
@@ -294,24 +296,27 @@ async function startTranscription(automatic=null){
   $("go").disabled=true;$("res").classList.add("hidden");$("prog").classList.remove("hidden");
   $("pname").textContent=file.name;$("step").className="";$("step").textContent="Conferindo espaço para receber o arquivo…";$("pbar").style.width="1%";
   try{await checkTranscriptionUpload(file);}catch(error){uploadFail(error.message);return;}
-  $("step").textContent="Enviando para o app… 0%";
+  $("step").textContent=file.squadTask?"Abrindo o material baixado…":"Enviando para o app… 0%";
   const x=new XMLHttpRequest(); x.open("POST","/upload");
-  x.setRequestHeader("X-Optimization",window.RipagemOptimization?.pending()?"1":"0");
+  const optimization=window.RipagemOptimization?.mode()||"0";
+  x.setRequestHeader("X-Optimization",optimization);
   if(automatic)x.setRequestHeader('X-Ripagem-Automatica',encodeURIComponent(JSON.stringify(automatic)));
   const h={"X-Nomenclatura":encodeURIComponent(JSON.stringify(naming)),"X-Filename":encodeURIComponent(file.name),"X-Lang":$("lang").value,"X-Speakers":$("spk").value,
     "X-Pad-Ms":$("pad").value,"X-Min-Ms":$("minms").value,
     "X-Max-S":$("maxsel").value==="custom"?$("maxs").value:$("maxsel").value,
     "X-Product":encodeURIComponent($("prod").value),"X-Aliases":encodeURIComponent($("alias").value),
-    "X-Second-Half":!automatic&&$("transcribe-range").value==="half"?"1":"0",
-    "X-New-Product":encodeURIComponent($("novo").value),"X-Projeto":encodeURIComponent(($("projeto-nome")?.value||"").trim()),"X-Cut-Phrases":$("cutp").checked?"1":"0"};
+    "X-Second-Half":optimization==="half-prices"||(!automatic&&$("transcribe-range").value==="half")?"1":"0",
+    "X-New-Product":encodeURIComponent($("novo").value),"X-Cut-Phrases":$("cutp").checked?"1":"0"};
   for(const k in h) x.setRequestHeader(k,h[k]);
   if(window.RMStudioStarted)x.setRequestHeader('X-Studio-Start',String(window.RMStudioStarted));
   x.setRequestHeader('X-Auto-Visual',document.getElementById('op-auto-upload')?.checked===false?'0':'1');
+  if(file.squadTask)x.setRequestHeader("X-Squad-Material",file.squadTask);
+  else if(window.RMSquadTask)x.setRequestHeader("X-Squad-Task",window.RMSquadTask);
   x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);
     $("step").textContent="Enviando para o app… "+p+"%";$("pbar").style.width=Math.max(1,p*0.05)+"%"}};
   x.onload=()=>{try{const d=JSON.parse(x.responseText);if(x.status<200||x.status>=300||!d.job){uploadFail(d.erro||'Não foi possível iniciar a transcrição (HTTP '+x.status+').');return;}document.dispatchEvent(new CustomEvent('ripagem:transcription-job',{detail:d.job}));poll(d.job);}catch(e){uploadFail('Resposta inválida do app: '+x.status)}};
   x.onerror=async()=>uploadFail(await uploadFailureMessage(file));
-  try{x.send(file);}catch(error){uploadFailureMessage(file).then(uploadFail);}
+  try{x.send(file.squadTask?null:file);}catch(error){uploadFailureMessage(file).then(uploadFail);}
 }
 $("go").onclick=()=>startTranscription();
 let misses=0;
@@ -327,11 +332,11 @@ async function poll(job){
 }
 let FR=[];
 function renderFrases(frases,resumo,novo,det,metrics=null,rebuild=true){
-  FR=frases||[];
+  FR=frases||[];if(det)LAST_DET=det;
   $("exp-result").innerHTML="";
   $("exp-premiere").disabled=!FR.length;
   $("fcard").classList.remove("hidden");
-  const candidates=det?[...(det.confirmar?[{nome:det.product,mencoes:det.mencoes}]:[]),...(det.alternativas||[])]:[];
+  const candidates=det?[{nome:det.product,mencoes:det.mencoes},...(det.alternativas||[])]:[];
   const detBox=$("det");
   detBox.innerHTML=det?(det.confirmar?"Confirme o nome do produto original para buscar as menções.":`Identificado: <b>${esc(det.product)}</b>. Pode corrigir o nome abaixo.`)
     :(resumo?"Produto informado por você. Para mudar, edite abaixo e clique em Buscar de novo.":"Não consegui identificar o produto sozinho. Digite o nome abaixo e clique em Buscar de novo.");
@@ -340,13 +345,53 @@ function renderFrases(frases,resumo,novo,det,metrics=null,rebuild=true){
     b.textContent=a.nome;b.onclick=()=>useAlt(a.nome);detBox.append(b);
   }
   $('troca-metrics').innerHTML=metrics&&metrics.primeira_mencao_ms!==null?[['Primeira menção',fmt(metrics.primeira_mencao_ms)],['Janela de troca até o final',fmt(metrics.janela_troca_ms)],['Áudio das frases a substituir',fmt(metrics.soma_frases_ms||0)]].map(([title,value])=>`<div class="card" style="flex:1;min-width:170px;margin:0"><div class="meta">${title}</div><strong style="font-size:24px">${value}</strong></div>`).join(''):'';
+  let confirmation=$('product-confirmation');
+  if(!confirmation){
+    confirmation=document.createElement('section');confirmation.id='product-confirmation';confirmation.className='card';
+    $('wizard-slot-3').prepend(confirmation);
+  }
+  confirmation.hidden=!det;
+  if(det){
+    confirmation.innerHTML=`<h3>Produto antigo</h3><p>${det.confirmar?'Confira a sugestão antes de buscar as menções.':'Confirme o nome sugerido para iniciar a busca na imagem.'} <strong>${esc(det.product)}</strong></p>${(det.exemplos||[]).map(e=>`<p class="meta">${fmt(e.inicio_ms)} · ${esc(e.texto)}</p>`).join('')}`;
+    for(const candidate of candidates){
+      const button=document.createElement('button');button.type='button';button.className='ghost';button.textContent=candidate.nome===det.product?'Confirmar '+candidate.nome:candidate.nome;
+      button.onclick=()=>useAlt(candidate.nome);confirmation.append(button);
+    }
+    const edit=document.createElement('button');edit.type='button';edit.className='ghost';edit.textContent='Corrigir nome';edit.onclick=()=>editOriginalProduct(edit,det.product);confirmation.append(edit);
+  }
   $("resumo").textContent=resumo||"";
   $("flist").innerHTML="";
   $("cpNew").classList.toggle("hidden",!novo||!FR.length);
-  if($("prod2").value.trim())window.loadSwapPlan?.(rebuild);
+  if($("prod2").value.trim())return window.loadSwapPlan?.(rebuild);
 
 }
-const useAlt=n=>{$("prod2").value=n;$("alias2").value="";$("redo").click()};
+function focusOriginalProduct(){
+  const step=document.querySelector('[data-flow-step="3"]');
+  if(step)step.click();else wizardStep(3);
+  $('speech-texts')?.click();
+  const field=$('prod2');
+  for(let node=field.parentElement;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
+  field.focus({preventScroll:true});
+  field.scrollIntoView({block:'center'});
+}
+// Caixa de correção no próprio lugar do botão: não depende de abrir outra etapa ou painel recolhido.
+function editOriginalProduct(anchor,suggestion){
+  if(!anchor)return focusOriginalProduct();
+  let box=anchor.nextElementSibling?.classList?.contains('product-fix')?anchor.nextElementSibling:null;
+  if(box){box.querySelector('input').focus();return;}
+  box=document.createElement('form');box.className='product-fix row';box.style.margin='8px 0';
+  box.innerHTML='<label style="flex:1;min-width:220px">Nome correto do produto antigo <input name="nome" autocomplete="off" required></label><button type="submit">Buscar com este nome</button><button type="button" class="ghost" data-cancel>Cancelar</button><p class="meta" role="status" style="flex-basis:100%;margin:0"></p>';
+  const input=box.querySelector('input');input.value=$('prod2').value.trim()||suggestion||'';
+  box.querySelector('[data-cancel]').onclick=()=>box.remove();
+  box.onsubmit=async e=>{e.preventDefault();const name=input.value.trim();if(!name)return;
+    window.Telemetria?.evento('produto_corrigido',{origem:anchor.id||'confirmacao'});
+    box.querySelector('[role=status]').textContent='Buscando as menções de '+name+'…';box.querySelector('[type=submit]').disabled=true;
+    useAlt(name);};
+  anchor.after(box);input.focus();input.select();
+}
+window.editOriginalProduct=editOriginalProduct;
+let LAST_DET=null;
+const useAlt=n=>{$("prod2").value=n;$("alias2").value=LAST_DET&&LAST_DET.product===n?(LAST_DET.aliases||""):"";$("redo").click()};
 const cp=(i,n)=>navigator.clipboard.writeText(n?FR[i].novo:FR[i].text);
 $("cpAll").onclick=()=>navigator.clipboard.writeText($("resumo").textContent+"\n\n"+FR.map(f=>f.n+". "+f.text).join("\n"));
 $("cpNew").onclick=()=>navigator.clipboard.writeText(FR.map(f=>f.n+". [Speaker "+f.speaker+"] "+f.novo).join("\n"));
@@ -354,8 +399,16 @@ $("fopen").onclick=e=>{e.preventDefault();fetch("/open/"+encodeURIComponent(fold
 $("redo").onclick=async()=>{
   $("redo").disabled=true;$("redo").textContent="Buscando…";
   if(!$("prod2").value.trim()){alert("Digite o nome do produto.");$("redo").disabled=false;$("redo").textContent="Buscar de novo";return}
+  const before=new Map((window.SwapUX?.plan?.itens||[]).map(row=>[row.id,row]));
   try{const r=await fetch("/frases",{method:"POST",body:JSON.stringify({folder,product:$("prod2").value,aliases:$("alias2").value,novo:$("novo2").value,cut:$("cutp").checked})});
-    const d=await r.json(); if(!r.ok)throw new Error(d.erro); renderFrases(d.frases,d.resumo,$("novo2").value,null,d.metricas)}
+    const d=await r.json(); if(!r.ok)throw new Error(d.erro); await renderFrases(d.frases,d.resumo,$("novo2").value,null,d.metricas);
+    window.OldProductUX?.refresh(true);
+    const current=window.SwapUX?.plan?.itens;
+    if(before.size&&current){
+      const kept=current.filter(row=>before.get(row.id)?.novo===row.novo).length;
+      const retained=current.filter(row=>before.has(row.id)).length;
+      $("resumo").textContent+=` · ${kept} mantida(s), ${retained-kept} alterada(s), ${current.length-retained} nova(s) e ${before.size-retained} removida(s).`;
+    }}
   catch(e){alert("Erro: "+e.message)}
   $("redo").disabled=false;$("redo").textContent="Buscar de novo";
 };
@@ -392,31 +445,40 @@ let PD=null, PR=[], PIGN=new Set();
 const money=v=>"$"+(+v).toLocaleString("en-US",{minimumFractionDigits:String(v).includes(".")?2:0});
 const TIPO={frascos:"frascos/potes",kits:"kits/pacotes",meses:"meses"};
 $("pdetect").onclick=async()=>{
+  const work=folder;
   $("pdetect").disabled=true;$("pdetect").textContent="Procurando…";
-  try{const r=await fetch("/precos",{method:"POST",body:JSON.stringify({folder})});PD=await r.json();if(!r.ok)throw new Error(PD.erro);PIGN=new Set();renderPD()}
-  catch(e){$("pdet").innerHTML=`<span class="err">${esc(e.message)}</span>`}
-  $("pdetect").disabled=false;$("pdetect").textContent="Detectar de novo";
+  try{const r=await fetch("/precos",{method:"POST",body:JSON.stringify({folder:work})});const result=await r.json();if(folder!==work)return;if(!r.ok)throw new Error(result.erro);PD=result;PIGN=new Set(result.ignorar||[]);renderPD()}
+  catch(e){if(folder===work)$("pdet").innerHTML=`<span class="err">${esc(e.message)}</span>`}
+  finally{if(folder===work){$("pdetect").disabled=false;$("pdetect").textContent="Detectar de novo";}}
 };
 function renderPD(){
-  if(!PD.valores.length&&!PD.quantidades.length){$("pdet").innerHTML=`<div class="meta">Não encontrei valores nem quantidades de kit nesta fala.</div>`;return}
+  const pricesOnly=Number.isFinite(PD.inicio_precos_ms);
+  if(!PD.valores.length&&!PD.quantidades.length){
+    $("pdet").textContent=pricesOnly?`Nenhum preço encontrado de ${fmt(PD.inicio_precos_ms)} até o fim da VSL.`:'Nenhum preço ou quantidade de kit encontrado.';
+    return;
+  }
   const kitV=PD.valores.filter(v=>v.kit), outV=PD.valores.filter(v=>!v.kit);
-  const vrow=v=>`<tr style="border-top:1px solid var(--line)"><td style="font-weight:600;white-space:nowrap">${money(v.valor)}${v.por_unidade?` <span class="meta">por frasco</span>`:""}</td><td>${v.vezes}×</td>
-    <td class="meta" style="font-size:12.5px">${esc(v.exemplo.slice(0,110))}</td><td><input data-pv="${v.valor}" placeholder="manter" style="width:110px"></td></tr>`;
+  const showValue=v=>v.moeda==='R$'?'R$ '+Number(v.valor).toLocaleString('pt-BR'):money(v.valor);
+  const vrow=v=>`<tr style="border-top:1px solid var(--line)"><td style="font-weight:600;white-space:nowrap">${showValue(v)}${v.por_unidade?` <span class="meta">por frasco</span>`:""}</td><td>${v.vezes}×</td>
+    <td class="meta" style="font-size:12.5px">${esc(v.exemplo.slice(0,110))}</td><td><input data-pv="${v.chave||v.valor}" aria-label="Novo preço para ${showValue(v)}" inputmode="decimal" placeholder="Manter" style="width:110px"></td></tr>`;
   const qrow=q=>`<tr style="border-top:1px solid var(--line)"><td style="font-weight:600">${q.qtd} ${TIPO[q.tipo]}</td><td>${q.vezes}×</td>
     <td class="meta" style="font-size:12.5px">${q.formas.map(esc).join(", ")}${q.tipo==="meses"?" · costuma ser duração de uso, não kit":""}</td><td><input data-qv="${q.chave}" placeholder="manter" style="width:80px" inputmode="numeric"></td></tr>`;
   const head=`<tr style="text-align:left;color:var(--mute);font-size:12.5px"><th>Hoje</th><th>Vezes</th><th>Onde aparece</th><th>Novo</th></tr>`;
   $("pdet").innerHTML=`
     ${PD.kits.length?`<div class="meta" style="margin-bottom:8px">Kits que aparecem com preço na mesma frase: ${PD.kits.map(k=>`<span class="tag" style="background:#555;margin:2px">${k.qtd} un · ${money(k.preco)}${k.por_unidade?" cada":""}</span>`).join("")}</div>`:""}
-    <h3 style="font-size:14px;margin:12px 0 4px">Quantidades de kit</h3>
-    <table style="width:100%;border-collapse:collapse;font-size:13px">${head}${PD.quantidades.map(qrow).join("")||`<tr><td class="meta">nenhuma</td></tr>`}</table>
-    <h3 style="font-size:14px;margin:14px 0 4px">Preços em contexto de oferta</h3>
-    <table style="width:100%;border-collapse:collapse;font-size:13px">${head}${kitV.map(vrow).join("")||`<tr><td class="meta">nenhum</td></tr>`}</table>
-    ${outV.length?`<details style="margin-top:10px"><summary class="meta" style="cursor:pointer">Outros valores citados (${outV.length}) — custos, bônus, comparações</summary>
+    ${pricesOnly?'':`<h3 style="font-size:14px;margin:12px 0 4px">Quantidades de kit</h3>
+    <table style="width:100%;border-collapse:collapse;font-size:13px">${head}${PD.quantidades.map(qrow).join("")||`<tr><td class="meta">nenhuma</td></tr>`}</table>`}
+    <h3 style="font-size:14px;margin:14px 0 4px">${pricesOnly?'Preços encontrados':'Preços em contexto de oferta'}</h3>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">${head}${(pricesOnly?PD.valores:kitV).map(vrow).join("")||`<tr><td class="meta">nenhum</td></tr>`}</table></div>
+    ${!pricesOnly&&outV.length?`<details style="margin-top:10px"><summary class="meta" style="cursor:pointer">Outros valores citados (${outV.length}) — custos, bônus, comparações</summary>
       <table style="width:100%;border-collapse:collapse;font-size:13px">${head}${outV.map(vrow).join("")}</table></details>`:""}
     <div id="pwarn" class="err" style="margin-top:8px"></div>
     <div class="row" style="margin-top:12px"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="pcut" checked style="min-width:0"> cortar o áudio de cada frase</label>
       <span class="sp" style="flex:1"></span><button id="papply">Gerar frases com os valores novos</button></div>`;
   $("papply").onclick=applyPrices;
+  if(pricesOnly)for(const field of $("pdet").querySelectorAll("[data-pv]")){
+    field.value=PD.precos_salvos?.[field.dataset.pv]??'';
+  }
   document.querySelectorAll("[data-qv]").forEach(i=>i.oninput=warnDup);
 }
 function maps(){
@@ -437,13 +499,16 @@ function warnDup(){
 async function applyPrices(){
   if(!warnDup())return;
   const {p,q}=maps();
-  if(!Object.keys(p).length&&!Object.keys(q).length){$("pwarn").textContent="Preencha pelo menos um valor ou quantidade novo.";return}
-  $("papply").disabled=true;$("papply").textContent="Gerando…";
+  if(!Object.keys(p).length&&!Object.keys(q).length){$("pwarn").textContent=Number.isFinite(PD.inicio_precos_ms)?"Informe pelo menos um preço novo.":"Preencha pelo menos um valor ou quantidade novo.";return}
+  const work=folder, button=$("papply");
+  button.disabled=true;button.textContent="Gerando…";
   try{
-    const r=await fetch("/precos/aplicar",{method:"POST",body:JSON.stringify({folder,precos:p,quantidades:q,cut:$("pcut").checked,ignorar:[...PIGN]})});
-    const d=await r.json();if(!r.ok)throw new Error(d.erro);PR=d.frases;renderPR(d);document.dispatchEvent(new CustomEvent("ripagem:prices-applied",{detail:d}));
-  }catch(e){$("pres").innerHTML=`<span class="err">${esc(e.message)}</span>`}
-  $("papply").disabled=false;$("papply").textContent="Gerar frases com os valores novos";
+    const r=await fetch("/precos/aplicar",{method:"POST",body:JSON.stringify({folder:work,precos:p,quantidades:q,cut:$("pcut").checked,ignorar:[...PIGN]})});
+    const d=await r.json();if(folder!==work||$("papply")!==button)return;
+    if(!r.ok)throw new Error(d.erro);
+    PD.precos_preparados=true;PR=d.frases;renderPR(d);document.dispatchEvent(new CustomEvent("ripagem:prices-applied",{detail:d}));
+  }catch(e){if(folder===work&&$("papply")===button)$("pres").innerHTML=`<span class="err">${esc(e.message)}</span>`}
+  finally{button.disabled=false;button.textContent="Gerar frases com os valores novos";}
 }
 function renderPR(d){
   $("pres").innerHTML=`<pre style="background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;white-space:pre-wrap">${esc(d.resumo)}</pre>
@@ -452,10 +517,10 @@ function renderPR(d){
       <a href="${url("precos_TROCA_NOVO.txt")}" target="_blank">Arquivo (.txt)</a>${PR.some(f=>f.file)?`<a href="#" id="popen">Abrir pasta dos áudios</a>`:""}
       ${PIGN.size?`<button class="ghost" id="preset">Voltar a incluir todas</button>`:""}</div>
     <div class="meta" style="margin-bottom:6px">Desmarque as frases que não devem mudar (ex.: “ganhe 3 frascos grátis”) e clique em Atualizar.</div>
-    ${PR.map((f,i)=>`<div class="utt pr" data-k="${f.speaker}"><div class="t">${fmt(f.start)}<br><b>${f.n}</b><br><input type="checkbox" checked data-pi="${f.start}" title="incluir esta frase" style="min-width:0"></div>
-      <div><span class="tag" style="background:${colorOf[f.speaker]||COLORS[0]}">Speaker ${f.speaker}</span> ${f.trocas.map(t=>`<span class="tag" style="background:#8d6e00">${esc(t)}</span>`).join(" ")}
+    ${PR.map((f,i)=>`<div class="utt pr" data-k="${esc(f.speaker)}"><div class="t">${fmt(f.start)}<br><b>${f.n}</b><br><input type="checkbox" checked data-pi="${f.start}" title="incluir esta frase" style="min-width:0"></div>
+      <div><span class="tag" style="background:${colorOf[f.speaker]||COLORS[0]}">Speaker ${esc(f.speaker)}</span> ${f.trocas.map(t=>`<span class="tag" style="background:#8d6e00">${esc(t)}</span>`).join(" ")}
       ${(f.revisar||[]).map(t=>`<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#fff4df;color:#8a5300;font-size:12.5px">⚠ ${esc(t)}</div>`).join("")}
-      <p>${esc(f.text)}</p><p style="color:var(--acc)">→ [Speaker ${f.speaker}] ${esc(f.novo)}</p>
+      <p>${esc(f.text)}</p><p style="color:var(--acc)">→ [Speaker ${esc(f.speaker)}] ${esc(f.novo)}</p>
       ${f.file?`<span data-audio-placeholder="${url(f.file)}"></span>`:""}
       <div class="links" style="margin-top:6px"><button class="ghost" style="padding:4px 10px;font-size:12px" data-pc="${i}">Copiar novo</button></div></div></div>`).join("")}
     ${PR.length?`<div class="row" style="margin-top:10px"><button id="pupd">Atualizar sem as desmarcadas</button></div>`:""}`;
@@ -486,12 +551,15 @@ function show(s){
     $("filters").querySelectorAll("button").forEach(x=>x.className="ghost");b.className="";
     document.querySelectorAll(".utt").forEach(u=>u.classList.toggle("hidden",b.dataset.k!=="Todos"&&u.dataset.k!==b.dataset.k));
   });
-  $("utts").innerHTML=s.clips.map(c=>`<div class="utt" data-k="${c.speaker}"><div class="t">${fmt(c.start)}</div>
+  $("utts").innerHTML=s.clips.map(c=>`<div class="utt" data-k="${esc(c.speaker)}"><div class="t">${fmt(c.start)}</div>
     <div>${tag(c.speaker)}<p>${esc(c.text)}</p><span data-audio-placeholder="${url(c.file)}"></span></div></div>`).join("");
   $("prod2").value=s.produto||$("prod").value;$("alias2").value=s.produto_aliases||$("alias").value;$("novo2").value=s.produto_novo||$("novo").value;
   renderFrases(s.frases,s.resumo_frases,s.produto_novo,s.detectado?{...s.detectado}:null,s.metricas,false);
   $("tcard").classList.remove("hidden");$("tres").innerHTML="";
-  $("pcard").classList.remove("hidden");$("pdet").innerHTML="";$("pres").innerHTML="";$("pdetect").textContent="Detectar preços e kits";PD=null;
+  $("pcard").classList.remove("hidden");$("pdet").innerHTML="";$("pres").innerHTML="";$("pdetect").disabled=false;$("pdetect").textContent="Detectar preços e kits";PD=null;PR=[];PIGN=new Set();
+  // Detecta preços em segundo plano enquanto o editor abre o projeto.
+  const priceScope = folder;
+  setTimeout(()=>{if(folder===priceScope&&PD===null&&!$("pdetect").disabled)$("pdetect").click()},0);
   $("res").classList.remove("hidden");
   $('srt-correction-result').innerHTML='';$('srt-error').textContent='';
   wizardReady=true;wizardBusy=false;updateWizard();wizardStep(3);
@@ -588,45 +656,56 @@ function initWizard(){
 }
 initWizard();
 </script>
-<script src="/static/trocas.js?v=3.15.3"></script>
+<script src="/static/trocas.js?v=3.19.0"></script>
 <script src="/static/lazy-details.js?v=1"></script>
 <script src="/static/visual-draft.js?v=3.10.19"></script>
 <script src="/static/visuais.js?v=3.10.19"></script>
-<script src="/static/fatiador-ux.js?v=3.10.22"></script>
-<script src="/static/fluxo.js?v=3.10.24"></script>
-<script src="/static/formas.js?v=3.10.10"></script>
+<script src="/static/fatiador-ux.js?v=3.20.0"></script>
+<script src="/static/fluxo.js?v=3.20.0"></script>
+<script src="/static/formas.js?v=3.23.0"></script>
+<script src="/static/demanda-troca.js?v=3.23.0"></script>
+<script src="/static/coerencia.js?v=3.23.0"></script>
 <script src="/static/falas-simples.js?v=3.7.1"></script>
-<script src="/static/fatiador-fluxo-claro.js?v=3.15.3"></script>
-<script src="/static/regenerar-audio.js?v=3.10.17"></script>
-<script src="/static/native-files.js?v=3.10.23"></script>
-<script src="/static/editorial.js?v=3.10.16"></script>
-<script src="/static/studio.js?v=3.10.17"></script>
-<script src="/static/take-resolver.js?v=3.10.19"></script>
-<script src="/static/gemini-formas.js?v=3.10.10"></script>
-<script src="/static/equipe.js?v=3.11.1"></script>
-<script src="/static/entrega-identidade.js?v=3.11.1"></script>
+<script src="/static/fatiador-fluxo-claro.js?v=3.16.27"></script>
+<script src="/static/regenerar-audio.js?v=3.16.27"></script>
+<script src="/static/native-files.js?v=3.19.1"></script>
+<script src="/static/editorial.js?v=3.16.18"></script>
+<script src="/static/studio.js?v=3.16.24"></script>
+<script src="/static/take-resolver.js?v=3.16.27"></script>
+<script src="/static/speakers-conferir.js?v=3.19.1"></script>
+<script src="/static/gemini-formas.js?v=3.20.0"></script>
+<script src="/static/conferencia-uso.js?v=3.20.0"></script>
+<script src="/static/equipe.js?v=3.16.29"></script>
+<script src="/static/entrega-identidade.js?v=3.16.30"></script>
 <script src="/static/primeiro-acesso.js?v=3.7.1"></script>
-<script src="/static/fluxo-pratico.js?v=3.10.22"></script>
-<script src="/static/deteccao-visual.js?v=3.11.0"></script>
+<script src="/static/fluxo-pratico.js?v=3.16.30"></script>
+<script src="/static/deteccao-visual.js?v=3.16.29"></script>
 <script src="/static/legendas.js?v=3.10.1"></script>
 <script src="/static/legendas-video.js?v=1"></script>
-<script src="/static/otimizacao.js?v=3.9.0"></script>
-<script src="/static/otimizacao-ofertas.js?v=3.8.3"></script>
+<script src="/static/otimizacao.js?v=3.16.24"></script>
+<script src="/static/otimizacao-ofertas.js?v=3.23.0"></script>
 <script src="/static/tarefas-ui.js?v=3.8.0"></script>
 <script src="/static/fatiador-projeto.js?v=3.10.16"></script>
 <script src="/static/graphite.js?v=3.10.23"></script>
-<script src="/static/finalizacao.js?v=3.12.0&o=3.10.23"></script>
-<script src="/static/automatico.js?v=3.10.23"></script>
-<script src="/static/fluxo-guiado.js?v=3.12.0&o=3.11.1"></script>
-<script src="/static/audio-frase.js?v=3.10.7"></script>
-<script src="/static/falas-visuais.js?v=3.10.22"></script>
-<script src="/static/conferencia-visual.js?v=3.11.0"></script>
+<script src="/static/finalizacao.js?v=3.20.0"></script>
+<script src="/static/automatico.js?v=3.20.0"></script>
+<script src="/static/fluxo-guiado.js?v=3.23.0"></script>
+<script src="/static/audio-frase.js?v=3.16.24-r1"></script>
+<script src="/static/falas-visuais.js?v=3.16.27"></script>
+<script src="/static/conferencia-visual.js?v=3.16.27"></script>
 <script src="/static/relatorio-ripagem.js?v=3.11.1"></script>
 <script src="/static/conferencia-final.js?v=3.13.0"></script>
 <script src="/static/broll.js?v=3.15.0-r1"></script>
-<link rel="stylesheet" href="/static/studio-layout.css?v=3.15.0-r1">
-<link rel="stylesheet" href="/static/design.css?v=4.0.0">
-<script src="/static/shell.js?v=4.0.0"></script>
-<script src="/static/studio-layout.js?v=3.14.0"></script>
+<link rel="stylesheet" href="/static/studio-layout.css?v=3.23.0">
+<link rel="stylesheet" href="/static/squad.css?v=3.18.0">
+<link rel="stylesheet" href="/static/falas-layout.css?v=3.19.1">
+<link rel="stylesheet" href="/static/tema-squad.css?v=3.17.0">
+<link rel="stylesheet" href="/static/design.css?v=4.0.4">
+<script src="/static/telemetria.js?v=3.16.29"></script>
+<script src="/static/shell.js?v=3.16.24"></script>
+<script src="/static/novidades.js?v=1"></script>
+<script src="/static/squad-fatiador.js?v=3.19.0"></script>
+<script src="/static/etapas-desativadas.js?v=3.20.0"></script>
+<script src="/static/studio-layout.js?v=3.23.0"></script>
 </body>
 </html>

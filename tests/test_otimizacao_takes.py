@@ -35,6 +35,16 @@ class OptimizationTakesTests(unittest.TestCase):
   V.save(self.out,{'sem_takes':True})
   with patch.object(V,'automatic',side_effect=AssertionError('Não preparar takes dispensados')),patch.object(V,'first_product_mention',side_effect=AssertionError('Nome não obrigatório')):result=T.fast_delivery_job(self.job(),self.out,True)
   xml=ET.parse(self.out/result['xml']);self.assertEqual(len(xml.findall('.//sequence/media/video/track')),1);self.assertEqual(result['visuais'],0)
+ def test_second_half_export_rejects_early_rows_and_keeps_the_source(self):
+  plan=T.load(self.out);plan['inicio_precos_ms']=4000;T.write(T.plan_path(self.out),plan)
+  V.save(self.out,{'sem_takes':True})
+  with self.assertRaisesRegex(ValueError,'anterior à metade'):
+   T.approved(plan,True)
+  T.save(self.out,[{'id':plan['itens'][0]['id'],'aprovado':False}])
+  result=T.fast_delivery_job(self.job(),self.out,True)
+  xml=ET.parse(self.out/result['xml']);video=xml.findall('.//sequence/media/video/track')
+  self.assertEqual(len(video),1);self.assertEqual(video[0].findtext('clipitem/start'),'0')
+  self.assertEqual(result['trechos'],1)
  def test_old_visual_plan_and_outside_quantity_do_not_expand_scope(self):
   raw=json.loads((self.out/'transcricao_bruta.json').read_text());raw['words']=[{'text':'Six','start':100,'end':200,'speaker':'C'},{'text':'bottles.','start':220,'end':400,'speaker':'C'}]+raw['words'];T.write(self.out/'transcricao_bruta.json',raw)
   s=V.load(self.out);s.update(modo_takes='inteiro',ajustar_janela=True,mentions=[{'id':'old','selected':True,'start':0,'end':8000,'kit':6,'text':'VSL inteira'}],basis='old-product-basis',coverage_markers=[{'id':'bad'}]);V.write(self.out,s)

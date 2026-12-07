@@ -112,6 +112,7 @@ def submit(out,options):
     def run(job,out=out):
         if ('row_ids' in options or options.get('adiar_modo_uso') is True) and T.digest([[r['id'],r['novo'],r['speaker']] for r in selected_rows(T.load(out),options,out)])!=snapshot:
             raise ValueError('A seleção mudou enquanto aguardava na fila. Confira as falas e solicite a geração novamente.')
+        T.check_generation_voices(job,out,selected_rows(T.load(out),options,out))
         return generate(job,out,options,key)
     return M.submit('vozes','Regenerar áudio de uma frase' if options.get('row_ids') else 'Gerar falas aprovadas por speaker',run,'render',dedupe_key=T.digest([str(Path(out).resolve()),options,[[r['id'],r['novo'],r['speaker']] for r in rows]]),out=str(out))
 
@@ -150,8 +151,8 @@ def generate(job,out,options,key):
                 data=speech(provider,key,voice,spoken,model)
                 if job.cancel:raise M.Cancelled()
                 path=T.audio_path(out,row,'GERADO','.mp3');path.write_bytes(data);progress('Conferindo duração e ajustando áudio',row)
-                audio=T.fit(job,out,row,path,options.get('autofit',True));audio.update(assinatura=fingerprint,provider=provider,model=model,voice_id=voice,texto_enviado=spoken,contexto_usado=False)
-                T.record_audio(out,row['id'],audio);results.append({'id':row['id'],'status':audio['status']})
+                audio=T.fit(job,out,row,path,options.get('autofit',True),trim_edges=True);audio.update(assinatura=fingerprint,provider=provider,model=model,voice_id=voice,texto_enviado=spoken,contexto_usado=False)
+                T.record_audio(out,row['id'],audio,preserve_ready=True);results.append({'id':row['id'],'status':audio['status']})
             except M.Cancelled:raise
             except Exception as error:
                 message=str(error).replace(key,'[chave omitida]')

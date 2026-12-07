@@ -41,6 +41,71 @@ class FlowTests(unittest.TestCase):
         self.add_audio();p=T.build(self.out,'Oldbrand');self.assertTrue(all(r['audio']['aprovado'] for r in p['itens']))
         rid=p['itens'][0]['id'];p=T.save(self.out,[{'id':rid,'novo':'Edited Newbrand.'}]);self.assertNotIn('audio',p['itens'][0])
         with self.assertRaises(ValueError):T.approved(p,True)
+    def test_trimmed_replacement_survives_reopen_and_is_reported(self):
+        self.add_audio()
+        row=T.load(self.out)['itens'][0]
+        previous=row['audio']['fit']
+        raw=self.out/'trocas'/'replacement.wav'
+        subprocess.run([M.FFMPEG,'-y','-v','error','-f','lavfi','-i','sine=frequency=450:duration=1.7',
+                        '-af','adelay=450,apad=pad_dur=0.55',str(raw)],check=True)
+        audio=T.fit(self.job(),self.out,row,raw,trim_edges=True)
+        self.assertGreater(audio['silencio_bordas_ms'],400)
+        self.assertIsNotNone(audio['fit'])
+        T.record_audio(self.out,row['id'],audio,preserve_ready=True)
+        T.approve_audio(self.out,row['id'],audio['texto_hash'])
+        reopened=T.build(self.out,'Oldbrand')['itens'][0]
+        self.assertEqual(reopened['audio']['substituiu_audio'],previous)
+        self.assertEqual(reopened['historico_audio'][0]['fit'],previous)
+        delivery=T.export_xml(self.out)
+        data=json.loads((self.out/delivery['json']).read_text())
+        self.assertEqual(data['audios_substituidos'][0]['anterior'],previous)
+
+    def test_explicit_replacement_updates_only_the_linked_wav(self):
+        import wave
+        from plataforma import premiere_audio as PA
+        self.add_audio()
+        export=T.export_xml(self.out)
+        plan=T.load(self.out)
+        plan['entrega']=export
+        T.write(T.plan_path(self.out),plan)
+        row=plan['itens'][0]
+        linked=self.out/row['audio']['fit']
+        original=linked.read_bytes()
+        raw=self.out/'trocas'/'other.wav'
+        subprocess.run([M.FFMPEG,'-y','-v','error','-f','lavfi','-i','sine=frequency=450:duration=2',str(raw)],check=True)
+        fresh=T.fit(self.job(),self.out,row,raw)
+        T.record_audio(self.out,row['id'],fresh)
+        T.approve_audio(self.out,row['id'],fresh['texto_hash'])
+        self.assertEqual(linked.read_bytes(),original)
+        target=PA.status(self.out,row['id'],fresh['fit'])
+        self.assertTrue(target['disponivel'],target)
+        xml=(self.out/export['xml']).read_bytes()
+        PA.replace(self.out,row['id'],fresh['fit'],target['entrega'])
+        self.assertEqual((self.out/export['xml']).read_bytes(),xml)
+        self.assertNotEqual(linked.read_bytes(),original)
+        with wave.open(str(linked),'rb') as wav:
+            self.assertEqual(wav.getnframes(),96000)
+        saved=T.load(self.out)['itens'][0]['audio']
+        self.assertEqual(saved['fit'],row['audio']['fit'])
+        self.assertEqual((self.out/saved['substituiu_audio']).read_bytes(),original)
+        self.assertEqual(json.loads((self.out/export['json']).read_text())['audios_atualizados_no_premiere'][0]['id'],row['id'])
+
+    def test_premiere_checks_duration_and_channel_layout(self):
+        import wave
+        from plataforma import premiere_audio as PA
+        def create(path,frames,channels):
+            with wave.open(str(path),'wb') as stream:
+                stream.setparams((channels,2,48000,frames,'NONE','not compressed'))
+                stream.writeframes(bytes(frames*channels*2))
+        old=self.out/'old.wav'
+        new=self.out/'new.wav'
+        create(old,4800,2)
+        for frames,channels,message in [(5000,2,'duração'),(4800,1,'canais')]:
+            create(new,frames,channels)
+            with wave.open(str(old),'rb') as before,wave.open(str(new),'rb') as after:
+                with self.assertRaisesRegex(ValueError,message):
+                    PA._formats(before,after)
+
     def test_duration_blocks_overflow(self):
         self.approve();row=self.plan['itens'][0]
         r=T.fit(self.job(),self.out,row,self.out/'_fonte.mp4')
@@ -62,6 +127,21 @@ class FlowTests(unittest.TestCase):
         pcm=subprocess.check_output([M.FFMPEG,'-v','error','-ss','1.5','-i',str(mixed),'-t','0.2','-ac','1','-ar','48000','-f','f32le','-'])
         values=np.frombuffer(pcm,dtype=np.float32);peak=np.argmax(abs(np.fft.rfft(values)))*48000/len(values)
         self.assertAlmostEqual(peak,1000,delta=20)
+    def test_premiere_bins_link_timeline_cuts_to_one_master_per_file(self):
+        self.add_audio()
+        result = T.export_xml(self.out)
+        xml = ET.parse(self.out / result['xml'])
+        children = xml.find('project/children')
+        folders = {folder.findtext('name'): folder.findall('children/clip') for folder in children.findall('bin')}
+        self.assertEqual({name: len(items) for name, items in folders.items()},
+                         {'01 · Vídeo original': 1, '03 · Falas novas': 2})
+        masters = {clip.attrib['id']: clip for items in folders.values() for clip in items}
+        timeline = children.findall('sequence/media/*/track/clipitem')
+        for clip in timeline:
+            master = masters[clip.findtext('masterclipid')]
+            self.assertEqual(clip.findtext('file/pathurl'), master.findtext('media/*/track/clipitem/file/pathurl'))
+        self.assertEqual(children.findtext('sequence/name'), result['nome_sequencia'])
+
     def test_empty_or_unapproved_cannot_export(self):
         with self.assertRaises(ValueError):T.export_xml(self.out)
         self.approve()

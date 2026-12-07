@@ -3,7 +3,7 @@
 (() => {
   if (typeof routes === 'undefined' || !routes['/ajustes']) return;
   const GROUPS = [
-    ['geral', 'Fluxo e notificações', /Fluxo de Troca|Notificaç|Experiência/i],
+    ['geral', 'Aparência e fluxo', /Aparência|Fluxo de Troca|Notificaç|Experiência/i],
     ['integracoes', 'Integrações', /Integraç|API|chave|Equipe|Conta|login/i],
     ['takes', 'Takes e áudio', /Margem|Tratamento de áudio|Limpar o início|Transcrição e cortes/i],
     ['pastas', 'Pastas e armazenamento', /Pasta|Mover um projeto|Armazenamento|Limpeza/i],
@@ -42,6 +42,7 @@
     const result = await previous(...args);
     const view = document.getElementById('view');
     observer?.disconnect();
+    if (!location.hash.startsWith('#/ajustes')) return result;
     if (location.hash.includes('?atualizacoes')) active = 'versao';
     apply(view);
     // Cartões que chegam depois (dados carregados em segundo plano) entram no grupo certo.

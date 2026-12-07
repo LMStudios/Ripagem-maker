@@ -34,7 +34,12 @@ def config(body):
     if days in ('',None):days=None
     elif isinstance(days,bool) or not str(days).isdigit() or not 1<=int(days)<=365:raise ValueError('Dias por frasco: informe de 1 a 365, ou deixe vazio.')
     else:days=int(days)
-    return {'demanda':demand,'kits':tiers,'dias_por_frasco':days,'moeda_informada':next(iter(symbols),None)}
+    full=body.get('preco_cheio')
+    if full in ('',None):full=None
+    else:
+        full,full_currency=input_amount(full)
+        if full_currency and symbols and full_currency not in symbols:raise ValueError('O preço cheio precisa estar na mesma moeda dos kits.')
+    return {'demanda':demand,'kits':tiers,'dias_por_frasco':days,'moeda_informada':next(iter(symbols),None),**({'preco_cheio':full} if full else {})}
 
 def sentences(words):
     rows=[];cur=[]
@@ -115,12 +120,88 @@ def rewritten(block,tier,product,days,currency_symbol='$'):
     price=f'O valor fica em {unit} por frasco, totalizando {total}.' if portuguese else f'That works out to {"just " if re.search(r"\bjust\b",block["frase_preco"],re.I) else ""}{unit} a bottle, for a total of {total}.'
     return before+' '+price
 
+PER_DAY=re.compile(r'\b(?:a|per|each|every)\s+day\b|\bdaily\b|\bpor\s+dia\b|\bao\s+dia\b|\bal\s+d[íi]a\b|\bpor\s+d[íi]a\b',re.I)
+LESS=re.compile(r'\b(?:less than|under|below|menos de|abaixo de|menos que)\s*$',re.I)
+SAVE=re.compile(r'\b(?:sav(?:e|es|ing|ings)|economi\w*|ahorr\w*)\b',re.I)
+REGULAR=re.compile(r'\b(?:regular(?:ly)?|retail|normally|usually|full price|pre[çc]o (?:normal|cheio)|de|precio (?:normal|regular)|costs? up to)\b',re.I)
+EACH=re.compile(r'^\s*(?:a|per|each|por|cada)\s+(?:bottle|jar|frasco|pote)\b|^\s*(?:each|cada)\b',re.I)
+PERCENT=re.compile(r'(?P<n>\d{1,2})\s*(?:%|percent\b|por cento\b|por ciento\b)',re.I)
+FREE=re.compile(r'\b(?:free|gr[áa]tis|de presente|de brinde|de regalo|bonus|b[ôo]nus)\b',re.I)
+EXPLICIT=re.compile(r'\b(?P<n>'+NUM+r')[ -](?:bottles?|jars?|pouches?|frascos?|potes?)\b',re.I)
+
+def _number(token):
+    token=token.lower();return int(token) if token.isdigit() else ONES.get(token,TENS.get(token,PT_NUM.get(token)))
+
+def _money(value,symbol):
+    value=Decimal(value).quantize(Decimal('0.01'));text=format(value.normalize() if value==value.to_integral() else value,'f')
+    return symbol+format_amount(text,symbol)
+
+def derived(raw,source,tiers,cfg,price_pattern,price_key,symbol):
+    """Frases de economia, custo por dia, desconto e brinde ligadas às ofertas, fora dos blocos.
+
+    Recalcula com a tabela nova quando há dado confirmado; sem dado, a frase fica com o texto
+    original e uma nota, e a checagem final trava a entrega até o editor resolver.
+    """
+    rows=sentences(raw.get('words') or []);items=[];allowed=set()
+    if not source:return items,allowed
+    covered=[(b['start'],b['end']) for b in source]
+    first,last=min(a for a,_ in covered)-60000,max(b for _,b in covered)+120000
+    full=Decimal(cfg['preco_cheio']) if cfg.get('preco_cheio') else None;days=cfg.get('dias_por_frasco')
+    for row in rows:
+        if not first<=row['start']<=last or any(a<row['end'] and row['start']<b for a,b in covered):continue
+        text=row['text'];prices=list(price_pattern.finditer(text));percent=PERCENT.search(text);free=FREE.search(text)
+        if not prices and not percent and not free:continue
+        if not (PER_DAY.search(text) or SAVE.search(text) or REGULAR.search(text) or percent or free):continue
+        explicit=EXPLICIT.search(text)
+        original=_number(explicit['n']) if explicit else None
+        if original not in tiers:
+            before=[b for b in source if b['end']<=row['start'] and b['speaker']==row['speaker'] and row['start']-b['end']<30000]
+            original=before[-1]['quantidade'] if before else None
+        tier=tiers.get(original)
+        if not tier:continue
+        q=tier['quantidade'];unit,total=Decimal(tier['unitario']),Decimal(tier['total']);regular=full*q if full else None
+        notes=[];parts=[];pos=0
+        for m in prices:
+            ahead,behind=text[m.end():m.end()+25],text[max(0,m.start()-40):m.start()]
+            value=None
+            if PER_DAY.search(ahead):
+                if days:
+                    daily=unit/days
+                    if LESS.search(behind):
+                        ceiling=daily.to_integral_value(rounding='ROUND_CEILING');value=ceiling+1 if ceiling==daily else ceiling
+                    else:value=daily
+                else:notes.append('Custo por dia sem dias por frasco confirmados.')
+            elif SAVE.search(behind):
+                if regular and regular>total:value=regular-total
+                else:notes.append('Economia sem preço cheio confirmado.')
+            elif REGULAR.search(behind):
+                if full:value=full if EACH.search(ahead) else regular
+                else:notes.append('Preço cheio não informado.')
+            elif Decimal(price_key(m)) in (Decimal(v) for b in source if b['quantidade']==original for v in b['precos_detectados']):
+                value=unit if EACH.search(ahead) or Decimal(price_key(m))<Decimal(max(b['preco_detectado'] for b in source if b['quantidade']==original)) else total
+            else:notes.append('Valor '+m[0]+' sem relação conhecida com a oferta nova.')
+            if value is not None:
+                new=_money(value,symbol);allowed.add(format(Decimal(value).quantize(Decimal('0.01')).normalize(),'f'))
+                parts+=[text[pos:m.start()],new];pos=m.end()
+        parts.append(text[pos:]);novo=''.join(parts)
+        if percent:
+            if regular and regular>total:
+                pct=int(((1-total/regular)*100).to_integral_value());novo=novo[:percent.start('n')]+str(pct)+novo[percent.end('n'):] if novo.count(percent[0])==1 else novo
+            else:notes.append('Desconto em % sem preço cheio confirmado.')
+        if free and tier['original']!=q:notes.append('Brinde ou frascos grátis citados num kit que mudou de quantidade: confirme a nova composição.')
+        if explicit and original!=q:novo=EXPLICIT.sub(lambda e:re.sub(r'^'+re.escape(e['n']),str(q),e[0]) if _number(e['n'])==original else e[0],novo)
+        items.append({'id':T.digest(['derivado',row['start'],row['end']]),'start':row['start'],'end':row['end'],'speaker':row['speaker'],'text':text,'novo':novo,
+                      'quantidade':original,'kit_novo':q,'ofertas_incluidas':[],'derivado':True,'revisar':list(dict.fromkeys(notes)),'pendente':bool(notes),
+                      'antes_preco':'','frase_preco':text,'preco_detectado':None,'precos_detectados':[price_key(m) for m in prices],'moedas':sorted({currency(m) for m in prices})})
+    return items,allowed
+
 def fingerprint(out):
     plan=T.load(out);raw=Path(out)/'transcricao_bruta.json'
     return T.digest([hashlib.sha256(raw.read_bytes()).hexdigest(),[[r['id'],r['novo'],r['speaker'],r.get('aprovado'),r.get('audio')] for r in plan['itens']]])
 
 def preview(out,body,price_pattern,price_key):
     if not OT.active(out):raise ValueError('Escolha Otimização de preços e kits no início.')
+    if OT.price_start(out) is not None:raise ValueError('Altere os valores em Preços da segunda metade. As quantidades dos kits são preservadas.')
     cfg=config(body);base=fingerprint(out);plan=T.load(out);raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
     source=blocks(raw,price_pattern,price_key);product=plan.get('produto_novo') or plan['produto']
     tiers={r['original']:r for r in cfg['kits']};items=[];detected=set()
@@ -145,7 +226,10 @@ def preview(out,body,price_pattern,price_key):
         for tier in missing:
             last['novo']+=' '+template(product,tier,cfg['dias_por_frasco'],portuguese,currency_symbol)
             last['ofertas_incluidas'].append(tier['quantidade'])
-    return {'config':cfg,'base':base,'blocos':items,'novas_ofertas':[t['quantidade'] for t in missing],
+    extra,allowed=derived(raw,[b for b in source if b['quantidade'] in tiers],tiers,cfg,price_pattern,price_key,currency_symbol)
+    cfg['valores_permitidos']=sorted(allowed)
+    items=sorted(items+extra,key=lambda b:b['start'])
+    return {'config':cfg,'base':base,'blocos':items,'novas_ofertas':[t['quantidade'] for t in missing],'derivados_pendentes':[b for b in extra if b['pendente']],
             'ofertas':[{**t,'identificada':t['quantidade'] in detected} for t in cfg['kits']],
             'observacao':'Ofertas sem fala própria são acrescentadas ao final do último bloco identificado. O XML abre espaço para a fala completa. Nenhuma voz foi gerada e os textos ainda precisam de aprovação.'}
 
@@ -158,7 +242,7 @@ def apply(out,result):
         old_prices=file.read_bytes() if file.exists() else None
         old_offers=saved.read_bytes() if saved.exists() else None
         if old_prices is not None:T.write(Path(out)/'trocas'/('precos_antes_ofertas_'+hashlib.sha256(old_prices).hexdigest()[:20]+'.json'),json.loads(old_prices))
-        phrases=[{'n':i+1,'start':r['start'],'end':r['end'],'text':r['text'],'novo':r['novo'],'speaker':r['speaker'],'revisar':[],'ofertas_incluidas':r['ofertas_incluidas']} for i,r in enumerate(result['blocos'])]
+        phrases=[{'n':i+1,'start':r['start'],'end':r['end'],'text':r['text'],'novo':r['novo'],'speaker':r['speaker'],'revisar':r.get('revisar',[]),'ofertas_incluidas':r['ofertas_incluidas']} for i,r in enumerate(result['blocos'])]
         try:
             T.write(file,{'frases':phrases,'modo':'blocos_oferta','config':result['config'],'mapa_precos':{},'mapa_qtd':{}})
             plan=T.build(out,previous['produto'],True)

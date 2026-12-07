@@ -35,7 +35,7 @@
     onDone:result=>{busy=false;if(folder===work){document.dispatchEvent(new CustomEvent('delivery:quick-error',{detail:{error:''}}));document.dispatchEvent(new CustomEvent('ripagem:xml-ready',{detail:result}));window.loadSwapPlan(false);refresh();}button.disabled=false;return '<p>XML gerado. Use os botões abaixo para salvar ou abrir a pasta.</p>';},
     onError:j=>{
      busy=false;button.disabled=false;
-     if(folder===work&&j.acao_erro?.tipo==='revisar_mencao'){
+     if(folder===work&&['revisar_mencao','revisar_uso'].includes(j.acao_erro?.tipo)){
       direct.append($('flow-quick-feedback'));
       document.dispatchEvent(new CustomEvent('delivery:quick-error',{detail:{...j,error:''}}));
      }

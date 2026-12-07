@@ -9,7 +9,19 @@ def speaker_info(phrase,raw):
     words=[w for w in raw.get('words',[]) if w.get('start',0)<phrase['end'] and w.get('end',0)>phrase['start']]
     labels={str(w['speaker']).strip() for w in words if w.get('speaker') is not None and str(w.get('speaker')).strip()}
     declared=str(phrase.get('speaker') or '').strip()
-    if not words and declared:return declared,False,''
+    # A fala pode juntar dois depoimentos mesmo se as palavras vierem com um único rótulo.
+    utterance_labels = set()
+    for utterance in raw.get('utterances') or []:
+        start, end, label = utterance.get('start'), utterance.get('end'), utterance.get('speaker')
+        if start is None or end is None or not label:
+            continue
+        overlap = min(end,phrase['end']) - max(start,phrase['start'])
+        if overlap >= min(200, (phrase['end']-phrase['start']) / 2) and overlap > 0:
+            utterance_labels.add(str(label).strip())
+    if not words and declared and not utterance_labels:return declared,False,''
+    labels.update(utterance_labels)
+    if len(labels)>1:
+        return UNKNOWN,True,'Há mais de um speaker neste trecho. Ouça a passagem e confirme antes de adaptar ou gerar voz.'
     missing=not labels or any(w.get('speaker') is None or not str(w.get('speaker')).strip() for w in words)
     conflict=len(labels)>1 or bool(labels and declared and declared not in labels)
     if missing or conflict:return UNKNOWN,True,'Speaker ausente ou conflitante; ouça o trecho e confirme.'

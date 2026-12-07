@@ -114,18 +114,28 @@ class Job:
         self.error_action = None
         self.context = ""
 
+    def __setattr__(self, name, value):
+        object.__setattr__(self, name, value)
+        if name == "step":
+            try:
+                from . import telemetria
+                telemetria.job_step(self, value)
+            except Exception:  # noqa: BLE001 - medir nunca interrompe a tarefa
+                pass
+
     def to_dict(self):
         return {"id": self.id, "kind": self.kind, "title": self.title, "status": self.status,
                 "pct": round(self.pct, 3), "progresso": getattr(self, "progress", None), "contexto": getattr(self, "context", ""), "step": self.step, "error": self.error, "acao_erro": self.error_action, "result": self.result,
                 "params": {k: v for k, v in self.params.items() if k != "spec"} | (
                     {"spec": self.params["spec"]} if "spec" in self.params else {}),
                 "created": self.created, "started": self.started, "finished": self.finished,
-                "log": self.log[-8:]}
+                "log": self.log[-8:]} | ({'aparicoes_preliminares': self.visual_preview} if getattr(self, 'visual_preview', None) else {})
 
 
 JOBS = {}
 # "visual": leitura de quadros não espera nem trava renders e amostras de voz.
-QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue()}
+# "download": material das demandas do Squad baixa sem esperar renders.
+QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "download": queue.Queue()}
 HISTORY = WS / "tarefas_concluidas.json"
 HISTORY_LOCK = threading.Lock()
 
@@ -231,6 +241,12 @@ def _worker(qname):
             q.task_done()
             notificacoes.queued_job(job)
             try:
+                from . import telemetria
+                telemetria.job_finished(job)
+                telemetria.schedule_sync()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
                 from . import equipe_auth, relatorio_ripagem
                 if equipe_auth.configured():
                     elapsed = job.finished - job.started
@@ -276,6 +292,12 @@ def friendly_error(error, job=None):
     if job is not None and hasattr(job, "log"):
         import traceback
         job.log.extend(traceback.format_exception(error)[-6:])
+    if isinstance(error, PermissionError) and getattr(error, 'winerror', None) in (5, 32, 33):
+        target = str(error.filename2 or error.filename or '').replace('\\', '/')
+        if target.endswith('/trocas/visuais/plano.json'):
+            return ('O Windows bloqueou a gravação do plano dos takes (plano.json). '
+                    'Feche programas que estejam usando a pasta do projeto e tente preparar novamente. '
+                    'O plano salvo e os arquivos do projeto foram preservados.')
     if isinstance(error, OSError):
         reason = error.strerror or str(error)
         return f"Não foi possível ler ou gravar um arquivo ({reason}). Confira o espaço em disco e se a pasta ainda existe; seus arquivos foram preservados."

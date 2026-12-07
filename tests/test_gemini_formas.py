@@ -25,6 +25,26 @@ class GeminiTests(unittest.TestCase):
   self.assertEqual(api.call_args.kwargs['headers'],{'x-goog-api-key':'TEST_ONLY_GEMINI_KEY'});self.assertNotIn('key=',api.call_args.args[0]);self.assertNotIn('TEST_ONLY_GEMINI_KEY',G.path(self.out).read_text())
   prompt=json.loads(api.call_args.kwargs['json']['contents'][0]['parts'][0]['text']);self.assertIn('contexto_posterior',prompt['frases'][0]);self.assertEqual(prompt['forma']['uso_novo'],'Use according to the label.')
   with patch.object(G.requests,'post') as again:G.generate(self.job(),self.out,'TEST_ONLY');again.assert_not_called()
+ def test_alert_review_sends_only_unresolved_usage_lines(self):
+  plan=T.load(self.out)
+  pending,confirmed=plan['itens']
+  pending['forma_pendente']=True
+  confirmed.update(novo='Use Newbrand according to the label.',forma_pendente=True,forma_confirmada=True)
+  T.write(T.plan_path(self.out),plan)
+  with patch.object(G.requests,'post',side_effect=self.response):
+   result=G.generate(self.job(),self.out,'TEST_ONLY',only_pending=True)
+  self.assertEqual([row['id'] for row in result['itens']],[pending['id']])
+
+ def test_single_alert_sends_only_selected_phrase(self):
+  plan=T.load(self.out)
+  for row in plan['itens']:
+   row['forma_pendente']=True
+  T.write(T.plan_path(self.out),plan)
+  wanted=plan['itens'][1]['id']
+  with patch.object(G.requests,'post',side_effect=self.response):
+   result=G.generate(self.job(),self.out,'TEST_ONLY',only_pending=True,row_id=wanted)
+  self.assertEqual([row['id'] for row in result['itens']],[wanted])
+
  def test_apply_changes_only_selected_audio_and_requires_review(self):
   self.add_audio();before=T.load(self.out);data,_=self.generate();rid=data['itens'][0]['id'];result=G.apply(self.out,[rid]);row=next(r for r in result['itens'] if r['id']==rid)
   self.assertNotIn('audio',row);self.assertTrue(row['historico_audio']);self.assertTrue(row['forma_pendente']);self.assertFalse(row['forma_confirmada']);self.assertTrue(row['forma_ia_aplicada']);self.assertIn('rascunho',row['forma_avisos'][0]);self.assertEqual(row['inicio_ms'],before['itens'][0]['inicio_ms']);self.assertEqual(result['itens'][1]['audio'],before['itens'][1]['audio'])
@@ -89,6 +109,32 @@ class GeminiTests(unittest.TestCase):
    r=self.response(*a,**kw);d=r.json();items=json.loads(d['candidates'][0]['content']['parts'][0]['text']);items['itens'][0]['texto']='Take 2 capsules per day.';d['candidates'][0]['content']['parts'][0]['text']=json.dumps(items);return SimpleNamespace(ok=True,status_code=200,json=lambda:d)
   with patch.object(G.requests,'post',side_effect=response):result=G.generate(self.job(),self.out,'TEST_ONLY')
   self.assertTrue(result['itens'][0]['pendente']);self.assertEqual(result['itens'][0]['texto'],'')
+ def test_capsule_draft_drops_patch_protocol_and_preserves_offer_for_review(self):
+  pending={'id':'a','pendente':True,'texto':'','motivo':'Instrução incompatível.'}
+  config={'origem':'patch','destino':'capsule'}
+  for original in (
+   'Use the product for up to 60 days. Put the patch on every morning, and watch your energy skyrocket.',
+   'The patch has layers that gradually release the compounds nanogram by nanogram for 24 uninterrupted hours.',
+  ):
+   result=G.capsule_draft(pending,{'original':original},'Newbrand',config,'en')
+   self.assertFalse(result['pendente'])
+   self.assertEqual(result['texto'],'Newbrand comes in capsule form.')
+  self.assertEqual(G.capsule_draft(pending,{'original':'Apply the patch daily. This offer costs $59.'},'Newbrand',config,'en'),pending)
+
+ def test_daily_routine_is_not_a_dose_or_frequency(self):
+  texts = (
+   "You don't have to change your daily routine.",
+   "The formula was designed to fit easily into your daily routine.",
+   "Use Newbrand capsules daily.",
+  )
+  items = [{'id':str(i)} for i in range(len(texts))]
+  rows = [{'id':str(i),'texto':value,'pendente':False,'motivo':'Revisado.'} for i,value in enumerate(texts)]
+  payload = {'candidates':[{'finishReason':'STOP','content':{'parts':[{'text':json.dumps({'itens':rows})}]}}]}
+  with patch.object(G.requests,'post',return_value=SimpleNamespace(ok=True,status_code=200,json=lambda:payload)):
+   result=G.request(items,'Newbrand',{'ativo':True,'origem':'dropper','destino':'capsule','via_uso':'oral'},'TEST_ONLY')
+  self.assertEqual([r['texto'] for r in result], [*texts[:2], ''])
+  self.assertEqual([r['pendente'] for r in result], [False, False, True])
+
  def test_neutral_capsule_rewrite_is_allowed_without_dose(self):
   items=[{'id':'dose','original':'Just 2 drops per day.','texto_atual':'Just 2 drops per day.','contexto_anterior':'','contexto_posterior':''}]
   response={'candidates':[{'finishReason':'STOP','content':{'parts':[{'text':json.dumps({'itens':[{'id':'dose','texto':'Simply use Newbrand in capsule form.','pendente':False,'motivo':'Dose e frequência retiradas; apresentação adaptada.'}]})}]}}]}

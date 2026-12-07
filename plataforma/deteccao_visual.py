@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import ml_core as M, trocas as T
+from . import acelerador_ocr as AC, ml_core as M, recursos_leitura as RL, trocas as T
 
 VERSION = 'ocr-1'
 UNIT_S = 60.0
@@ -60,7 +60,12 @@ def names(state):
 
 
 def source_key(out):
-    return T.digest([VERSION, 'chave-2', *T.source_identity(T.source(out)), WIDTH])
+    return key_for(T.source(out))
+
+
+def key_for(video):
+    """Chave da leitura genérica: só o vídeo (tamanho e data) e a largura; independe do nome procurado."""
+    return T.digest([VERSION, 'chave-2', *T.source_identity(video), WIDTH])
 
 
 def legacy_keys(out):
@@ -110,6 +115,17 @@ def config(out, body):
         if 'automatico' in body:
             if not isinstance(body['automatico'], bool): raise ValueError('Escolha válida para a busca automática.')
             state['automatico'] = body['automatico']
+        if 'apresentacao_ms' in body:
+            value = body['apresentacao_ms']
+            if value is None:
+                state.pop('apresentacao_ms', None)
+            else:
+                duration = T.probe(T.source(out), False)['duration']
+                if type(value) is not int or not 0 <= value < duration * 1000:
+                    raise ValueError('Informe um horário de apresentação dentro do vídeo.')
+                state['apresentacao_ms'] = value
+            write(out, state)
+            return view(out, state)
         nome = str(body.get('nome', state.get('nome', ''))).strip()
         if not norm(nome):
             raise ValueError('Informe o nome do produto antigo como aparece no rótulo.')
@@ -119,10 +135,59 @@ def config(out, body):
         cover_early = body.get('cobrir_antes_da_mencao', state.get('cobrir_antes_da_mencao', False))
         if not isinstance(cover_early, bool):
             raise ValueError('Escolha válida para cobrir aparições anteriores à primeira menção.')
+        state['nome_confirmado'] = True
         state.update(nome=nome, aliases=str(body.get('aliases', state.get('aliases', ''))).strip()[:500],
                      janela=janela, cobrir_antes_da_mencao=cover_early)
         write(out, state)
         return view(out, state)
+
+
+def early_order(unit_list, duration):
+    start = duration / 2 - MARGIN_S
+    later = [unit for unit in unit_list if unit + UNIT_S > start]
+    earlier = [unit for unit in unit_list if unit + UNIT_S <= start]
+    return later + earlier[::-1]
+
+
+def scan_early(job, out, automatico=True):
+    """Indexa os quadros enquanto o serviço de transcrição trabalha."""
+    info = T.probe(T.source(out), False)
+    if not info['video']:
+        return
+    directory = cache(out)
+    all_units = early_order(units(0, info['duration']), info['duration'])
+    pending = [u for u in all_units if not unit_file(directory, u).exists()]
+    try:
+        run_workers(job, out, pending, info, directory=directory)
+    finally:
+        read = sum(unit_file(directory, u).exists() for u in all_units)
+        if read:
+            T.write(folder(out) / 'leitura_adiantada.json', {'minutos': read, 'chave': source_key(out)})
+    return {'minutos_lidos': read}
+
+
+def start_early(out):
+    return M.submit('deteccao_preparacao', 'Leitura visual em segundo plano', scan_early, 'visual',
+                    dedupe_key=str(Path(out).resolve()), out=str(out), automatico=True)
+
+
+def confirm_product(out, product, aliases):
+    with T.LOCK:
+        state = load(out)
+        before = names(state)
+        state.update(nome=product.strip(), aliases=aliases, nome_confirmado=True)
+        if before != names(state):
+            state.pop('auto_tentativa', None)
+            for job in active_scans(out):
+                M.cancel_job(job.id)
+        write(out, state)
+
+
+def active_scans(out):
+    return [job for job in list(M.JOBS.values())
+            if job.kind == 'deteccao_visual' and not job.cancel
+            and job.status in ('na_fila', 'executando')
+            and Path(job.params.get('out', '')).resolve() == Path(out).resolve()]
 
 
 def automatic(out, enabled=None):
@@ -135,9 +200,11 @@ def automatic(out, enabled=None):
             write(out, state)
         if not state.get('automatico', True):
             for job in list(M.JOBS.values()):
-                if job.kind == 'deteccao_visual' and job.status in ('na_fila', 'executando') and Path(job.params.get('out', '')).resolve() == out.resolve():
+                if job.kind in ('deteccao_visual', 'deteccao_preparacao') and job.status in ('na_fila', 'executando') and Path(job.params.get('out', '')).resolve() == out.resolve():
                     M.cancel_job(job.id)
             return {'situacao': 'desativado'}
+        if state.get('nome_confirmado') is False:
+            return {'situacao': 'aguardando_nome'}
         plan = T.load(out)
         if plan.get('somente_valores'): return {'situacao': 'somente_valores'}
         if not names(state):
@@ -152,7 +219,7 @@ def automatic(out, enabled=None):
         # única vez sozinho (a leitura já feita é reaproveitada e as revisões são preservadas).
         if state.get('analise') and reason_text == REFS_CHANGED: return {'situacao': 'concluido', 'aviso': reason_text}
         key = T.digest([source_key(out), names(state), state['janela'], refinement_version, LIMITS_VERSION])
-        active = next((j for j in list(M.JOBS.values()) if j.kind == 'deteccao_visual' and j.status in ('na_fila', 'executando') and Path(j.params.get('out', '')).resolve() == out.resolve()), None)
+        active = next(iter(active_scans(out)), None)
         if active: return {'situacao': active.status, 'job': active.to_dict()}
         if state.get('auto_tentativa') == key: return {'situacao': 'ja_solicitado'}
         state['auto_tentativa'] = key
@@ -171,10 +238,9 @@ def units(start, end):
 def unit_file(directory, start): return directory / f'unidade_{start:09.3f}.jsonl'
 
 
-def workers():
-    if sys.platform == 'win32':
-        return 1
-    return max(1, min(4, (os.cpu_count() or 2) // 2))
+def workers(tasks=64, background=False):
+    """Processos de leitura em paralelo (o limite real depende da memória livre)."""
+    return RL.budget(tasks, background)[0]
 
 
 def frame_size(info):
@@ -182,71 +248,24 @@ def frame_size(info):
     return width, max(2, round(width * info['height'] / info['width'] / 2) * 2)
 
 
+def background_job(job):
+    return bool(getattr(job, 'params', {}).get('automatico', False))
+
+
 def run_workers(job, out, pending, info, directory=None, extra=(), label='Lendo o nome nos quadros', phase='Leitura dos quadros',
-                span=(.05, .85)):
+                span=(.05, .85), video=None):
     directory = directory or cache(out)
     directory.mkdir(parents=True, exist_ok=True)
     width, height = frame_size(info)
-    background = getattr(job, 'params', {}).get('automatico', False)
     if not pending:
         return
-    count = min(workers(), 2 if background else len(pending), len(pending))
-    threads_per_worker = 1 if background or sys.platform == 'win32' else max(1, (os.cpu_count() or 2) // count)
-    groups = [pending[i::count] for i in range(count)]
-    total = len(pending)
-    done = []
-    procs = []
-    errors = []
-    lock = threading.Lock()
-
-    def follow(proc):
-        for line in proc.stdout:
-            if line.startswith('UNIDADE '):
-                with lock:
-                    done.append(line.split()[1])
-
-    def drain(proc):
-        tail = proc.stderr.read()
-        if proc.wait() != 0:
-            errors.append(M.process_error(tail, proc.returncode))
-
-    threads = []
-    try:
-        for group in groups:
-            cmd = [M.PY, str(M.BASE / 'ocr_worker.py'), str(T.source(out)), str(directory), '--ffmpeg', M.FFMPEG,
-                   '--unidades', ','.join(f'{u:.3f}' for u in group), '--duracao', str(UNIT_S),
-                   '--largura', str(width), '--altura', str(height), '--threads', str(threads_per_worker), *extra]
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
-                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            if background and hasattr(os, 'setpriority'):
-                try: os.setpriority(os.PRIO_PROCESS, proc.pid, 10)
-                except OSError: pass
-            procs.append(proc)
-            for fn in (follow, drain):
-                thread = threading.Thread(target=fn, args=(proc,), daemon=True)
-                thread.start()
-                threads.append(thread)
-        while any(p.poll() is None for p in procs):
-            if job.cancel:
-                raise M.Cancelled()
-            with lock:
-                finished = len(done)
-            job.pct = span[0] + span[1] * finished / total
-            job.step = f'{label} · {finished} de {total} minuto(s) · {count} processo(s)'
-            job.progress = {'tipo': 'deteccao', 'fase': phase, 'processadas': finished, 'total': total, 'indeterminado': False}
-            time.sleep(.4)
-        for thread in threads:
-            thread.join(timeout=5)
-        if errors:
-            raise RuntimeError(errors[0].replace('do motor de transcrição', 'da leitura de texto'))
-    finally:
-        for proc in procs:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-            for stream in (proc.stdout, proc.stderr):
-                if stream:
-                    stream.close()
+    background = background_job(job)
+    count, threads = RL.budget(len(pending), background)
+    commands = [[M.PY, str(M.BASE / 'ocr_worker.py'), str(video or T.source(out)), str(directory), '--ffmpeg', M.FFMPEG,
+                 '--unidades', ','.join(f'{u:.3f}' for u in group), '--duracao', str(UNIT_S),
+                 '--largura', str(width), '--altura', str(height), '--threads', str(threads), *extra, *AC.args()]
+                for group in RL.spread(pending, count)]
+    RL.run_many(job, commands, len(pending), 'UNIDADE ', label, phase, span, background, unit=' minuto(s)')
 
 
 def read_samples(directory, unit_list, start, end):
@@ -589,12 +608,29 @@ def refine_limits(job, out, raws, info, wanted, changes):
     results = {}
     if pending:
         stats['reaproveitado'] = False
-        request = directory / f'pedido_{uuid_hex()}.json'
-        T.write(request, {'grupos': pending, 'nomes': wanted, 'referencias': refs if any(g['somente_referencia'] or g['caixa'] is None for g in pending) else []})
-        command = [M.PY, str(M.BASE / 'ocr_worker.py'), str(T.source(out)), str(directory), '--ffmpeg', M.FFMPEG, '--unidades', '0',
-                   '--largura', str(width), '--altura', str(height), '--threads', '1' if sys.platform == 'win32' else '2', '--limites', str(request)]
-        _run_tracked(job, command, len(pending), 'LIMITE ', 'Ajustando a entrada e a saída das aparições', 'Limites das aparições', (.9, .05))
-        request.unlink(missing_ok=True)
+        # Cada aparição é acompanhada de forma independente: os grupos se dividem entre processos.
+        count, threads = RL.budget(len(pending), background_job(job))
+        # As referências valem para todos os grupos quando algum precisa delas (como no pedido único):
+        # a localização do pote nas bordas não pode depender de como os grupos foram divididos.
+        shared = refs if any(g['somente_referencia'] or g['caixa'] is None for g in pending) else []
+        requests, commands = [], []
+        for chunk in RL.spread(pending, count):
+            request = directory / f'pedido_{uuid_hex()}.json'
+            T.write(request, {'grupos': chunk, 'nomes': wanted, 'referencias': shared})
+            requests.append(request)
+            commands.append([M.PY, str(M.BASE / 'ocr_worker.py'), str(T.source(out)), str(directory), '--ffmpeg', M.FFMPEG, '--unidades', '0',
+                             '--largura', str(width), '--altura', str(height), '--threads', str(threads), '--limites', str(request), *AC.args()])
+        try:
+            _run_tracked(job, commands, len(pending), 'LIMITE ', 'Ajustando a entrada e a saída das aparições', 'Limites das aparições', (.9, .05))
+            for request in requests:
+                response = directory / f'resultado_{request.stem}.json'
+                if response.exists():
+                    results.update((r['id'], r) for r in json.loads(response.read_text())['grupos'])
+        finally:
+            for request in requests:
+                request.unlink(missing_ok=True)
+                (directory / f'resultado_{request.stem}.json').unlink(missing_ok=True)
+    stats['quadros_sem_leitura_s'] = sorted({r['quadro_sem_leitura_s'] for r in results.values() if 'quadro_sem_leitura_s' in r})
     for g in groups:
         file = directory / f'limite_{g["chave"]}.json'
         if file.exists():
@@ -645,38 +681,11 @@ def uuid_hex():
     return uuid.uuid4().hex[:10]
 
 
-def _run_tracked(job, command, total, marker, label, phase, span):
-    """Processo de leitura único com progresso por linha e cancelamento."""
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    if getattr(job, 'params', {}).get('automatico') and hasattr(os, 'setpriority'):
-        try: os.setpriority(os.PRIO_PROCESS, proc.pid, 10)
-        except OSError: pass
-    errors, done = [], []
-
-    def read_progress():
-        for line in proc.stdout:
-            if line.startswith(marker): done.append(line)
-
-    def read_errors():
-        for line in proc.stderr:
-            errors.append(line)
-            if len(errors) > 40: del errors[0]
-    threads = [threading.Thread(target=fn, daemon=True) for fn in (read_progress, read_errors)]
-    for thread in threads: thread.start()
-    try:
-        while proc.poll() is None:
-            if job.cancel: raise M.Cancelled()
-            job.pct = span[0] + span[1] * min(1, len(done) / max(1, total))
-            job.step = f'{label} · {len(done)} de {total}'
-            job.progress = {'tipo': 'deteccao', 'fase': phase, 'processadas': len(done), 'total': total, 'indeterminado': False}
-            time.sleep(.2)
-        for thread in threads: thread.join(timeout=3)
-        if proc.returncode: raise RuntimeError(M.process_error(''.join(errors), proc.returncode))
-    finally:
-        if proc.poll() is None: proc.kill(); proc.wait()
-        for thread in threads: thread.join(timeout=3)
-        for stream in (proc.stdout, proc.stderr): stream.close()
+def _run_tracked(job, commands, total, marker, label, phase, span):
+    """Processos de leitura (um comando ou uma lista deles) com progresso somado e cancelamento."""
+    if commands and isinstance(commands[0], str):
+        commands = [commands]
+    RL.run_many(job, commands, total, marker, label, phase, span, background_job(job))
 
 
 def build(out, state, samples, changes, first, end_ms=None, raws=None):
@@ -725,6 +734,8 @@ def analyze_job(job, out, automatico=False):
     from . import visuais as V
     expected_context = (source_key(out), names(state), state.get('janela'), first)
     def check_context(current):
+        if job.cancel:
+            raise M.Cancelled()
         if (source_key(out), names(current), current.get('janela'), V.first_product_mention(out)) != expected_context:
             raise ValueError('O produto ou o vídeo mudou durante a análise. Os resultados anteriores não foram aplicados; procure novamente com a configuração atual.')
     if not info['video']:
@@ -734,29 +745,48 @@ def analyze_job(job, out, automatico=False):
     pending = [u for u in plan if not unit_file(directory, u).exists()]
     job.step = 'Preparando a leitura do vídeo'
     job.progress = {'tipo': 'deteccao', 'fase': 'Preparando', 'processadas': 0, 'total': len(pending), 'reutilizadas': len(plan) - len(pending), 'indeterminado': True}
+    phases = {}
+    clock = [time.perf_counter()]
+
+    def lap(name):
+        now = time.perf_counter()
+        phases[name] = round(phases.get(name, 0) + now - clock[0], 1)
+        clock[0] = now
     if pending:
         run_workers(job, out, pending, info)
+    lap('leitura')
     job.step = 'Montando os intervalos e as miniaturas'
     job.pct = .92
     samples, changes = read_samples(directory, plan, start, end)
+    wanted = names(state)
+    def publish_preview(raws):
+        job.visual_preview = [{'inicio_ms': item['inicio_ms'], 'fim_ms': item['fim_ms']}
+                              for item in raws if confidence(item) == 'alta'][:30]
+    publish_preview(group(samples, changes, wanted))
     from . import visual_refino as R
     refined, refinement = R.run(job, out, samples, changes, names(state), start, end, info, match, group, source_key(out))
+    lap('refino')
     merged = dict(samples)
     merged.update((float(t), rows) for t, rows in refined)
     samples = sorted(merged.items())
-    wanted = names(state)
     if job.cancel: raise M.Cancelled()
     hits, appearance = appearance_samples(job, out, start, end, info, wanted)
+    lap('referencias')
     samples = merge_samples(samples, hits)
     raws = group(samples, changes, wanted)
     if job.cancel: raise M.Cancelled()
+    # Os limites finais ainda podem mudar. Estes pontos são só para ouvir/ver o original.
+    publish_preview(raws)
     raws, limits = refine_limits(job, out, raws, info, wanted, changes)
+    lap('limites')
     job.step = 'Montando os intervalos e as miniaturas'
+    job.progress = {'tipo': 'deteccao', 'fase': 'Montando a lista', 'indeterminado': True}
     with T.LOCK:
         state = load(out)
         check_context(state)
         items, effective, origin = build(out, state, samples, changes, first, end_ms=round(end*1000), raws=raws)
     thumbnails(out, items)
+    lap('miniaturas')
     with T.LOCK:
         state = load(out)
         check_context(state)
@@ -765,7 +795,7 @@ def analyze_job(job, out, automatico=False):
             'chave': source_key(out), 'fonte': T.source_identity(T.source(out)), 'nomes': names(state), 'janela': state.get('janela'), 'inicio_s': round(start, 3), 'fim_s': round(end, 3),
             'minutos': len(plan), 'minutos_reaproveitados': len(plan) - len(pending), 'leituras': len(samples), 'tempo_s': round(time.perf_counter() - started, 1)})
         state['analise'].update(refino_versao=R.VERSION, refino=refinement, aparencia=appearance, limites=limits,
-                                limites_versao=LIMITS_VERSION, referencias=RV.signature(out))
+                                limites_versao=LIMITS_VERSION, referencias=RV.signature(out), fases_s=phases)
         state.pop('auto_erro', None)
         write(out, state)
     pending_count = sum(1 for i in items if i['status'] == 'sugerido' and not i['coberto_pela_fala'])
@@ -811,20 +841,47 @@ IMPROVED = 'A busca por imagem foi aprimorada. Refaça a busca para conferir nov
 REFS_CHANGED = 'As referências do pote mudaram. Busque com as referências atuais; a leitura já feita é reaproveitada.'
 
 
+def current_intervals(state):
+    analyzed_names = (state.get('analise') or {}).get('nomes')
+    name_changed = analyzed_names is not None and not set(analyzed_names).intersection(names(state))
+    return [item for item in state['intervalos']
+            if not name_changed or item.get('origem') == 'manual']
+
+
+def long_scene(item):
+    return (item['fim_ms']-item['inicio_ms']>60000 and item.get('status')!='descartado'
+            and (item.get('origem')=='manual' or item.get('local')!='legenda'))
+
+
+def review_markers(out,plan):
+    result=[{'inicio_ms':item['inicio_ms'],'fim_ms':item['fim_ms'],'tipo':'CENA LONGA',
+             'motivo':'Aparição contínua por mais de 1 minuto. Confira se precisa recriar a cena ou editar manualmente.'}
+            for item in current_intervals(load(out)) if long_scene(item)]
+    blocks={}
+    for row in plan.get('itens',[]):
+        block=row.get('forma_bloco') or {}
+        if block.get('imagem'):
+            bounds=block['inicio_ms'],block['fim_ms']
+            blocks[bounds]={'inicio_ms':bounds[0],'fim_ms':bounds[1],'tipo':'CONFERIR MODO DE USO',
+                            'motivo':'Confira se a cena mostra a forma antiga, seu modo de uso ou o estudo associado.'}
+    return sorted(result+list(blocks.values()),key=lambda item:item['inicio_ms'])
+
+
 def view(out, state=None):
     state = state or load(out)
     result = dict(state, desatualizado=outdated(out, state))
     windows = fala_windows(out)
-    result['intervalos'] = [dict(item, sem_cobertura_ms=uncovered_ms(item, windows),
+    result['intervalos'] = [dict(item, cena_longa=long_scene(item), sem_cobertura_ms=uncovered_ms(item, windows),
                                 coberto_pela_fala=uncovered_ms(item, windows) <= 1 and not item.get('fala_sem_troca'),
                                 motivos=item.get('motivos') or motives(item))
-                           for item in state.get('intervalos', [])]
+                           for item in current_intervals(state)]
     try:
         from .armazenamento import visual_margin_ms
         margin = visual_margin_ms()
         duration = round(T.probe(T.source(out), False)['duration'] * 1000)
-        first = state.get('primeira_mencao_efetiva_ms', state.get('primeira_mencao_ms'))
-        floor = 0 if state.get('cobrir_antes_da_mencao') or first is None else first
+        first = state.get('apresentacao_ms', state.get('primeira_mencao_ms'))
+        floor = state.get('apresentacao_ms')
+        if floor is None:floor = 0 if state.get('cobrir_antes_da_mencao') or first is None else first
         for item in result['intervalos']:
             a, b = coverage_span(item, margin, duration, floor if item['fim_ms'] > floor else 0)
             item.update(cobertura_inicio_ms=a, cobertura_fim_ms=b)
@@ -836,8 +893,14 @@ def view(out, state=None):
         result['referencias'] = RV.view(out)
     except (ValueError, OSError):
         result['referencias'] = {'itens': [], 'validas': 0, 'limite': RV.MAX_REFS}
-    active = next((j for j in list(M.JOBS.values()) if j.kind == 'deteccao_visual' and j.status in ('na_fila','executando') and Path(j.params.get('out','')).resolve() == Path(out).resolve()), None)
+    active = next(iter(active_scans(out)), None)
     result['tarefa'] = active.to_dict() if active else None
+    try:
+        early = json.loads((folder(out) / 'leitura_adiantada.json').read_text())
+        if early.get('chave') == source_key(out):
+            result['leitura_adiantada_min'] = int(early.get('minutos', 0))
+    except (OSError, ValueError, TypeError):
+        pass
     try:
         result['extensao'] = T.source(out).suffix
     except ValueError:
@@ -872,7 +935,7 @@ def add_manual(out, body):
     with T.LOCK:
         state = load(out)
         windows = fala_windows(out)
-        first = state.get('primeira_mencao_efetiva_ms', state.get('primeira_mencao_ms'))
+        first = state.get('apresentacao_ms', state.get('primeira_mencao_ms'))
         item = {'id': 'manual_' + uuid.uuid4().hex[:12], 'origem': 'manual', 'fonte': T.source_identity(T.source(out)),
                 'inicio_ms': round(a), 'fim_ms': round(b), 'inicio_detectado_ms': round(a), 'fim_detectado_ms': round(b),
                 'status': 'aprovado', 'confianca': 'alta', 'evidencias': ['manual'], 'texto': '', 'nota': 1.0, 'local': 'imagem',
@@ -926,7 +989,7 @@ def approved_markers(out):
         current = T.source_identity(T.source(out))
     except (ValueError, OSError):
         current = None
-    return [i for i in state['intervalos'] if i['status'] == 'aprovado' and (current is None or i.get('fonte', current) == current)]
+    return [i for i in current_intervals(state) if i['status'] == 'aprovado' and (current is None or i.get('fonte', current) == current)]
 
 
 def coverage_rows(out):
@@ -940,10 +1003,8 @@ def coverage_rows(out):
     except (ValueError, OSError, KeyError):
         return []
     state = load(out)
-    effective = state.get('primeira_mencao_efetiva_ms')
-    if effective is not None:
-        first = effective if first is None else min(first, effective)
-    floor = 0 if state.get('cobrir_antes_da_mencao') else first
+    confirmed = state.get('apresentacao_ms')
+    floor = confirmed if confirmed is not None else (0 if state.get('cobrir_antes_da_mencao') else first)
     if floor is None:
         return []
     rows = []

@@ -11,10 +11,12 @@
 
  /* ------------------------------------------------------------ comandos */
  const BASE = [
-  ['Começar', 'Nova ripagem', 'Troca de potes do vídeo à entrega', '/fatiador?inicio=novo', 'swap', 'novo nova troca potes ripagem comecar'],
-  ['Começar', 'Continuar projeto', 'Reabra um trabalho salvo', '/fatiador?inicio=continuar', 'folder', 'continuar retomar abrir'],
+  ['Começar', 'Continuar ripagem', 'Reabra um trabalho salvo', '/fatiador?inicio=continuar', 'folder', 'continuar retomar abrir'],
+  ['Começar', 'Iniciar ripagem', 'Troca de potes do vídeo à entrega', '/fatiador?inicio=novo', 'swap', 'novo nova troca potes ripagem comecar'],
+  ['Começar', 'Iniciar otimização', 'Altere preços na segunda metade da VSL', '/fatiador?inicio=otimizacao', 'swap', 'preco valor metade'],
   ['Ir para', 'Painel', 'Visão geral e projetos recentes', '/#/', 'home', 'inicio home'],
   ['Ir para', 'Projetos', 'Todos os projetos e pastas', '/#/projetos', 'folder', 'pastas trabalhos'],
+  ['Ir para', 'Demandas do Squad', 'Acompanhe suas demandas e baixe as VSLs', '/#/squad', 'tools', 'squad demandas tasks prazo'],
   ['Ir para', 'Troca de potes', 'Fluxo guiado completo', '/fatiador', 'swap', 'fatiador estudio'],
   ['Ir para', 'Microlead’s', 'Novas aberturas a partir de uma demanda', '/#/demanda', 'merge', 'microlead demanda ml vsl'],
   ['Ir para', 'Ferramentas avulsas', 'Transcrição, áudio, takes e legendas', '/#/ferramentas', 'tools', 'transcrever audio legenda broll'],

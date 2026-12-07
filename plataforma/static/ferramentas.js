@@ -7,9 +7,12 @@
 
  function projectRows(list, compact) {
   if (!list.length) return '<div class="empty">Nenhum projeto ainda. Comece pelo fluxo completo ou pela transcrição.</div>';
+  if (compact) return `<div class="rm-project-list">${list.map(p => `<article class="home-project"><div><b>${esc(p.nome)}</b>${p.squad ? ' <span class="chip sq-chip">Squad</span>' : ''}
+    <span class="meta small">${esc(p.etapa || 'Arquivo')}${p.em_uso ? ' · Em processamento' : ''}${p.produto ? ' · '+esc(p.produto) : ''}</span></div>
+    <a class="btn sm" href="${deep(p.pasta)}" aria-label="Continuar ${esc(p.nome)}">Continuar <span aria-hidden="true">→</span></a></article>`).join('')}</div>`;
   return `<div class="rm-project-list"><table class="t rm-project-table"><tr><th></th><th>Projeto</th><th>Produto</th><th>Etapa</th><th>Atualizado</th><th></th></tr>${list.map(p => `<tr>
    <td><button class="ghost btn sm" data-fav="${esc(p.pasta)}" data-on="${p.favorito ? 1 : 0}" aria-pressed="${p.favorito}" title="${p.favorito ? 'Favorito (protegido da limpeza)' : 'Marcar como favorito'}">${p.favorito ? '★' : '☆'}</button></td>
-   <td><b>${esc(p.nome)}</b>${compact ? '' : `<div class="small mute mono">${esc(p.caminho)}</div>`}${p.em_uso ? ' <span class="chip run">em processamento</span>' : ''}</td>
+   <td><b>${esc(p.nome)}</b>${p.squad ? ' <span class="chip sq-chip">Squad</span>' : ''}${compact ? '' : `<div class="small mute mono">${esc(p.caminho)}</div>`}${p.em_uso ? ' <span class="chip run">em processamento</span>' : ''}</td>
    <td>${esc(p.produto || '—')}</td><td class="small">${esc(p.etapa)}</td><td class="small">${date(p.atualizado)}</td>
    <td style="text-align:right;white-space:nowrap"><a class="btn sm pri" href="${deep(p.pasta)}">Continuar</a> <button class="btn sm" data-rm-open="${esc(p.caminho)}">Abrir pasta</button> <button class="btn sm" data-rm-copy="${esc(p.caminho)}">Copiar caminho</button><span role="status" class="small mute"></span></td></tr>`).join('')}</table></div>`;
  }
@@ -25,17 +28,18 @@
   const active = jobs.filter(j => ['na_fila', 'executando'].includes(j.status));
   const interrupted = jobs.filter(j => j.status === 'erro' && j.step === 'Interrompida').slice(0, 3);
   $('#view').innerHTML = `
-   <div class="page-h clean-home-heading"><div><p class="clean-eyebrow">SEU ESTÚDIO</p><h1>Vamos editar?</h1><p>Comece uma ripagem ou continue de onde parou.</p></div></div>
+   <div class="page-h clean-home-heading"><div><h1>Painel de edição</h1></div></div>
    ${interrupted.length ? `<details class="clean-interrupted"><summary><span role="status">${interrupted.length} tarefa(s) interrompida(s) · arquivos salvos preservados</span><span class="small">Ver detalhes</span></summary>${interrupted.map(j => `<p class="small">${esc(j.title)}: ${esc(j.error)}</p>`).join('')}</details>` : ''}
    <section class="card clean-home-start" aria-labelledby="home-start-title">
-    <div><span class="clean-eyebrow">TROCA DE POTES</span><h2 id="home-start-title">Do vídeo à entrega.</h2><p>Textos, vozes e takes no mesmo fluxo, com seu trabalho salvo a cada etapa.</p>
-     <div class="clean-home-actions"><a class="btn pri" href="/fatiador?inicio=novo">Nova ripagem <span aria-hidden="true">→</span></a><a class="btn ghost" href="/fatiador?inicio=continuar">Continuar projeto</a></div>
+    <div><h2 id="home-start-title">Ripagem e otimização</h2><p>Adapte uma VSL ou atualize os preços na segunda metade de um vídeo pronto.</p>
+     <div class="clean-home-actions"><a class="btn ghost" href="/fatiador?inicio=continuar">Continuar ripagem</a><a class="btn pri" href="/fatiador?inicio=novo">Iniciar ripagem</a><a class="btn" href="/fatiador?inicio=otimizacao">Iniciar otimização</a></div>
     </div>
-    <ol class="clean-home-steps" aria-label="Etapas da ripagem"><li><span>01</span> Importar vídeo</li><li><span>02</span> Revisar falas e takes</li><li><span>03</span> Entregar para o Premiere</li></ol>
    </section>
-   <a class="clean-tool-shortcut" href="#/ferramentas"><span class="clean-shortcut-icon" aria-hidden="true">▦</span><span><b>Precisa de uma tarefa avulsa?</b><small>Transcrição, áudio, takes e legendas.</small></span><span class="clean-shortcut-link">Ver ferramentas <span aria-hidden="true">→</span></span></a>
-   <section id="home-jobs" class="card" ${active.length ? '' : 'hidden'}><h2>Em andamento</h2><div id="home-jobs-list"></div></section>
-   <section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Projetos recentes</h2><a class="small" href="#/projetos">Ver todos →</a></div>${projectRows(data.projetos.slice(0, 6), true)}</section>
+   <div class="home-overview">
+    <section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Projetos recentes</h2><a class="small" href="#/projetos">Ver todos →</a></div>${projectRows(data.projetos.slice(0, 6), true)}</section>
+    <section id="home-jobs" class="card"><h2>Em andamento</h2><div id="home-jobs-list">${active.length ? '' : '<p class="small mute">Nenhuma tarefa em andamento.</p>'}</div></section>
+   </div>
+   <a class="clean-tool-shortcut" href="#/ferramentas"><span><b>Ferramentas avulsas</b><small>Transcrição, áudio, takes e legendas.</small></span><span class="clean-shortcut-link">Ver ferramentas <span aria-hidden="true">→</span></span></a>
    <nav class="clean-home-utilities" aria-label="Mais recursos"><a href="#/demanda">Microlead’s</a><a href="#/nomes">Nomenclatura VTurb</a><a href="#/ajustes">Ajustes</a></nav>`;
   const list = $('#home-jobs-list');
   active.slice(0, 4).forEach(j => { const box = document.createElement('div'); list.append(box); R.watch(j.id, box, {onDone: () => ''}); });
@@ -65,6 +69,7 @@
    ['falas', 'Gerar falas por voz', 'Crie áudios para as frases aprovadas, por pessoa.', 'voice'],
    ['tratamento', 'Limpar áudio', 'Apare o silêncio das bordas e reduza o ruído.', 'audio'],
    ['separacao', 'Separar voz e trilha', 'Extraia voz e música em arquivos separados.', 'split'],
+   ['lote-vozes', 'Gerar áudios em lote', 'Cole uma lista de falas e gere um áudio para cada, com clonagem.', 'voice'],
   ]},
   {name: 'Imagem e entrega', items: [
    ['takes', 'Preparar takes', 'Escolha os vídeos que cobrem as falas substituídas.', 'film'],
@@ -119,7 +124,7 @@
    const needsProject = t.reaproveita && step;
    const unavailable = t.disponivel === false;
    const direct = t.id === 'transcricao' ? ['Transcrever um arquivo', deep('', 1, t.id)]
-    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : 'Escolher arquivo', '#/ferramenta/' + t.id]
+    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : t.id === 'lote-vozes' ? 'Abrir gerador' : 'Escolher arquivo', '#/ferramenta/' + t.id]
     : null;
    const projectControl = needsProject ? d.projetos.length ? `
     <label class="f" for="rm-tool-project">${isTreatment ? 'Ou use os áudios de um projeto' : 'Escolher projeto'}
@@ -153,6 +158,7 @@
 
  const optionsForm = R.treatForm, readOptions = R.readTreat;
  window.RMTreatmentForm = {html: optionsForm, read: readOptions};
+ window.RMToolUpload = (endpoint, file, session, onProgress) => upload(endpoint, file, session, onProgress);
 
  async function upload(endpoint, file, session, onProgress) {
   return new Promise((resolve, reject) => {

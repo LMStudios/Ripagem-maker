@@ -6,14 +6,14 @@ import subprocess
 from pathlib import Path
 
 
-def prepare(src,ffmpeg,ffprobe,second_half=True):
+def prepare(src,ffmpeg,ffprobe,second_half=True, *, target=None):
     r=subprocess.run([ffprobe,'-v','error','-show_format','-show_streams','-of','json',str(src)],capture_output=True,text=True,check=True)
     data=json.loads(r.stdout)
     if not any(s.get('codec_type')=='audio' for s in data.get('streams',[])):raise ValueError('Este arquivo não contém áudio para transcrever.')
     duration=float(data.get('format',{}).get('duration',0))
     if not math.isfinite(duration) or duration<=0:raise ValueError('Não foi possível ler a duração do arquivo.')
     start=duration/2 if second_half else 0
-    target=Path(src).with_suffix('.transcricao.mp3')
+    target=Path(target) if target is not None else Path(src).with_suffix('.transcricao.mp3')
     subprocess.run([ffmpeg,'-y','-v','error','-ss',f'{start:.6f}','-i',str(src),'-t',f'{duration-start:.6f}','-vn','-ac','1','-ar','24000','-c:a','libmp3lame','-b:a','64k',str(target)],check=True)
     return target,{'inicio_ms':round(start*1000),'fim_ms':round(duration*1000),'duracao_original_s':duration,'duracao_enviada_s':duration-start,'segunda_metade':bool(second_half)}
 

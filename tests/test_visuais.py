@@ -29,6 +29,56 @@ class VisualTests(unittest.TestCase):
     def job(self):return M.Job('visual_test','Teste local',None)
     def setup_plan(self):
         V.scan(self.job(),self.out,self.assets);V.detect(self.out);s=V.load(self.out);first=s['mentions'][0];s['mentions']=[dict(first,start=1000,end=3300)];s['max_clip_s']=1;V.write(self.out,s);return V.schedule(self.out,seed=19)
+    def test_visual_plan_retries_temporary_windows_locks_and_preserves_previous_plan(self):
+        target = V.path(self.out)
+        previous = V.load(self.out)
+        updated = dict(previous, root='Pasta com acentos')
+        replace = Path.replace
+        blocked = PermissionError(13, 'Acesso negado', 'plano.tmp', None, str(target))
+        blocked.winerror = 5
+        attempts = []
+
+        def replace_after_reader_closes(source, destination):
+            attempts.append(destination)
+            if len(attempts) < 3:
+                raise blocked
+            return replace(source, destination)
+
+        with patch.object(Path, 'replace', replace_after_reader_closes), patch('plataforma.diagnostico.time.sleep'):
+            V.write(self.out, updated)
+        self.assertEqual(attempts, [target] * 3)
+        self.assertEqual(V.load(self.out)['root'], updated['root'])
+        with patch.object(Path, 'replace', side_effect=blocked), patch('plataforma.diagnostico.time.sleep'):
+            with self.assertRaises(PermissionError) as caught:
+                V.write(self.out, previous)
+        self.assertEqual(V.load(self.out)['root'], updated['root'])
+        self.assertEqual(list(target.parent.glob('*.tmp')), [])
+        self.assertIn('plano dos takes (plano.json)', M.friendly_error(caught.exception))
+
+    def test_prices_are_not_taken_as_bottle_quantities(self):
+        text = 'Pay $79 bottles included. Pay $ 79 bottles included. Pay $59.79 bottles included. Order six bottles today.'
+        words = [dict(text=word, start=i*200, end=i*200+180, speaker='A')
+                 for i, word in enumerate(text.split())]
+        (self.out/'transcricao_bruta.json').write_text(json.dumps({'words': words}))
+        kits = [row['kit'] for row in V.detect(self.out)['mentions'] if row.get('kit')]
+        self.assertEqual(kits, [6])
+
+    def test_preparing_existing_project_drops_stale_price_kit_only(self):
+        text = 'Pay $79 bottles included. Order six bottles today.'
+        words = [dict(text=word, start=i*200, end=i*200+180, speaker='A')
+                 for i, word in enumerate(text.split())]
+        (self.out/'transcricao_bruta.json').write_text(json.dumps({'words': words}))
+        state = V.load(self.out)
+        [valid] = [r for r in V.detected_mentions(self.out) if r.get('kit')]
+        valid['selected'] = False
+        manual = dict(valid, id='manual-example', original_kit=None, selected=True)
+        stale = dict(valid, id='old-price', original_kit=79, kit=79, selected=True, text='Pay $79 bottles included.')
+        state.update(mentions=[stale, valid, manual], basis=V.basis(self.out), prepared={'signature': 'old'})
+        V.write(self.out, state)
+        updated = V.correct_saved_price_mentions(self.out)
+        self.assertEqual(updated['mentions'], [valid, manual])
+        self.assertIsNone(updated['prepared'])
+
     def test_first_mention_matches_joined_and_split_brand_without_early_usage(self):
         plan=T.load(self.out);plan['produto']='GoldenBrain';T.write(T.plan_path(self.out),plan)
         words=[{'text':t,'start':i*200,'end':i*200+150,'speaker':'A'}
@@ -153,7 +203,7 @@ class VisualTests(unittest.TestCase):
         take = {'file': '_fonte.mp4', 'start_frame': 25, 'end_frame': 150, 'timeline_fechada': True}
         with patch.object(V, 'valid_prepared', return_value=[take]):
             result = T.export_xml(self.out, visual_only=True)
-        media = ET.parse(self.out / result['xml']).find('sequence/media')
+        media = ET.parse(self.out / result['xml']).find('project/children/sequence/media')
         original, overlay = media.findall('video/track')
         video = overlay.find('clipitem/file')
         self.assertIsNotNone(video.find('media/video'))

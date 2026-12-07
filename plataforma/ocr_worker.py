@@ -16,6 +16,7 @@ import os
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +26,24 @@ CUT = 18.0       # diferença média (0–255) que caracteriza corte de cena
 STILL = 1.5      # abaixo disso o quadro é considerado igual ao último lido
 EVERY = 1.0      # intervalo máximo entre leituras dentro do mesmo plano
 REFRESH = 3.0    # mesmo um plano parado é relido: um rótulo pequeno pode ter mudado
+
+
+def engine_params(threads, accelerator=None):
+    """Parâmetros do RapidOCR. Sem a GPU pedida disponível, o próprio RapidOCR usa a CPU."""
+    params = {'Global.log_level': 'error', 'EngineConfig.onnxruntime.intra_op_num_threads': threads}
+    if accelerator == 'coreml':
+        params['EngineConfig.onnxruntime.use_coreml'] = True
+    elif accelerator == 'dml':
+        params['EngineConfig.onnxruntime.use_dml'] = True
+    return params
+
+
+def providers(engine):
+    """Provedores realmente usados pela detecção (o primeiro é o que roda)."""
+    try:
+        return list(engine.text_det.session.session.get_providers())
+    except AttributeError:
+        return []
 
 
 def say(kind, value):
@@ -198,6 +217,10 @@ def unit(engine, args, start, target):
     partial.replace(target)
 
 
+class FrameUnavailable(ValueError):
+    pass
+
+
 def extract(args, t):
     command = [args.ffmpeg, '-v', 'error', '-nostdin', '-ss', f'{t:.3f}', '-i', args.video,
                '-frames:v', '1', '-an', '-vf', f'scale={args.largura}:{args.altura}:flags=lanczos',
@@ -205,8 +228,23 @@ def extract(args, t):
     result = subprocess.run(command, capture_output=True, check=True, timeout=30,
                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if len(result.stdout) != args.largura * args.altura * 3:
-        raise ValueError(f'Não foi possível ler o quadro em {t:.2f} s.')
+        raise FrameUnavailable(f'Não foi possível ler o quadro em {t:.2f} s.')
     return np.frombuffer(result.stdout, np.uint8).reshape(args.altura, args.largura, 3)
+
+
+def extract_nearby(args, t):
+    """Procura a amostra mais próxima, inclusive antes do fim do vídeo."""
+    for offset in (0, -.08, .08, -.2, .2):
+        candidate = round(t + offset, 3)
+        if candidate < 0:
+            continue
+        try:
+            return extract(args, candidate)
+        except (FrameUnavailable, subprocess.CalledProcessError):
+            continue
+        except subprocess.TimeoutExpired:
+            break
+    return None
 
 
 def detailed_read(engine, rgb, wanted):
@@ -256,9 +294,21 @@ def refine(engine, args):
     needed = [t for t in request['pontos'] if not (directory / f'quadro_{t:010.3f}.json').exists()]
     reference = LabelReference()
     anchors = {}
+    missing = set()
     for t in request.get('referencias', []) if needed else ():
-        rgb = extract(args, t)
-        rows = detailed_read(engine, rgb, wanted)
+        rgb = extract_nearby(args, t)
+        if rgb is None:
+            missing.add(t)
+            continue
+        # Outro processo pode já ter lido esta âncora: a leitura guardada é a mesma.
+        stored = directory / f'quadro_{t:010.3f}.json'
+        if stored.exists():
+            rows = json.loads(stored.read_text())
+        else:
+            rows = detailed_read(engine, rgb, wanted)
+            partial = stored.with_name(stored.name + f'.{os.getpid()}.partial')
+            partial.write_text(json.dumps(rows, ensure_ascii=False))
+            partial.replace(stored)
         for item in rows:
             score, _, _ = D.match([item], wanted)
             if score >= .99 and item[1] >= .87 and D.place(item) == 'imagem':
@@ -274,20 +324,25 @@ def refine(engine, args):
             if t in anchors:
                 rows = anchors[t]
             else:
-                rgb = extract(args, t)
+                rgb = None if t in missing else extract_nearby(args, t)
+                if rgb is None:
+                    missing.add(t)
+                    readings.append([t, None])
+                    say('REFINO', t)
+                    continue
                 rows = detailed_read(engine, rgb, wanted)
                 if D.match(rows, wanted)[0] < .85:
                     similar = reference.match(rgb)
                     if similar:
                         rows.append(similar)
-            partial = target.with_suffix('.partial')
+            partial = target.with_name(target.name + f'.{os.getpid()}.partial')
             partial.write_text(json.dumps(rows, ensure_ascii=False))
             partial.replace(target)
         readings.append([t, rows])
         say('REFINO', t)
-    target = directory / 'resultado.json'
+    target = directory / f'resultado_{Path(args.refinar).stem}.json'
     partial = target.with_suffix('.partial')
-    partial.write_text(json.dumps({'leituras': readings}, ensure_ascii=False))
+    partial.write_text(json.dumps({'leituras': readings, 'quadros_sem_leitura_s': sorted(missing)}, ensure_ascii=False))
     partial.replace(target)
 
 
@@ -408,7 +463,7 @@ def limits(args):
         nonlocal engine
         if engine is None:
             from rapidocr import RapidOCR
-            engine = RapidOCR(params={'Global.log_level': 'error', 'EngineConfig.onnxruntime.intra_op_num_threads': args.threads})
+            engine = RapidOCR(params=engine_params(args.threads, args.acelerador))
         return engine
 
     def locate(rgb, hint):
@@ -433,11 +488,16 @@ def limits(args):
             results.append(json.loads(target.read_text()))
             say('LIMITE', group['id'])
             continue
-        anchor_rgb = extract(args, group['ancora'])
-        anchor_box = group.get('caixa') or locate(anchor_rgb, None)
-        hint = (anchor_rgb, anchor_box) if anchor_box else None
         result = {'id': group['id'], 'chave': group['chave'], 'inicio': None, 'fim': None, 'acompanhado_s': 0.0,
                   'nome_lido': False, 'conflito': False, 'texto': ''}
+        anchor_rgb = extract_nearby(args, group['ancora'])
+        if anchor_rgb is None:
+            result['quadro_sem_leitura_s'] = group['ancora']
+            results.append(result)
+            say('LIMITE', group['id'])
+            continue
+        anchor_box = group.get('caixa') or locate(anchor_rgb, None)
+        hint = (anchor_rgb, anchor_box) if anchor_box else None
         for edge, direction, key in ((group['primeiro'], -1, 'inicio'), (group['ultimo'], 1, 'fim')):
             items = _edge_frames(args, edge, direction)
             if not items:
@@ -478,13 +538,73 @@ def limits(args):
         partial.replace(target)
         results.append(result)
         say('LIMITE', group['id'])
-    target = folder / 'resultado.json'
+    # Vários processos podem acompanhar grupos na mesma pasta: cada pedido tem o seu resultado.
+    target = folder / f'resultado_{Path(args.limites).stem}.json'
     partial = target.with_suffix('.partial')
     partial.write_text(json.dumps({'grupos': results}, ensure_ascii=False))
     partial.replace(target)
 
 
+def _sample_frames():
+    """Quadros de teste: rótulos de vários tamanhos, texto pequeno e legenda gravada sobre fundos variados."""
+    import cv2
+    rng = np.random.default_rng(7)
+    frames = []
+    for k, (label, scale, caption) in enumerate((('GOLDEN BRAIN', 2.2, 'this simple ritual changed everything'),
+                                                 ('VITA MAX 60 CAPSULES', 1.1, 'and the doctors never told us'),
+                                                 ('NERVE CALM', .8, 'only 49 dollars today'),
+                                                 ('PROSTA PEAK', 1.6, 'that is why it works for anyone'))):
+        frame = np.zeros((540, 960, 3), np.uint8)
+        frame[:] = np.linspace(40 + 30 * k, 160, 960, dtype=np.uint8)[None, :, None]
+        frame = cv2.add(frame, rng.integers(0, 12, frame.shape, dtype=np.uint8))
+        x, y = 80 + 120 * k, 140 + 40 * k
+        cv2.rectangle(frame, (x - 20, y - 70), (x + 520, y + 40), (245, 245, 245), -1)
+        cv2.putText(frame, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (20, 20, 20), max(2, round(scale * 2)))
+        cv2.putText(frame, caption, (120, 470), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (255, 255, 255), 3)
+        frames.append(np.ascontiguousarray(frame))
+    return frames
+
+
+def verify_accelerator(accelerator, threads):
+    """Compara a leitura com a GPU e com a CPU nos mesmos quadros: textos, caixas e tempo."""
+    from rapidocr import RapidOCR
+    frames = _sample_frames()
+    result = {'acelerador': accelerator, 'disponivel': False, 'igual': False}
+    cpu = RapidOCR(params=engine_params(threads))
+    fast = RapidOCR(params=engine_params(threads, accelerator))
+    outputs = {}
+    for name, engine in (('cpu', cpu), ('acelerado', fast)):
+        for frame in frames:
+            engine(frame[:, :, ::-1])  # aquece (a GPU compila o modelo na primeira leitura)
+        started = time.perf_counter()
+        rows = [read(engine, frame, details=True) for frame in frames for _ in range(2)]
+        result[name + '_s'] = round((time.perf_counter() - started) / (2 * len(frames)), 3)
+        outputs[name] = rows
+    used = providers(fast)
+    result['provedores'] = used
+    result['disponivel'] = bool(used) and used[0] in ('CoreMLExecutionProvider', 'DmlExecutionProvider')
+    differences = []
+    for a, b in zip(outputs['cpu'], outputs['acelerado']):
+        if [r[0] for r in a] != [r[0] for r in b]:
+            differences.append('texto')
+        elif any(abs(x - y) > .004 for ra, rb in zip(a, b) for x, y in zip(ra[2:], rb[2:])):
+            differences.append('posição')
+        elif any(abs(ra[1] - rb[1]) > .03 for ra, rb in zip(a, b)):
+            differences.append('confiança')
+    result['diferencas'] = sorted(set(differences))
+    result['igual'] = not differences
+    return result
+
+
 def main():
+    if sys.argv[1:2] == ['verificar-acelerador']:
+        ap = argparse.ArgumentParser()
+        ap.add_argument('modo')
+        ap.add_argument('--acelerador', choices=('coreml', 'dml'), required=True)
+        ap.add_argument('--threads', type=int, default=2)
+        a = ap.parse_args()
+        print(json.dumps(verify_accelerator(a.acelerador, max(1, a.threads))), flush=True)
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument('video')
     ap.add_argument('pasta')
@@ -497,11 +617,13 @@ def main():
     ap.add_argument('--refinar')
     ap.add_argument('--aparencia')
     ap.add_argument('--limites')
+    ap.add_argument('--acelerador', choices=('coreml', 'dml'))
     a = ap.parse_args()
     if sys.platform == 'win32':
         import cv2
         cv2.setNumThreads(1)
-        a.threads = 1
+    # As threads do OCR vêm do processo principal, que as divide pela memória livre e pelos núcleos.
+    a.threads = max(1, a.threads)
     folder = Path(a.pasta)
     folder.mkdir(parents=True, exist_ok=True)
     if a.aparencia:
@@ -514,7 +636,7 @@ def main():
         from rapidocr import RapidOCR
     except ImportError:
         raise SystemExit('ModuleNotFoundError: No module named \'rapidocr\'')
-    engine = RapidOCR(params={'Global.log_level': 'error', 'EngineConfig.onnxruntime.intra_op_num_threads': a.threads})
+    engine = RapidOCR(params=engine_params(a.threads, a.acelerador))
     folder = Path(a.pasta)
     folder.mkdir(parents=True, exist_ok=True)
     if a.refinar:

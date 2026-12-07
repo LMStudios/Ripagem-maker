@@ -14,6 +14,15 @@ from . import editorial as E, automatico as AUTO
 _UPLOAD_GUARD=threading.Lock()
 _UPLOADS=set()
 
+def _report_progress(h,out):
+    # Resumo de andamento para o painel: sem sessão não faz nada; roda depois, em thread, e nunca quebra a ação.
+    try:
+        profile=getattr(h,'editor_profile',None)
+        if profile:
+            from . import relatorio_ripagem as RR
+            RR.touch(out,profile)
+    except Exception:pass
+
 def handle(h,path,root):
     if not path.startswith('/fatiador/trocas/'):return False
     upload_lease=None
@@ -93,7 +102,9 @@ def handle(h,path,root):
             def run(job,out):
                 out=Path(out)
                 try:
-                    audio=T.fit(job,out,row,target,True);audio['provider']='arquivo_importado';T.record_audio(out,rid,audio)
+                    audio=T.fit(job,out,row,target,True,trim_edges=True)
+                    audio['provider']='arquivo_importado'
+                    T.record_audio(out,rid,audio,preserve_ready=True)
                 except Exception:
                     target.unlink(missing_ok=True)
                     raise
@@ -109,6 +120,7 @@ def handle(h,path,root):
             elif path=='/fatiador/trocas/esquecer-chave':result=V.forget()
             elif path=='/fatiador/trocas/perfis':result=P.read()
             elif path=='/fatiador/trocas/perfil-salvar':result=P.save(body)
+            elif path=='/fatiador/trocas/perfil-ficha':result=P.save_sheet(body)
             elif path=='/fatiador/trocas/chave-status':
                 from . import credenciais as C
                 result={'configurados':[p for p in V.MODELS if C.status(p)['configurada'] or p in V.KEYS]}
@@ -283,6 +295,9 @@ def handle(h,path,root):
                         result=json.loads(file.read_text()) if file.exists() else {}
                     else:
                         result=O.apply(out,O.preview(out,body,VAL.RX_PRICE,VAL.price_key))
+                        from . import fichas as FI
+                        try:FI.save(result['plano'].get('produto_novo') or result['plano']['produto'],{k:result['config'].get(k) for k in ('preco_cheio','dias_por_frasco') if result['config'].get('dias_origem')!='transcricao' or k!='dias_por_frasco'})
+                        except (OSError,ValueError):pass
                 elif path=='/fatiador/trocas/otimizacao':
                     from . import otimizacao as OT
                     result=OT.state(out,body)
@@ -297,11 +312,50 @@ def handle(h,path,root):
                     from . import otimizacao as OT
                     if OT.active(out):raise ValueError('Este trabalho altera somente preços e kits, sem adaptar o modo de uso.')
                     plan=T.load(out);result=T.build(out,plan['produto'],plan.get('incluir_precos',False),body.get('forma',{}),only_prices=OT.active(out))
+                    from . import fichas as FI
+                    try:FI.from_form(result.get('produto_novo') or result['produto'],result.get('forma'))
+                    except (OSError,ValueError):pass
+                elif path.startswith('/fatiador/trocas/uso-'):
+                    from . import conferencia_uso as CU
+                    if action=='uso-estado':result=CU.scan(out)
+                    elif action=='uso-descartar':result=CU.dismiss(out,body.get('id'),body.get('motivo'))
+                    elif action=='uso-restaurar':result=CU.restore(out,body.get('id'))
+                    elif action=='uso-incluir':result=CU.include(out,body.get('id'))
+                    elif action=='uso-relatorio':result=CU.report(out)
+                    elif action=='uso-gemini':result=CU.submit_gemini(out,body.get('autoriza_envio'))
+                    else:raise ValueError('Ação de conferência do modo de uso inválida.')
                 elif path in ('/fatiador/trocas/gemini-gerar','/fatiador/trocas/gemini-estado','/fatiador/trocas/gemini-aplicar'):
                     from . import gemini_formas as G
-                    if path.endswith('gerar'):result=G.submit(out,body.get('autoriza_envio'))
+                    if path.endswith('gerar'):result=G.submit(out,body.get('autoriza_envio'),body.get('somente_alertas',False),body.get('id_fala'))
                     elif path.endswith('estado'):result=G.state(out)
                     else:result=G.apply(out,body.get('ids'))
+                elif path=='/fatiador/trocas/coerencia-estado':
+                    from . import coerencia as CO
+                    result=CO.check(out)
+                elif path=='/fatiador/trocas/coerencia-ignorar':
+                    from . import coerencia as CO
+                    result=CO.ignore(out,body.get('id'),body.get('motivo',''),body.get('ignorar') is not False)
+                elif path in ('/fatiador/trocas/forma-video-estado','/fatiador/trocas/forma-video'):
+                    from . import forma_video as FVID
+                    result=FVID.state(out) if path.endswith('estado') else FVID.choose(out,body)
+                elif path=='/fatiador/trocas/demanda-interpretar':
+                    from . import demanda_troca as DT, fichas as FI
+                    parsed=DT.parse(body.get('texto',''))
+                    name=parsed.get('produto_novo') or body.get('produto_novo') or ''
+                    result=DT.with_profile(parsed,FI.get(name))
+                elif path in ('/fatiador/trocas/ficha-estado','/fatiador/trocas/ficha-salvar'):
+                    from . import fichas as FI
+                    result={'ficha':FI.get(body.get('nome','')) if path.endswith('estado') else FI.save(body.get('nome',''),body.get('ficha') or {})}
+                elif path=='/fatiador/trocas/aprendizado-estado':
+                    from . import aprendizado as A, classificador as CL
+                    result={**A.summary(),'classificador':CL.public()}
+                elif path=='/fatiador/trocas/papel-corrigir':
+                    from . import aprendizado as A, formas as FO
+                    text=str(body.get('texto',''))[:2000];form=body.get('forma');role=body.get('papel')
+                    if not text.strip() or form not in FO.FORMS or role not in ('produto','rival'):raise ValueError('Informe a frase, a forma e se ela é o produto ou uma forma criticada.')
+                    A.record(out,'papel_corrigido',{'original':text,'forma':form,'papel':role})
+                    from . import classificador as CL
+                    result=CL.public()
                 elif path=='/fatiador/trocas/editorial':result=E.settings(out,body)
                 elif path=='/fatiador/trocas/speaker-confirmar':result=E.assign(out,body)
                 elif path=='/fatiador/trocas/preflight':result=E.preflight(out)
@@ -321,6 +375,12 @@ def handle(h,path,root):
                     options=dict(options,row_ids=[body.get('id')],regenerar=True,somente_pendentes=False)
                     result=V.submit(str(out),options).to_dict()
                 elif path=='/fatiador/trocas/gerar':result=V.submit(str(out),body.get('options',{})).to_dict()
+                elif action in ('premiere-audio-alvo','premiere-audio-atualizar'):
+                    from . import premiere_audio as PA
+                    if action=='premiere-audio-alvo':
+                        result=PA.status(out,body.get('id'),body.get('fit'))
+                    else:
+                        result=PA.replace(out,body.get('id'),body.get('fit'),body.get('entrega'))
                 elif path=='/fatiador/trocas/aprovar-audio':result=T.approve_audio(out,body.get('id'),body.get('hash'))
                 elif path=='/fatiador/trocas/entrega-rapida':
                     if body.get('autoriza_sem_previa') is not True:raise ValueError('Confirme a autorização para entregar sem prévia.')
@@ -337,6 +397,7 @@ def handle(h,path,root):
                     if action=='preferencias-voz' and body.get('salvar') is True:action='preferencias-voz-salvar'
                     if action=='finalizacao-confirmar' and body.get('conferida') is True:action='finalizacao-confirmada'
                     AUTO.resume_on_edit(out, action)
+                    _report_progress(h,out)
         h.send(200,result)
     except (ValueError,KeyError) as error:h.send(400,{'erro':str(error)})
     # Pedido malformado (tipo errado vindo da tela ou de uma versão antiga): resposta clara, sem texto técnico.

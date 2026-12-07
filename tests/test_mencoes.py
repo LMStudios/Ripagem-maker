@@ -17,6 +17,12 @@ class MentionTests(unittest.TestCase):
         self.assertEqual(found[1]['novo'], "That's why Brainrecall comes with this.")
         self.assertIn('Busca parcial', summary)
 
+    def test_olive_oil_does_not_match_olive_tide_as_an_approximation(self):
+        raw = self.transcript('Try olive oil today. I spent 4 months on Olive Tide.')
+        found, _ = find_phrases(raw, 'Olive Tide', novo='GlucoPril')
+        self.assertEqual([row['text'] for row in found], ['I spent 4 months on Olive Tide.'])
+        self.assertEqual(spans(['olive', 'oil'], ['Olive Oil']), [(0, 2, 1)])
+
     def test_short_generic_name_does_not_expand_approximately(self):
         self.assertEqual(spans(['the', 'sizes', 'fit', 'well'], ['Size']), [])
         self.assertEqual(spans(['Size', 'Fix'], ['Size', 'Size Fix']), [(0, 2, 1)])
@@ -87,7 +93,7 @@ class MentionTests(unittest.TestCase):
         from unittest.mock import patch
         from app import detect_product
         with patch('app.DICT', set()), patch('app.NAMES', set()):
-            for phrase in ("That's Why", "It's Just", "There’s Something", "This Really"):
+            for phrase in ("That's Why", "It's Just", "There’s Something", "This Really", "What", "What Really"):
                 with self.subTest(phrase=phrase):
                     self.assertIsNone(detect_product(self.transcript(('Well, ' + phrase + ' helpful. ') * 10)))
 

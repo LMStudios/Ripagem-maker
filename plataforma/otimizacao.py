@@ -12,7 +12,24 @@ from . import trocas as T
 def path(out): return Path(out) / 'otimizacao.json'
 
 
-def active(out): return path(out).exists() and json.loads(path(out).read_text()).get('ativo', False)
+def settings(out):
+    file = path(out)
+    return json.loads(file.read_text()) if file.exists() else {}
+
+
+def active(out): return settings(out).get('ativo', False)
+
+
+def price_start(out):
+    """Limite em milissegundos na linha do tempo da VSL original."""
+    config = settings(out)
+    return config.get('inicio_precos_ms') if config.get('ativo') else None
+
+
+def price_words(raw, start=None):
+    from .mencoes import transcript_words
+    words = transcript_words(raw)
+    return words if start is None else [word for word in words if word['start'] >= start]
 
 
 def same_product(out):
@@ -31,16 +48,23 @@ def state(out, body=None):
         if not isinstance(body['ativar'], bool):
             raise ValueError('Escolha ligar ou desligar a otimização.')
         if body['ativar']:
-            T.write(path(out), {'ativo': True})
+            T.write(path(out), {**settings(out), 'ativo': True})
         elif path(out).exists():
             path(out).unlink()
-    on = active(out)
-    return {'ativo': on, 'somente_valores': on, 'precos_preparados': (Path(out) / 'precos_TROCA.json').exists()}
+    config = settings(out)
+    on = config.get('ativo', False)
+    return {'ativo': on, 'somente_valores': on, 'inicio_precos_ms': config.get('inicio_precos_ms') if on else None,
+            'precos_preparados': (Path(out) / 'precos_TROCA.json').exists()}
 
 
-def prepare(out, product):
+def prepare(out, product, *, start=None):
     """Store scope and metadata without detecting or cutting product-name mentions."""
     state(out, {'ativar': True})
+    if start is not None:
+        T.write(path(out), {'ativo': True, 'inicio_precos_ms': start})
+        from . import visuais as V
+        V.write(out, {**V.load(out), 'sem_takes': True})
     T.write(Path(out)/'frases_OTIMIZACAO.json', {
         'produto': product, 'produto_novo': product, 'produto_aliases': '',
-        'frases': [], 'resumo': 'Somente preços e kits. Informe os valores novos na etapa Falas.'})
+        'frases': [], 'resumo': ('Preços da segunda metade. Informe os valores novos em Falas.' if start is not None
+                               else 'Somente preços e kits. Informe os valores novos na etapa Falas.')})

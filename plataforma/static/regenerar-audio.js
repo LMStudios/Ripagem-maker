@@ -5,11 +5,16 @@
   if(!U.plan)return;
   document.querySelectorAll('[data-swap-row]').forEach(card=>{
    const row=U.plan.itens.find(r=>r.id===card.dataset.swapRow);
-   if(!row?.audio?.raw||card.querySelector('[data-regenerate-one]'))return;
+   if(!row||(!row.aprovado&&!row.audio?.raw)||card.querySelector('[data-regenerate-one]'))return;
    const area=document.createElement('section');area.className='audio-regenerate';
    area.innerHTML='<button type="button" class="ghost" data-regenerate-one data-swap-lock>Regenerar áudio</button><p class="meta" data-regenerate-result role="status"></p><div class="audio-regenerate-confirm" hidden><strong>Refazer somente esta gravação</strong><p class="meta" data-regenerate-info></p><p class="meta">Pode consumir novos créditos. A gravação anterior fica no histórico. A nova gravação precisará ser ouvida e aprovada; a entrega anterior deve ser atualizada.</p><label class="audio-regenerate-consent"><input type="checkbox" data-regenerate-send> Autorizo enviar esta frase ao serviço e consumir os créditos desta tentativa.</label><label class="audio-regenerate-consent" data-regenerate-clone-label><input type="checkbox" data-regenerate-clone> Tenho autorização para clonar este speaker; ouvi e confirmei a amostra configurada.</label><div class="links"><button type="button" data-regenerate-confirm data-swap-lock>Regenerar esta frase</button><button type="button" class="ghost" data-regenerate-cancel>Cancelar</button></div><p class="meta" data-regenerate-status role="status"></p></div>';
    const originalUpload=card.querySelector('[data-swap-upload]')?.closest('details');
    if(originalUpload)originalUpload.before(area);else card.append(area);
+   if(!row.audio?.raw){
+    area.querySelector('[data-regenerate-one]').textContent='Gerar áudio desta fala';
+    area.querySelector('strong').textContent='Gerar somente esta gravação';
+    area.querySelector('[data-regenerate-confirm]').textContent='Gerar esta fala';
+   }
    const q=s=>area.querySelector(s),panel=q('.audio-regenerate-confirm'),status=q('[data-regenerate-status]');
    q('[data-regenerate-one]').disabled=U.busy;
    q('[data-regenerate-one]').onclick=()=>{
@@ -45,8 +50,9 @@
   [...document.querySelectorAll('[data-ux-row]')].find(b=>b.dataset.uxRow===row.id)?.click();
   const card=[...document.querySelectorAll('[data-swap-row]')].find(c=>c.dataset.swapRow===row.id);
   const result=card?.querySelector('[data-regenerate-result]');if(!result)return;
+  const previouslyRecorded=!!e.detail.previousRaw;
   const succeeded=e.detail.status==='concluido'&&row.audio?.raw&&row.audio.raw!==e.detail.previousRaw;
-  result.textContent=succeeded?'Nova gravação salva. Ouça e aprove este áudio antes de atualizar a entrega.':'A nova gravação não foi concluída. A gravação anterior foi preservada; confira o aviso da geração e tente novamente.';
+  result.textContent=succeeded?'Nova gravação salva. Ouça e aprove este áudio antes de atualizar a entrega.':(previouslyRecorded?'A gravação anterior foi preservada. ':'')+'Confira o aviso da geração e tente novamente.';
  });
  mount();
 })();

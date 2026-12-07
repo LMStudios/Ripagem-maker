@@ -1,3 +1,7 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from plataforma import deteccao_visual as D, visual_refino as R
@@ -216,3 +220,26 @@ class RegionReadTests(unittest.TestCase):
   full=[s for s in engine.shapes if s==(540,960)];partial=[s for s in engine.shapes if s!=(540,960)]
   self.assertTrue(partial and all(h*w<.45*540*960 for h,w in partial))
   self.assertEqual(engine.text_det.limit_side_len,736)
+
+
+class FrameRecoveryTests(unittest.TestCase):
+ def test_refine_recovers_nearby_and_continues_after_unreadable_frame(self):
+  from plataforma import ocr_worker as W
+
+  def extract(args, time):
+   if time in (9.92, 30.0):
+    return object()
+   raise W.FrameUnavailable(time)
+
+  with TemporaryDirectory() as directory:
+   folder = Path(directory)
+   request = folder / 'pedido.json'
+   request.write_text(json.dumps({'pontos': [10, 20, 30], 'nomes': ['old']}))
+   args = SimpleNamespace(refinar=request, pasta=folder)
+   with patch.object(W, 'extract', side_effect=extract), patch.object(W, 'detailed_read', return_value=[]), patch.object(W, 'say') as progress:
+    W.refine(None, args)
+   result = json.loads((folder / f'resultado_{request.stem}.json').read_text())
+   self.assertEqual(result['leituras'], [[10, []], [20, None], [30, []]])
+   self.assertEqual(result['quadros_sem_leitura_s'], [20])
+   self.assertFalse((folder / 'quadro_000020.000.json').exists())
+   self.assertEqual(progress.call_count, 3)

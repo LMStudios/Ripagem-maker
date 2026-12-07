@@ -7,10 +7,16 @@
  if(formPanel){advancedForm=document.createElement('section');advancedForm.className='practical-form';advancedForm.innerHTML='<header><div><h3>Forma e modo de uso</h3><p id="practical-form-summary" class="meta"></p></div><button class="ghost" id="practical-form-toggle" aria-expanded="false">Configurar adaptação</button></header>';formPanel.before(advancedForm);advancedForm.append(formPanel);formPanel.hidden=true;document.getElementById('practical-form-toggle').onclick=e=>{formPanel.hidden=!formPanel.hidden;e.target.setAttribute('aria-expanded',String(!formPanel.hidden));e.target.textContent=formPanel.hidden?'Configurar adaptação':'Recolher configuração';};}
  const warning=document.createElement('p');warning.id='flow-change-warning';warning.className='meta';warning.setAttribute('role','status');primary.after(warning);
  const message=text=>{$('flow-speech-message').textContent=text;};
+ function openPending(row){
+  if (!row)return;
+  document.dispatchEvent(new CustomEvent('mentions:focus-speech',{detail:{id_fala:row.id},cancelable:true}));
+ }
  const selected=()=>U.plan?.itens.filter(r=>r.aprovado)||[];
  function state(){
   stage=$('speech-generate').getAttribute('aria-current')==='step'?2:$('speech-listen').getAttribute('aria-current')==='step'?3:1;
   primary.hidden=stage!==1;const b=$('flow-approve-texts');b.disabled=working||U.busy||!U.plan;
+  const ready=selected().filter(U.canGenerate);
+  b.textContent=ready.length&&ready.every(r=>r.audio?.fit)?'Continuar para ouvir áudios':'Continuar para áudios';
   $('swap-approve-all-audio').hidden=stage!==3;
   document.querySelector('[data-w-next="4"]').hidden=true;
   if(advancedForm){advancedForm.hidden=stage!==1;const c=U.plan?.forma,rows=U.plan?.itens||[];document.getElementById('practical-form-summary').textContent=c?.ativo?c.origem+' → '+c.destino+' · '+rows.filter(r=>r.forma_detectada).length+' frases · '+rows.filter(r=>r.forma_pendente&&!r.forma_confirmada).length+' pendentes':'Sem adaptação de forma · configure para trocar patch, gotas, cápsulas ou pó.';}
@@ -26,28 +32,46 @@
    const chosen=U.capture().filter(r=>r.aprovado);
    const unresolved=U.plan.itens.filter(r=>r.mencoes_revisar?.length&&!r.mencao_descartada&&U.canGenerate(r)&&!chosen.some(c=>c.id===r.id));
    if(unresolved.length){
-    document.querySelector('[data-filter="issues"]')?.click();
+    openPending(unresolved[0]);
     throw Error(`Confira ${unresolved.length} menção(ões) provável(is) em Erros e alertas. Aprove a frase ou descarte a sugestão para continuar.`);
    }
    if(!chosen.length)throw Error('Selecione pelo menos um texto para continuar.');
    const ready=chosen.filter(r=>U.canGenerate(U.plan.itens.find(i=>i.id===r.id)));
    if(!ready.length){
-    document.querySelector('[data-review="usage"]')?.click();
+    openPending(U.plan.itens.find(row=>row.id===chosen[0]?.id));
     throw Error('Todas as falas selecionadas precisam de revisão do modo de uso. Corrija e confirme uma delas para começar.');
    }
    if(ready.some(r=>!r.novo.trim()||!r.speaker))throw Error('Preencha o texto e o speaker de todas as frases selecionadas.');
-   await U.save();U.render();message(chosen.length>ready.length?'As falas prontas podem ser geradas. As demais continuam em revisão.':'Textos salvos. Prepare as vozes e autorize a geração na próxima etapa.');$('speech-generate').click();
+   await U.save();U.render();
+   const saved=selected().filter(U.canGenerate);
+   const missing=saved.filter(r=>!r.audio?.fit).length;
+   const pending=chosen.length-ready.length;
+   message('Textos salvos.'+(pending?` ${pending} fala(s) ainda precisam de revisão.`:''));
+   $(missing?'speech-generate':'speech-listen').click();
+   $('ux-voice-gate').textContent=missing?`${missing} fala(s) pronta(s) ainda precisam de áudio.`:'';
+
   }catch(e){message(e.message);}finally{working=false;state();}
  }
  $('flow-approve-texts').onclick=texts;
  // A aprovação de todos os textos também salva antes de avançar.
  const approveAll=$('swap-all').onclick;
  $('swap-all').onclick=async()=>{approveAll?.();await Promise.resolve();await texts();};
- const manualSave=$('swap-save').onclick;$('swap-save').onclick=async()=>{await manualSave?.();if(!U.hasDraft()&&selected().length&&stage===1)$('speech-generate').click();};
+ const manualSave=$('swap-save').onclick;$('swap-save').onclick=async()=>{await manualSave?.();if(!U.hasDraft()&&selected().length&&stage===1)await texts();};
  async function audioDone(){
   const rows=selected();if(U.busy||!rows.length)return;
   if(rows.every(r=>r.audio?.fit&&r.audio.aprovado)){
+   if(U.plan?.entrega||U.plan?.entrega_revisao){
+    const choices=[...document.querySelectorAll('[data-premiere-choice]:not([data-premiere-decided])')];
+    if(choices.length){
+     const choice=choices.find(node=>!node.closest('[hidden]'))||choices[0];
+     if(choice.closest('[hidden]'))document.dispatchEvent(new CustomEvent('mentions:focus-speech',{detail:{id_fala:choice.dataset.premiereChoice,status:'audio_nao_aprovado'},cancelable:true}));
+     choice.open=true;
+     choice.querySelector('summary').scrollIntoView({block:'nearest'});
+     return;
+    }
+   }
    if(await U.flushDraft()===false||U.hasDraft())return;
+   if(document.querySelector('#flow-return-to-review:not([hidden])'))return;
    document.querySelector('[data-flow-step="4"]').click();
   }
  }

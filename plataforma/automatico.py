@@ -28,20 +28,34 @@ def validate(config, prices):
     if not inventory(root):
         raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
     demand = str(config.get('demanda', '')).strip()
+    from . import demanda_troca as DT
+    parsed = DT.parse(demand)
+    offers = parsed.get('ofertas') or {}
+    extra = {k: config.get(k) or offers.get(k) for k in ('preco_cheio', 'dias_por_frasco') if config.get(k) or offers.get(k)}
     if prices:
-        O.config({'demanda': demand})
-    form = FORMS.normalize(config.get('forma'))
+        O.config({'demanda': demand, **extra})
+    requested = config.get('forma') or {}
+    # A demanda pode trazer a troca de forma; o que foi preenchido na tela tem prioridade.
+    if not requested.get('ativo') and (parsed.get('forma') or {}).get('ativo') and not prices:
+        requested = parsed['forma']
+    form = FORMS.normalize(requested)
     voices = config.get('vozes', {})
     if not isinstance(voices, dict) or len(voices) > 20 or any(
         not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', s) or not isinstance(v, str)
         or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', v) for s, v in voices.items()
     ):
         raise ValueError('Use um ID de voz válido por speaker, como A=id_da_voz.')
-    return {'pasta': str(Path(root).resolve()), 'demanda': demand, 'forma': form,
+    product_form = form['destino'] if form.get('ativo') else parsed.get('forma_produto')
+    return {**extra, **({'forma_produto': product_form} if product_form else {}), 'avisos_demanda': parsed['avisos'],
+            'pasta': str(Path(root).resolve()), 'demanda': demand, 'forma': form,
             'vozes': voices, 'autoriza': True, 'renderizar_video': config.get('renderizar_video') is True}
 
 
 def initialize(out, config, product):
+    if config.get('forma_produto'):
+        from . import forma_video as FVID
+        form = config.get('forma') or {}
+        FVID.choose(out, {'original': form.get('origem') if form.get('ativo') else config['forma_produto'], 'novo': config['forma_produto']})
     with T.LOCK:
         T.write(path(out), {'config': config, 'produto': product or '', 'estado': 'preparando',
                             'fase': 'textos', 'mensagem': 'Transcrição concluída.', 'textos': False})
@@ -71,7 +85,9 @@ def view(out):
     delivery = state.get('entrega')
     if delivery and not job:
         from .finalizacao import state as final_state
-        if not final_state(out)['entrega']['atual']:
+        # Sem legendas, a entrega vale enquanto o XML corresponder à montagem atual.
+        current = T.flow_state(out)['entrega_atual'] if not CAPTIONS else final_state(out)['entrega']['atual']
+        if not current:
             delivery = None
             message = 'A montagem ou os arquivos mudaram. Prepare uma nova entrega na etapa Entrega.'
     return {'ativo': True, 'estado': status, 'fase': state['fase'], 'mensagem': message,
@@ -149,6 +165,10 @@ def prepare_offer_mentions(out, rows):
         for row in rows
     ], basis=VIS.basis(out))
     VIS.write(out, state)
+
+
+# Legendas desligadas na ripagem automática (mesma escolha do fluxo guiado). True volta ao comportamento anterior.
+CAPTIONS = False
 
 
 def verify_offer_audio(job, out):
@@ -233,6 +253,7 @@ def run(job, out):
                                  ' em Gerar falas por speaker. As amostras locais estão disponíveis.')
             options['voices'] = mapping
             key = V.validate(out, options)
+            T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
             error = next((r['erro'] for r in result['resultados'] if 'erro' in r), None)
             if error:
@@ -256,6 +277,8 @@ def run(job, out):
         phase('takes', 'Procurando o produto antigo e preparando os takes')
         visual = DV.view(out)
         if not prices and visual.get('automatico') and visual.get('tem_video'):
+            if visual.get('nome_confirmado') is False:
+                raise ValueError('Confirme o nome do produto original em Falas antes da busca visual.')
             if visual.get('tarefa'):
                 raise ValueError('A busca visual está em andamento. Retome quando ela terminar.')
             if not visual.get('analise') or visual.get('desatualizado'):
@@ -269,6 +292,18 @@ def run(job, out):
                 prepare_offer_mentions(out, T.approved(T.load(out)))
             VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6))
 
+        if not CAPTIONS:
+            # Legendas desativadas: a automática entrega só o XML, como o botão "Gerar XML para o Premiere".
+            phase('entrega', 'Conferindo e exportando o XML para o Premiere')
+            plan = T.load(out)
+            if plan.get('trilha', {}).get('modo', 'nao_definida') == 'nao_definida':
+                E.soundtrack(out, {'modo': 'original'})
+            if prices:
+                verify_offer_audio(job, out)
+            result = T.fast_delivery_job(job, out, True)
+            result['autorizacao'] = 'Lote autorizado pela ripagem automática, sem prévia e sem legenda'
+            checkpoint('entrega', 'Entrega automática pronta · XML para o Premiere.', 'concluido', entrega=result)
+            return result
         phase('legendas', 'Gerando legendas e conferindo o áudio da montagem')
         plan = T.load(out)
         if plan.get('trilha', {}).get('modo', 'nao_definida') == 'nao_definida':

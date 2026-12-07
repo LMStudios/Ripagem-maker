@@ -11,7 +11,7 @@ class WindowsEncodingTests(unittest.TestCase):
    with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
    env=os.environ.copy();env.pop('ASSEMBLYAI_API_KEY',None);env.update(PORT=str(port),DRSTUDIO_EMBED='1',PYTHONIOENCODING='cp1252')
    with (Path(temp)/'log').open('wb') as log:
-    process=subprocess.Popen([sys.executable,'-c',"from plataforma import segredos;segredos.get=lambda p:None;import runpy;runpy.run_path('app.py',run_name='__main__')"],cwd=dest,env=env,stdout=log,stderr=log)
+    process=subprocess.Popen([sys.executable,'-c',"from plataforma import equipe_auth,segredos;equipe_auth.require_active=lambda **kw:None;segredos.get=lambda p:None;import runpy;runpy.run_path('app.py',run_name='__main__')"],cwd=dest,env=env,stdout=log,stderr=log)
     try:
      for _ in range(60):
       if process.poll() is not None:self.fail('Servidor encerrou ao imprimir aviso de chave ausente')

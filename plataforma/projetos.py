@@ -31,13 +31,28 @@ def _slug(text, n):
     return re.sub(r'[^A-Za-z0-9]+', '_', text).strip('_')[:n]
 
 
-def folder_name(project, product='', when=None):
-    """Nome identificável: projeto, produto e data (AAAA-MM-DD_HHMMSS para não colidir)."""
+ARROW = ' → '
+
+
+def _clean(text):
+    return re.sub(r'\s+', ' ', str(text or '')).strip()
+
+
+def display_name(product='', new_product='', fallback=''):
+    """Nome do projeto: [produto identificado] → [produto novo]. Sem nenhum dos dois, usa o nome antigo."""
+    product, new_product = _clean(product), _clean(new_product)
+    if not product and not new_product:
+        return _clean(fallback)
+    return (product or 'Produto a identificar') + ARROW + (new_product or 'Produto novo a definir')
+
+
+def folder_name(product='', new_product='', when=None):
+    """Pasta: Produto_para_Novo_AAAA-MM-DD_HHMMSS. A seta fica só no nome exibido (o Windows não aceita '>')."""
     when = when or datetime.now()
-    parts = [_slug(project, 50) or 'Projeto']
-    product = _slug(product, 30)
-    if product and product.casefold() not in parts[0].casefold():
-        parts.append(product)
+    product, new_product = _slug(product, 30), _slug(new_product, 30)
+    parts = [product or 'Projeto']
+    if new_product and new_product.casefold() != product.casefold():
+        parts += ['para', new_product]
     parts.append(when.strftime('%Y-%m-%d_%H%M%S'))
     return '_'.join(parts)
 
@@ -68,8 +83,8 @@ def write_meta(out, **changes):
         return data
 
 
-def create_meta(out, project, product='', new_product=''):
-    return write_meta(out, nome=str(project or Path(out).name), produto=product, produto_novo=new_product,
+def create_meta(out, product='', new_product=''):
+    return write_meta(out, nome=display_name(product, new_product, Path(out).name), produto=product, produto_novo=new_product,
                       criado=datetime.now().isoformat(timespec='seconds'), favorito=False)
 
 
@@ -128,6 +143,21 @@ def size_of(path):
     return total
 
 
+def plan_stage(plan):
+    """Etapa exibida a partir do plano salvo (sem plano válido, o projeto ainda está na transcrição)."""
+    if not isinstance(plan, dict):
+        return 'Transcrição'
+    delivery = plan.get('entrega')
+    items = plan.get('itens')
+    if isinstance(delivery, dict) and delivery.get('xml'):
+        return 'Entregue'
+    if isinstance(items, list) and all(isinstance(row, dict) for row in items):
+        chosen = [row for row in items if row.get('aprovado')]
+        approved = chosen and all(isinstance(row.get('audio'), dict) and row['audio'].get('aprovado') for row in chosen)
+        return 'Takes / entrega' if approved else 'Falas'
+    return 'Transcrição'
+
+
 def summary(out, with_size=False, *, active=None):
     from . import trocas as T
     out = Path(out)
@@ -135,6 +165,7 @@ def summary(out, with_size=False, *, active=None):
     resolved = out.resolve()
     meta = read_meta(out)
     stage, product = 'Transcrição', meta.get('produto_novo') or meta.get('produto') or ''
+    original, new_product = meta.get('produto') or '', meta.get('produto_novo') or ''
     try:
         # A listagem só precisa do estado salvo. A revisão do plano fica para a abertura.
         plan = json.loads(T.plan_path(out).read_text(encoding='utf-8'))
@@ -142,14 +173,9 @@ def summary(out, with_size=False, *, active=None):
         plan = None
     if isinstance(plan, dict):
         product = plan.get('produto_novo') or plan.get('produto') or product
-        delivery = plan.get('entrega')
-        items = plan.get('itens')
-        if isinstance(delivery, dict) and delivery.get('xml'):
-            stage = 'Entregue'
-        elif isinstance(items, list) and all(isinstance(row, dict) for row in items):
-            chosen = [row for row in items if row.get('aprovado')]
-            approved = chosen and all(isinstance(row.get('audio'), dict) and row['audio'].get('aprovado') for row in chosen)
-            stage = 'Takes / entrega' if approved else 'Falas'
+        original = plan.get('produto') or original
+        new_product = plan.get('produto_novo') or new_product
+        stage = plan_stage(plan)
     times = []
     for name in ('trocas/plano.json', 'transcricao_bruta.json', META):
         try:
@@ -157,10 +183,17 @@ def summary(out, with_size=False, *, active=None):
         except OSError:
             continue
     modified = max(times, default=folder_stat.st_mtime)
-    row = {'pasta': out.name, 'caminho': str(resolved), 'nome': meta.get('nome') or out.name, 'produto': product,
+    squad = meta.get('squad') if isinstance(meta.get('squad'), dict) else {}
+    # Projeto de uma demanda do Squad leva o nome da demanda.
+    name = squad.get('nome') or display_name(original, new_product, meta.get('nome') or out.name)
+    row = {'pasta': out.name, 'caminho': str(resolved), 'nome': name, 'produto': product,
+           'produto_original': original, 'produto_novo': new_product,
            'criado': meta.get('criado') or datetime.fromtimestamp(folder_stat.st_ctime).isoformat(timespec='seconds'),
            'atualizado': modified, 'etapa': stage, 'favorito': bool(meta.get('favorito')),
            'em_uso': key(resolved) in (active_folders() if active is None else active)}
+    row['materiais_removidos'] = (out / 'materiais_removidos.json').is_file()
+    if squad.get('task_id'):
+        row['squad'] = {'task_id': squad['task_id'], 'tipo': squad.get('tipo_nome') or ''}
     if with_size:
         row['bytes'] = size_of(out)
     return row

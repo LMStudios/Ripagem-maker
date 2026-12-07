@@ -1,6 +1,7 @@
 routes['/ajustes']=async()=>{
   const data=await api('/api/ajustes');
   $('#view').innerHTML=`<div class="page-h"><div><h1>Ajustes</h1><p>Gerencie chaves, pastas, atualizações e espaço em disco.</p></div></div><section class="card"><h2>Transcrição e cortes</h2><p class="small mute">Defina pausas, expressões e durações usadas nos cortes de microleads.</p><a class="btn" href="#/regras">Configurar regras de corte →</a></section><div class="card"><h2>Pasta principal dos arquivos</h2><p class="small mute">A ferramenta cria as subpastas Fatiador, Montagens e Biblioteca. Os trabalhos antigos continuam disponíveis no local anterior; não serão movidos.</p><label class="f">Pasta principal<input id="storage-path" type="text" value="${esc(data.pasta_principal)}" placeholder="Ex.: /Users/seu-usuario/Documents/Ripagem Maker"></label><div class="row" style="margin-top:12px"><button class="btn" id="storage-choose">Escolher pasta…</button><button class="btn pri" id="storage-save">Salvar pasta principal</button><button class="btn" id="storage-default">Usar pastas padrão</button></div><p class="small mute">No Ripagem Maker.app, “Escolher pasta” abre o seletor do Mac. No navegador, cole o caminho completo no campo.</p><p id="storage-message" role="status"></p><div id="storage-folders"></div></div>`;
+  window.mountThemeSetting(document.querySelector('#view .page-h'));
   function show(d){$('#storage-folders').innerHTML='<h3>Destino dos novos arquivos</h3>'+Object.entries(d.pastas).map(([k,v])=>`<p><b>${{fatiador:'Troca de potes',montagens:'Vídeos e XMLs de ML',videos:'Vídeos de origem'}[k]}</b><br><span class="mono small">${esc(v)}</span></p>`).join('');}
   show(data);
   const choose={postMessage:()=>window.webkit?.messageHandlers?.chooseStorage?.postMessage({})};
@@ -117,10 +118,10 @@ routes['/ajustes']=async()=>{
   check.disabled = install.disabled = input.disabled = button.disabled = true;
   waiting = true;
   let applied = false;
+  const waitUntil = Date.now() + 120000;
+  message.textContent = 'Verificando se o aplicativo pode atualizar…';
   try {
    while (waiting && box.isConnected) {
-    cancel.hidden = true;
-    message.textContent = 'Baixando e verificando a atualização…';
     const response = await fetch('/api/atualizacoes/instalar', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({versao:release.versao})});
     const result = await response.json();
     if (response.ok) {
@@ -133,7 +134,10 @@ routes['/ajustes']=async()=>{
      return;
     }
     if (!result.aguardar) throw Error(result.erro || 'Não foi possível atualizar.');
-    message.textContent = 'Aguardando as tarefas terminarem…';
+    const tasks = result.tarefas?.join(', ');
+    const waitingFor = tasks ? 'Aguardando: ' + tasks + '.' : 'Aguardando tarefas em andamento.';
+    if (Date.now() >= waitUntil) throw Error(waitingFor + ' Termine ou cancele a tarefa no projeto e clique em Atualizar agora.');
+    message.textContent = waitingFor + ' A instalação começa assim que o app estiver livre.';
     cancel.hidden = false;
     await new Promise(resolve => setTimeout(resolve, 4000));
    }
@@ -192,6 +196,27 @@ routes['/ajustes']=async()=>{
  card.querySelector('button').onclick=async()=>{const b=card.querySelector('button');b.disabled=true;try{const value=Number(card.querySelector('input').value);if(!Number.isInteger(value)||value<0||value>3000)throw Error('Informe de 0 a 3000 ms.');await post('/api/ajustes',{margem_visual_ms:value});card.querySelector('[role=status]').textContent='Margem salva. Prepare os takes novamente e gere o XML.';}catch(e){card.querySelector('[role=status]').textContent=e.message;}finally{b.disabled=false;}};
 };
 
+const settingsBeforeOcrAccelerator=routes['/ajustes'];
+routes['/ajustes']=async()=>{
+ await settingsBeforeOcrAccelerator();const heading=document.querySelector('#view .page-h');if(location.hash!=='#/ajustes'||!heading)return;
+ let d=(await api('/api/ajustes')).acelerador_ocr;if(!d)return;
+ const card=document.createElement('section');card.className='card';card.id='ocr-accelerator';
+ const name={coreml:'CoreML, no Mac',dml:'DirectML, no Windows'}[d.tipo];
+ card.innerHTML=`<h2>Leitura da imagem com a placa de vídeo</h2><p>A busca do produto antigo na imagem usa todos os núcleos do processador, com prioridade baixa quando roda em segundo plano. ${name?`Neste computador ela também pode usar a placa de vídeo (${name}).`:'O uso da placa de vídeo está disponível só no Mac e no Windows.'}</p><p class="small mute">Ao ativar, o app lê os mesmos quadros de teste com o processador e com a placa de vídeo. A placa só passa a ser usada se ler o mesmo texto, nas mesmas posições, e mais rápido. Em qualquer falha, a leitura continua no processador.</p><p data-ocr-state></p><div class="row"><button class="btn pri" data-ocr-on>Verificar e ativar</button><button class="btn" data-ocr-off>Desativar</button></div><p role="status"></p>`;
+ const msg=card.querySelector('[role=status]');
+ function show(){
+  const v=d.verificacao;let text=d.ativo?'Ativa: a leitura usa a placa de vídeo.':'Desativada: a leitura usa o processador.';
+  if(v)text+=` Última verificação (${v.verificado_em||'—'}): processador ${Number(v.cpu_s||0).toFixed(2).replace('.',',')} s por quadro, placa de vídeo ${Number(v.acelerado_s||0).toFixed(2).replace('.',',')} s.`+(v.motivo?' '+v.motivo:'');
+  card.querySelector('[data-ocr-state]').textContent=text;card.querySelector('[data-ocr-off]').disabled=!d.ativo;
+ }
+ if(!d.tipo)card.querySelector('.row').hidden=true;else show();
+ heading.after(card);
+ async function set(on){card.querySelectorAll('button').forEach(b=>b.disabled=true);msg.textContent=on?'Verificando a leitura com a placa de vídeo… pode levar até um minuto.':'Desativando…';
+  try{d=(await post('/api/ajustes',{acelerador_ocr:on})).acelerador_ocr;msg.textContent=on?(d.ativo?'Placa de vídeo verificada e ativada para as próximas buscas.':'Mantida a leitura no processador.'):'Leitura no processador.';}
+  catch(e){msg.textContent=e.message;}finally{card.querySelectorAll('button').forEach(b=>b.disabled=false);show();}}
+ card.querySelector('[data-ocr-on]').onclick=()=>set(true);card.querySelector('[data-ocr-off]').onclick=()=>set(false);
+};
+
 const settingsBeforeNotifications = routes['/ajustes'];
 routes['/ajustes'] = async () => {
   await settingsBeforeNotifications();
@@ -248,10 +273,12 @@ routes['/ajustes'] = async () => {
  if (!header || !location.hash.startsWith('#/ajustes')) return;
  const card = document.createElement('section');
  card.className = 'card';
- card.innerHTML = '<h2>Fluxo de Troca de potes</h2><label class="f"><span><input type="checkbox"> Incluir prévia no fluxo</span></label><p class="small mute">Com a opção desligada, depois de Takes você pode gerar o XML diretamente; a legenda é opcional. Você pode abrir a prévia na entrega quando precisar.</p>';
+ card.innerHTML = '<h2>Fluxo de Troca de potes</h2><label class="f"><span><input type="checkbox"> Incluir prévia no fluxo</span></label><p class="small mute">As etapas de Prévia e Legendas estão desativadas nesta versão. Depois de Takes, o fluxo segue direto para a entrega do XML.</p>';
  const input = card.querySelector('input');
  const key = 'ripagem.flow.preview';
- input.checked = localStorage.getItem(key) === '1';
- input.onchange = () => localStorage.setItem(key, input.checked ? '1' : '0');
+ // Prévia desativada: a opção fica visível, mas travada em desligado.
+ localStorage.setItem(key, '0');
+ input.checked = false;
+ input.disabled = true;
  header.after(card);
 };

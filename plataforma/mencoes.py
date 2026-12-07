@@ -57,7 +57,7 @@ _STOP = frozenset("i a an and are as at be but by can for from has have in is it
 # Contrações e palavras de ligação não podem disputar a identificação de uma marca,
 # mesmo sem o dicionário opcional do sistema (por exemplo, no Windows).
 _SPEECH_WORDS = _STOP | frozenset("""
-because however therefore although though while whether about also actually really
+what why how where whom whose because however therefore although though while whether about also actually really
 well even enough instead everything something nothing anything someone everyone
 yes no okay hello thanks thank please dont doesnt didnt cannot cant couldnt
 wouldnt shouldnt wont wasnt werent isnt arent havent hasnt hadnt mustnt lets
@@ -93,6 +93,17 @@ def is_common_speech_word(value):
     return token in _SPEECH_WORDS or token in _CONTRACTIONS
 
 
+_GENERIC_INGREDIENTS = frozenset(map(compact, (
+    'olive oil', 'coconut oil', 'fish oil', 'castor oil', 'essential oil',
+    'olive leaf', 'olive leaves', 'olive extract', 'olive leaf extract',
+    'azeite de oliva', 'óleo de coco', 'óleo de peixe', 'aceite de oliva',
+)))
+
+
+def is_generic_ingredient(value):
+    return compact(value) in _GENERIC_INGREDIENTS
+
+
 _BEFORE_NAME = re.compile(
     r"\b(?:(?:product|brand|formula|supplement|produto|f[oó]rmula|marca|producto) (?:called|named|chamado|chamada|llamado|llamada)"
     r"|(?:bottles?|jars?|capsules?|frasco|potes?|frascos?|botellas?) (?:of|de|do|del))$")
@@ -125,6 +136,15 @@ def _speech_key(word):
     return word[:-1] if len(word) >= 5 and word.endswith('e') else word
 
 
+@lru_cache(maxsize=8192)
+def _skeleton(word):
+    """Consoantes do som: peak/pick/pique/peek → pk. Só é usado com a outra palavra do nome exata."""
+    word = word.replace('ph', 'f').replace('ck', 'k').replace('qu', 'k').replace('c', 'k').replace('x', 'ks')
+    word = re.sub(r'e$', '', word) if len(word) > 3 else word
+    word = re.sub(r'([a-z])\1+', r'\1', word)
+    return word[:1] + re.sub(r'[aeiouy]', '', word[1:])
+
+
 def _compound(candidate, target, context):
     if len(candidate) != len(target) or len(target) < 2:
         return False
@@ -137,6 +157,10 @@ def _compound(candidate, target, context):
         return False
     phonetic = _speech_key(a) == _speech_key(b)
     if phonetic:
+        return True
+    # Mesma sequência de consoantes, vogal trocada pela transcrição ("Soda Peak" → "Soda Pick").
+    # Vai para revisão (confiança < 1), nunca é trocada sem o editor conferir.
+    if a[0] == b[0] and len(_skeleton(b)) >= 2 and _skeleton(a) == _skeleton(b) and abs(len(a) - len(b)) <= 2:
         return True
     if _one_edit(a,b):
         return (min(len(a),len(b)) >= 4 and a[0] == b[0]) or context
@@ -195,7 +219,7 @@ def spans(tokens, terms, *, approximate=True):
             if text in exact:
                 precise.append((i, size, 1.0))
                 continue
-            if not approximate or not text.isalpha():
+            if not approximate or not text.isalpha() or is_generic_ingredient(text):
                 continue
             local = tuple(part for parts in token_parts[i:i+size] for part in parts)
             if any(_compound(local, target, context) for target in compounds):
@@ -207,7 +231,8 @@ def spans(tokens, terms, *, approximate=True):
             for root, suffix in roots:
                 ending = ''.join(suffix)
                 core = text[:-len(ending)] if ending and text.endswith(ending) else text
-                if len(core) >= 6 and _similar(core, root):
+                if len(core) >= 6 and (_similar(core, root) or (core[:3] == root[:3] and _skeleton(core) == _skeleton(root)
+                                                                 and abs(len(core) - len(root)) <= 2)):
                     # Não captura uma palavra extra cuja única contribuição é um sufixo genérico alheio.
                     suggestions.append((i, size, .9 if core == root else .85))
                     break

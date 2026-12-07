@@ -12,7 +12,18 @@
   const voicesPanel=document.createElement('div');voicesPanel.className='card';voicesPanel.id='swap-voices';voicesPanel.innerHTML=`<h3>Gerar as falas por speaker</h3><p class="meta">Primeiro prepare e ouça as amostras. Você pode usar uma voz autorizada que já existe na conta ou criar um clone para cada speaker. Amostras podem conter ruído/música; confira antes de enviar.</p><button class="ghost" id="swap-samples" data-swap-lock>Preparar amostras locais dos speakers</button><div id="swap-speakers"></div><div class="row"><label>Serviço<select id="swap-provider" data-swap-lock><option value="elevenlabs">ElevenLabs</option><option value="minimax">MiniMax</option></select></label><label>Modelo<select id="swap-model" data-swap-lock></select></label></div><label>Chave da API<input type="password" id="swap-key" autocomplete="off" placeholder="Salva no cofre deste computador" data-swap-lock></label><div class="links"><button class="ghost" id="swap-connect" data-swap-lock>Salvar chave neste computador</button><button class="ghost" id="swap-forget" data-swap-lock>Remover chaves de voz</button></div><p class="meta" id="swap-key-status">Nenhuma chave foi enviada por esta tela.</p><label style="display:flex;flex-direction:row"><input type="checkbox" id="swap-consent" data-swap-lock> Tenho autorização dos speakers para clonar suas vozes; ouvi as amostras e confirmei quem é quem.</label><label style="display:flex;flex-direction:row"><input type="checkbox" id="swap-send" data-swap-lock> Autorizo enviar as frases e, quando houver clonagem, as amostras ao serviço escolhido. A geração/clonagem pode consumir créditos.</label><label style="display:flex;flex-direction:row"><input type="checkbox" id="swap-autofit" checked data-swap-lock> Permitir ajuste de velocidade de até 10% para encaixar; áudios muito curtos ou longos exigem regeneração.</label><label style="display:flex;flex-direction:row"><input type="checkbox" id="swap-delete" data-swap-lock> Excluir permanentemente somente os clones criados por esta geração ao terminar.</label><label style="display:flex;flex-direction:row"><input type="checkbox" id="swap-regenerate" data-swap-lock> Regenerar também os áudios existentes (pode consumir novos créditos).</label><p class="meta" id="swap-estimate"></p><button id="swap-generate" data-swap-lock>Gerar somente as frases aprovadas</button><p class="meta">As frases já geradas com o mesmo texto, speaker e configuração são reutilizadas quando você não marca regenerar. Não há garantia de timbre/duração perfeitos: ouça antes de aprovar.</p>`;
   el('wizard-slot-3').append(voicesPanel);
   const durationPanel=document.createElement('section');durationPanel.id='swap-duration-panel';durationPanel.className='ux-toast';durationPanel.innerHTML='<h4>Duração das falas na timeline</h4><label>Como montar no Premiere<select id="swap-duration-mode" data-swap-lock><option value="expandir">Abrir espaço para falas maiores · velocidade natural</option><option value="fixo">Manter a duração original · ajustar até 10%</option></select></label><p id="swap-duration-info" class="meta"></p><button class="ghost" id="swap-duration-apply" data-swap-lock>Aplicar e preparar áudios já gerados · sem créditos</button><p class="meta">No modo de abrir espaço, o restante de V1, V2 e do áudio avança junto. A imagem final do trecho cobre o tempo extra. Áudios alterados precisam ser conferidos novamente; arquivos antigos são preservados.</p>';voicesPanel.querySelector('h3').after(durationPanel);
-  el('swap-duration-apply').onclick=async()=>{if(busy)return;const mode=el('swap-duration-mode').value;setBusy(true);try{await action(async()=>{await save();startJob(await call('duracao',{modo:mode}));});}finally{if(!currentJob)setBusy(false);}};
+  async function applyDuration(mode,rowId){
+    if(busy||importing)return;
+    const work=folder;
+    setBusy(true);
+    try{await action(async()=>{
+      await save();
+      if(folder!==work)throw Error('O projeto mudou. Abra a fala novamente.');
+      const job=await call('duracao',{modo:mode});
+      if(folder===work)startJob(job,rowId?{origin:'audio-duration',rowId}:{});
+    });}finally{if(!currentJob)setBusy(false);}
+  }
+  el('swap-duration-apply').onclick=()=>applyDuration(el('swap-duration-mode').value);
   const inlineProgress=document.createElement('div');inlineProgress.id='swap-inline-progress';inlineProgress.className='card hidden';inlineProgress.setAttribute('aria-live','polite');inlineProgress.innerHTML='<p id="swap-inline-step" role="status"></p><progress id="swap-inline-bar" max="100" style="width:100%;height:16px"></progress><p id="swap-inline-count" class="meta"></p><p id="swap-inline-error" role="alert"></p><button class="ghost" id="swap-inline-cancel" hidden>Cancelar geração</button>';
   const formNotice=document.createElement('div');formNotice.id='swap-form-notice';formNotice.hidden=true;formNotice.setAttribute('role','alert');formNotice.className='ux-form-notice';formNotice.innerHTML='<p id="swap-form-message"></p><button type="button" class="ghost" id="swap-fix-duration" hidden>Aplicar duração escolhida · sem créditos</button>';el('swap-generate').before(formNotice);
   el('swap-fix-duration').onclick=()=>el('swap-duration-apply').click();
@@ -103,16 +114,75 @@
     el('swap-estimate').textContent=`${ready.length} frase(s) prontas · ${ready.reduce((n,r)=>n+r.novo.length,0)} caracteres · ${new Set(ready.map(r=>r.speaker)).size} speaker(s). Consulte os preços do serviço; clonagem, regenerações e tentativas adicionais podem ser cobradas.`;
     el('swap-approve-all-audio').disabled=busy||!canApprove;
     el('swap-back-audio').hidden=rows.length>0&&rows.length===approvedAudio;
-    el('swap-generate').textContent=el('swap-regenerate').checked?'Regenerar '+ready.length+' falas prontas':pending?'Gerar '+pending+' falas prontas':deferred?'Aguardando revisão do modo de uso':'Todos os áudios já estão preparados';el('swap-generate').disabled=busy||!ready.length||(!pending&&!el('swap-regenerate').checked);el('swap-duration-apply').disabled=busy||(!durationPending()&&!plan.itens.some(r=>r.audio?.raw&&!r.audio?.fit));el('swap-autofit').disabled=busy||plan.modo_duracao==='expandir';el('swap-export').disabled=busy||!rows.length||rows.length!==approvedAudio;el('swap-review').disabled=el('swap-export').disabled;document.dispatchEvent(new CustomEvent('swap:state'));
+    el('swap-generate').textContent=el('swap-regenerate').checked?'Regenerar '+ready.length+' falas prontas':pending?(pending===1?'Gerar o áudio que falta':'Gerar os '+pending+' áudios que faltam'):deferred?'Aguardando revisão do modo de uso':'Todos os áudios já estão preparados';el('swap-generate').disabled=busy||!ready.length||(!pending&&!el('swap-regenerate').checked);el('swap-duration-apply').disabled=busy||(!durationPending()&&!plan.itens.some(r=>r.audio?.raw&&!r.audio?.fit));el('swap-autofit').disabled=busy||plan.modo_duracao==='expandir';el('swap-export').disabled=busy||!rows.length||rows.length!==approvedAudio;el('swap-review').disabled=el('swap-export').disabled;document.dispatchEvent(new CustomEvent('swap:state'));
+  }
+  function premiereChoices(card,row){
+    const audio=row.audio;
+    if(!audio?.aprovado||!audio.fit||audio.atualizacao_premiere||!(audio.substituiu_audio||row.historico_audio?.length))return;
+    const panel=document.createElement('details');
+    panel.className='ux-toast';
+    panel.dataset.premiereChoice=row.id;
+    panel.innerHTML='<summary>Usar esta gravação no Premiere</summary><p role="status"></p><div class="links"><button type="button" data-update-wav disabled>Atualizar áudio no Premiere</button><button type="button" class="ghost" data-keep-wav>Salvar como nova versão</button></div>';
+    const notice=panel.querySelector('[role="status"]');
+    const update=panel.querySelector('[data-update-wav]');
+    const keep=panel.querySelector('[data-keep-wav]');
+    let target=null;
+    const work=folder;
+    const request={id:row.id,fit:audio.fit};
+    panel.addEventListener('toggle',async()=>{
+      if(!panel.open)return;
+      target=null;update.disabled=true;
+      notice.textContent='Conferindo o WAV e a duração da entrega…';
+      try{
+        const result=await call('premiere-audio-alvo',request);
+        if(work!==folder||!panel.isConnected)return;
+        target=result.disponivel?result:null;
+        update.disabled=!target;
+        notice.textContent=target?'Atualiza '+target.wav+' da entrega '+target.xml+' e guarda o WAV anterior no histórico.':result.motivo;
+      }catch(error){notice.textContent=error.message;}
+    });
+    update.onclick=async()=>{
+      if(!target||busy||work!==folder)return;
+      setBusy(true);update.disabled=keep.disabled=true;
+      notice.textContent='Atualizando a mídia vinculada…';
+      try{
+        const result=await call('premiere-audio-atualizar',{...request,entrega:target.entrega});
+        if(work!==folder)return;
+        plan=result.plano;render();
+        const current=qa('[data-swap-row]').find(node=>node.dataset.swapRow===row.id);
+        const feedback=document.createElement('p');
+        feedback.setAttribute('role','status');
+        feedback.textContent='WAV vinculado atualizado. Se ainda ouvir a versão anterior, reabra o projeto ou revincule a mídia no Premiere.';
+        current?.append(feedback);
+      }catch(error){notice.textContent=error.message;update.disabled=keep.disabled=false;}
+      finally{setBusy(false);}
+    };
+    keep.onclick=()=>{
+      notice.textContent='A nova versão já está salva. A próxima exportação usa essa gravação.';
+      update.disabled=true;
+      panel.dataset.premiereDecided='';
+    };
+    card.append(panel);
+  }
+  function pendingAudioMarkup(audio){
+    if(audio.status==='regenerar_longo')return `
+      <p class="meta">Abra espaço para usar este áudio na velocidade original. Os trechos seguintes avançam na montagem.</p>
+      <button type="button" class="ghost" data-swap-expand-duration data-swap-lock>Abrir espaço e preparar áudio</button>`;
+    return '<p class="meta">O áudio não entrará na montagem até caber no trecho e ser aprovado.</p>';
   }
   function render(){
     if(!plan)return;el('swap-duration-mode').value=plan.modo_duracao||'fixo';el('swap-duration-info').textContent=plan.modo_duracao==='expandir'?'Falas maiores são aceitas. A prévia e o XML abrem espaço sem acelerar a voz.':'Este trabalho mantém a duração original. Para aceitar falas maiores, selecione Abrir espaço e aplique aos áudios existentes.';el('swap-autofit').disabled=plan.modo_duracao==='expandir'||busy;
-    const statuses={espaco_ampliado:'Fala completa · o restante da timeline será deslocado',preparando_duracao:'Preparando duração localmente',encaixa:'Cabe na duração',silencio_adicionado:'Cabe com silêncio ao final',velocidade_ajustada:'Velocidade ajustada para caber',regenerar_longo:'Longo demais · regenere ou importe outro áudio',regenerar_curto:'Curto demais · confira/regere a frase'};
-    el('flist').innerHTML=plan.itens.map((r,i)=>`<div class="card" data-swap-row="${r.id}" style="margin-top:12px"><div class="row"><label style="display:flex;flex-direction:row"><input type="checkbox" data-swap-approve data-approx="${r.mencoes_revisar?.length&&!(r.mencao_descartada&&r.novo_sem_sugestoes)?1:0}" ${r.aprovado?'checked':''}> Aprovar frase ${i+1}</label><span class="meta">${fmt(r.inicio_ms)}–${fmt(r.fim_ms)} · ${seconds(r.duracao_s)} · ${x(r.origem)}</span></div><p><b>Original:</b> ${x(r.original)}</p>${r.mencoes_revisar?.length?`<p class="ux-toast"><b>Menção provável</b> · ${r.mencoes_revisar.map(x).join(', ')}. Ouça o original. Se estiver correta, marque “Aprovar frase”.</p><button type="button" class="ghost" data-mention-ignore="${r.id}">${r.mencao_descartada?'Reconsiderar sugestão':r.novo_sem_sugestoes?'Manter só as menções exatas':'Descartar sugestão'}</button>`:''}${r.original_audio?`<span data-audio-placeholder="${url(r.original_audio)}"></span>`:''}${r.forma_detectada?`<p class="ux-toast"><b>Forma / uso do produto</b><br>${(r.forma_confirmada?['Adaptação de modo de uso aprovada por você.']:(r.forma_avisos||['Confira a adaptação da forma do produto.'])).map(x).join('<br>')}</p>`:''}<label>Frase nova ${i+1}<textarea data-swap-text rows="2">${x(r.novo)}</textarea></label>${r.speaker_pendente?`<p role="alert" style="color:var(--err)">${r.speaker_sugerido?x(r.speaker_aviso)+` Troque o speaker abaixo ou <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" data-swap-confirm-voice> ouvi e é o speaker ${x(r.speaker)} mesmo</label>`:'Confirme o speaker deste trecho. Nenhuma voz será escolhida automaticamente.'}</p>`:''}<label>Speaker da frase ${i+1}<select data-swap-speaker>${[...new Set([r.speaker,...plan.speakers])].map(s=>`<option value="${x(s)}" ${s===r.speaker?'selected':''}>Speaker ${x(s)}</option>`).join('')}</select></label>${r.audio?`<div style="margin-top:10px"><b>${x(statuses[r.audio.status]||r.audio.status)}</b><p class="meta">Gerado: ${seconds(r.audio.duracao_s)} · Janela original: ${seconds(r.audio.alvo_s)} · ${r.audio.modo_duracao==='expandir'?'Espaço adicional':'Diferença'}: ${Number.isFinite(r.audio.diferenca_ms)?r.audio.diferenca_ms+' ms':'—'}</p><div class="links"><a download href="${url(r.audio.raw)}?dl=1">Salvar cópia do áudio gerado</a>${r.audio.fit?`<a download href="${url(r.audio.fit)}?dl=1">Salvar cópia do áudio pronto</a>`:''}</div><label>Áudio gerado<span data-audio-placeholder="${url(r.audio.raw)}"></span></label>${r.audio.fit?`<label>Áudio pronto para encaixar<span data-audio-placeholder="${url(r.audio.fit)}"></span></label><button class="ghost" data-swap-audio="${r.id}" ${r.audio.aprovado?'disabled':''}>${r.audio.aprovado?'Áudio aprovado':'Ouvi e aprovo este áudio'}</button>`:'<p class="meta">O áudio não entrará na montagem até caber no trecho e ser aprovado.</p>'}</div>`:''}<details><summary>Já tenho a gravação desta frase</summary><label>Importar áudio novo ${i+1}<input type="file" accept="audio/*" data-swap-upload="${r.id}"></label><p class="meta">Confere duração localmente, sem créditos. O áudio precisará ser ouvido e aprovado.</p></details></div>`).join('');
+    const statuses={espaco_ampliado:'Fala completa · o restante da timeline será deslocado',preparando_duracao:'Preparando duração localmente',encaixa:'Cabe na duração',silencio_adicionado:'Cabe com silêncio ao final',velocidade_ajustada:'Velocidade ajustada para caber',regenerar_longo:'Áudio maior que a janela original',regenerar_curto:'Curto demais · confira/regere a frase'};
+    el('flist').innerHTML=plan.itens.map((r,i)=>`<div class="card" data-swap-row="${r.id}" style="margin-top:12px"><div class="row"><label style="display:flex;flex-direction:row"><input type="checkbox" data-swap-approve data-approx="${r.mencoes_revisar?.length&&!(r.mencao_descartada&&r.novo_sem_sugestoes)?1:0}" ${r.aprovado?'checked':''}> Aprovar frase ${i+1}</label><span class="meta">${fmt(r.inicio_ms)}–${fmt(r.fim_ms)} · ${seconds(r.duracao_s)} · ${x(r.origem)}</span></div><p><b>Original:</b> ${x(r.original)}</p>${r.mencoes_revisar?.length?`<p class="ux-toast"><b>Menção provável</b> · ${r.mencoes_revisar.map(x).join(', ')}. Ouça o original. Se estiver correta, marque “Aprovar frase”.</p><button type="button" class="ghost" data-mention-ignore="${r.id}">${r.mencao_descartada?'Reconsiderar sugestão':r.novo_sem_sugestoes?'Manter só as menções exatas':'Descartar sugestão'}</button>`:''}${r.original_audio?`<span data-audio-placeholder="${url(r.original_audio)}"></span>`:''}${r.forma_detectada?`<p class="ux-toast"><b>Forma / uso do produto</b><br>${(r.forma_confirmada?['Adaptação de modo de uso aprovada por você.']:(r.forma_avisos||['Confira a adaptação da forma do produto.'])).map(x).join('<br>')}</p>`:''}<label>Frase nova ${i+1}<textarea data-swap-text rows="2">${x(r.novo)}</textarea></label>${r.speaker_pendente?`<p role="alert" style="color:var(--err)">${r.speaker_sugerido?x(r.speaker_aviso)+` Troque o speaker abaixo ou <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" data-swap-confirm-voice> ouvi e é o speaker ${x(r.speaker)} mesmo</label>`:'Confirme o speaker deste trecho. Nenhuma voz será escolhida automaticamente.'}</p>`:''}<label>Speaker da frase ${i+1}<select data-swap-speaker>${[...new Set([r.speaker,...plan.speakers])].map(s=>`<option value="${x(s)}" ${s===r.speaker?'selected':''}>Speaker ${x(s)}</option>`).join('')}</select></label>${r.audio?`<div style="margin-top:10px"><b>${x(statuses[r.audio.status]||r.audio.status)}</b><p class="meta">Gerado: ${seconds(r.audio.duracao_s)} · Janela original: ${seconds(r.audio.alvo_s)} · ${r.audio.modo_duracao==='expandir'?'Espaço adicional':'Diferença'}: ${Number.isFinite(r.audio.diferenca_ms)?r.audio.diferenca_ms+' ms':'—'}</p><div class="links"><a download href="${url(r.audio.raw)}?dl=1">Salvar cópia do áudio gerado</a>${r.audio.fit?`<a download href="${url(r.audio.fit)}?dl=1">Salvar cópia do áudio pronto</a>`:''}</div><label>Áudio gerado<span data-audio-placeholder="${url(r.audio.raw)}"></span></label>${r.audio.fit?`<label>Áudio pronto para encaixar<span data-audio-placeholder="${url(r.audio.fit)}"></span></label><button class="ghost" data-swap-audio="${r.id}" ${r.audio.aprovado?'disabled':''}>${r.audio.aprovado?'Áudio aprovado':'Ouvi e aprovo este áudio'}</button>`:pendingAudioMarkup(r.audio)}</div>`:''}<details ${r.audio?.aprovado?'open':''}><summary>${r.audio?'Substituir áudio':'Já tenho a gravação desta frase'}</summary><label>Importar áudio novo ${i+1}<input type="file" accept="audio/*" data-swap-upload="${r.id}"></label><p class="meta">Confere duração localmente, sem créditos. O áudio precisará ser ouvido e aprovado.</p></details></div>`).join('');
     qa('[data-swap-text], [data-swap-approve], [data-swap-speaker]').forEach(e=>e.oninput=readiness);
     qa('[data-swap-confirm-voice]').forEach(e=>e.onchange=()=>save().catch(error=>{el('swap-error').textContent=error.message;}));
     qa('[data-swap-audio]').forEach(b=>b.onclick=()=>action(async()=>{await save();const row=plan.itens.find(r=>r.id===b.dataset.swapAudio);plan=await call('aprovar-audio',{id:row.id,hash:row.audio?.texto_hash});render();document.dispatchEvent(new CustomEvent('swap:audio-approved'));}));
+    qa('[data-swap-expand-duration]').forEach(button=>{
+      button.onclick=()=>applyDuration('expandir',button.closest('[data-swap-row]').dataset.swapRow);
+    });
     qa('[data-swap-upload]').forEach(input=>input.onchange=()=>{const file=input.files[0];if(file)importAudio(input.dataset.swapUpload,file);input.value='';});
+    const byId=new Map(plan.itens.map(row=>[row.id,row]));
+    qa('[data-swap-row]').forEach(card=>premiereChoices(card,byId.get(card.dataset.swapRow)));
     renderSpeakers();renderReview();setBusy(busy);durationNotice();document.dispatchEvent(new CustomEvent('swap:render'));
   }
   async function importAudio(rid,file){
@@ -124,11 +194,12 @@
       try{
         if(!file||!file.size||file.size>50*1024*1024)throw Error('Escolha um áudio de até 50 MB.');
         if(!/\.(mp3|wav|m4a|aac|ogg|flac|aiff?|webm)$/i.test(file.name))throw Error('Arquivo inválido. Arraste um áudio MP3, WAV, M4A, AAC, OGG, FLAC, AIFF ou WebM.');
+        report('enviando','Importando '+file.name+'…');
         if(await window.SwapUX.flushDraft?.()===false||window.SwapUX.hasDraft?.())throw Error('Salve as alterações da frase antes de importar.');
         if(folder!==work)throw Error('O projeto mudou. Importe novamente na frase desejada.');
         await save();
         if(folder!==work)throw Error('O projeto mudou. Importe novamente na frase desejada.');
-        setBusy(true);report('enviando','Importando '+file.name+' para a frase '+(plan.itens.findIndex(r=>r.id===rid)+1)+'…');
+        setBusy(true);
         const response=await fetch('/fatiador/trocas/audio-upload',{method:'POST',headers:{'X-Folder':encodeURIComponent(work),'X-Row':rid,'X-Filename':encodeURIComponent(file.name),'Content-Type':file.type||'application/octet-stream'},body:file});
         const data=await response.json();if(!response.ok)throw Error(data.erro||'Não foi possível importar o áudio.');
         if(folder===work)startJob(data,{origin:'audio-import',rowId:rid});
@@ -182,7 +253,7 @@
         voices[j.result.speaker]='';
         qa('[data-swap-voice]').filter(input=>input.dataset.swapVoice===j.result.speaker).forEach(input=>input.value='');
       }
-      const finishedContext={...jobContext};await window.loadSwapPlan(false);if(work!==folder)return;document.dispatchEvent(new CustomEvent('swap:finished',{detail:{status:j.status,step:j.step,kind:j.kind,...finishedContext}}));if(!currentJob)jobContext={};
+      const finishedContext={...jobContext};await window.loadSwapPlan(false);if(work!==folder)return;document.dispatchEvent(new CustomEvent('swap:finished',{detail:{status:j.status,step:j.step,kind:j.kind,error:j.error,...finishedContext}}));if(!currentJob)jobContext={};
     }catch(e){if(id===currentJob&&work===folder){el('swap-step').textContent='Retomando consulta do andamento…';el('swap-inline-step').textContent=el('swap-step').textContent;clearTimeout(poll);poll=setTimeout(pollJob,4000);}}
     finally{clearTimeout(timeout);polling=false;}
   }
@@ -198,8 +269,9 @@
         try{plan=await call('aprovar-audio',{id:row.id,hash:row.audio.texto_hash});count++;}catch(e){failed.push(e.message);}
       }
       render();
+      const textPending=plan.itens.filter(r=>r.aprovado&&r.forma_pendente&&!r.forma_confirmada).length;
       const pending=plan.itens.filter(r=>r.aprovado&&!r.audio?.aprovado).map(r=>plan.itens.indexOf(r)+1);
-      el('swap-batch-result').textContent=`${count} áudio(s) aprovado(s) agora.`+(pending.length?` Pendentes: frase(s) ${pending.join(', ')}. Confira a duração ou gere/importe o áudio que falta.`:' Tudo pronto para gerar a montagem em Entrega.');
+      el('swap-batch-result').textContent=`${count} áudio(s) aprovado(s) agora.`+(pending.length?` Pendentes: frase(s) ${pending.join(', ')}. Confira a duração ou gere/importe o áudio que falta.`:textPending?' Ainda há '+textPending+' adaptação(ões) de modo de uso para confirmar.':' Tudo pronto para gerar a montagem em Entrega.');
       if(failed.length)el('swap-error').textContent=[...new Set(failed)].join(' · ');
     });}finally{setBusy(false);document.dispatchEvent(new CustomEvent('swap:audio-approved'));}
   };
@@ -230,9 +302,9 @@
   el('swap-provider').onchange=providerChange;providerChange();
   el('swap-connect').onclick=()=>action(async()=>{const key=el('swap-key').value;await call('chave',{provider:el('swap-provider').value,key});el('swap-key').value='';el('swap-key-status').textContent='Chave salva no cofre deste computador. Permanecerá após fechar e atualizar o app.';});
   el('swap-forget').onclick=()=>action(async()=>{await call('esquecer-chave');el('swap-key').value='';el('swap-key-status').textContent='Chaves de voz removidas deste computador.';});
-  async function generate(pending=false){if(busy)return;if(durationPending()){durationNotice();el('swap-form-notice').scrollIntoView({block:'center',behavior:'smooth'});el('swap-fix-duration').focus({preventScroll:true});return;}setBusy(true);voiceProgress({kind:'vozes',status:'na_fila',step:'Salvando textos e preparando geração…'});await action(async()=>{
+  async function generate(pending=false,rowIds=null){if(busy)return;if(durationPending()){durationNotice();el('swap-form-notice').scrollIntoView({block:'center',behavior:'smooth'});el('swap-fix-duration').focus({preventScroll:true});return;}setBusy(true);voiceProgress({kind:'vozes',status:'na_fila',step:'Salvando textos e preparando geração…'});await action(async()=>{
     await save();qa('[data-swap-voice]').forEach(i=>voices[i.dataset.swapVoice]=i.value.trim());
-    const options={provider:el('swap-provider').value,model:el('swap-model').value,voices,autoriza_envio:el('swap-send').checked,autoriza_clonagem:el('swap-consent').checked,excluir_clones:el('swap-delete').checked,autofit:el('swap-autofit').checked,regenerar:pending?false:el('swap-regenerate').checked,somente_pendentes:pending,adiar_modo_uso:true};
+    const options={provider:el('swap-provider').value,model:el('swap-model').value,voices,autoriza_envio:el('swap-send').checked,autoriza_clonagem:el('swap-consent').checked,excluir_clones:el('swap-delete').checked,autofit:el('swap-autofit').checked,regenerar:pending?false:el('swap-regenerate').checked,somente_pendentes:pending,adiar_modo_uso:true,...(rowIds?{row_ids:rowIds}:{})};
     await call('preferencias-voz',{salvar:true,config:voiceOptions()});const job=await call('gerar',{options});el('swap-cancel').hidden=false;startJob(job);
   });if(!currentJob)setBusy(false);}
   let regeneratingOne=false;

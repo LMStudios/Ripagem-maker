@@ -21,11 +21,23 @@ ADJ={'free','extra','more','bonus','additional','full','gratis','grátis','gratu
 
 def path(out):return Path(out)/'trocas/visuais/plano.json'
 def load(out):
-    state=json.loads(path(out).read_text()) if path(out).exists() else {'root':'','assets':[],'mentions':[],'segments':[],'max_clip_s':6,'incluir':False,'prepared':None,'warnings':[],'sem_takes':False,'mapa_meses':{},'modo_takes':'inteiro','ajustar_janela':False}
+    with T.LOCK:
+        file=path(out)
+        try:
+            raw=file.read_text(encoding='utf-8')
+        except UnicodeDecodeError:
+            raw=file.read_text()
+        except FileNotFoundError:
+            raw=None
+        state=json.loads(raw) if raw is not None else {'root':'','assets':[],'mentions':[],'segments':[],'max_clip_s':6,'incluir':False,'prepared':None,'warnings':[],'sem_takes':False,'mapa_meses':{},'modo_takes':'inteiro','ajustar_janela':False}
     from .armazenamento import visual_margin_ms
     state['margem_visual_atual_ms']=visual_margin_ms()
     return state
-def write(out,state):T.write(path(out),state)
+def write(out,state):
+    from .diagnostico import atomic_text
+    with T.LOCK:
+        atomic_text(path(out),json.dumps(state,ensure_ascii=False,indent=2))
+
 def quantity(text):
     if str(text).isdigit():return int(text) if 1<=int(text)<=99 else None
     return NUMBERS.get(str(text).lower())
@@ -148,19 +160,24 @@ def sentences(words):
     if current:rows.append(current)
     return rows
 
-def detect(out):
+def detected_mentions(out):
+    from .valores import RX_PRICE
     src=T.source(out);info=T.probe(src)
     if not info['video']:raise ValueError('Sobreposição visual exige o vídeo original. Este trabalho contém somente áudio.')
     raw=json.loads((Path(out)/'transcricao_bruta.json').read_text());prices=Path(out)/'precos_TROCA.json';mapping=json.loads(prices.read_text()).get('mapa_qtd',{}) if prices.exists() else {}
     rows=[];month_map=load(out).get('mapa_meses',{})
     for sentence in sentences(raw.get('words',[])):
-        tokens=[]
+        tokens=[];position=0
         for word in sentence:
-            for text in re.findall(r'[\w]+',word['text'].lower()):tokens.append((text,word))
+            for token in re.finditer(r'\w+',word['text'].lower()):
+                tokens.append((token[0],word,position+token.start()))
+            position+=len(word['text'])+1
+        sentence_text=' '.join(w['text'] for w in sentence)
+        prices=[m.span() for m in RX_PRICE.finditer(sentence_text)]
         found=[]
-        for i,(text,word) in enumerate(tokens):
+        for i,(text,word,offset) in enumerate(tokens):
             qty=quantity(text)
-            if not qty:continue
+            if not qty or any(a<=offset<b for a,b in prices):continue
             j=i+1
             while j<len(tokens) and tokens[j][0] in ADJ and j<i+4:j+=1
             probe_j=j
@@ -179,17 +196,44 @@ def detect(out):
             if i+1<len(found):end=min(end,max(start+1,int(found[i+1]['quantity_word']['start'])-150))
             if end-start<100:continue
             key=T.digest([item['quantity_word']['start'],item['noun_word']['end']])
-            rows.append({'id':key,'start':start,'end':end,'kit':item['kit'],'original_kit':item['original_kit'],'text':' '.join(w['text'] for w in sentence),'selected':True,**({'referencia_meses':item['referencia_meses']} if item.get('referencia_meses') else {})})
+            rows.append({'id':key,'start':start,'end':end,'kit':item['kit'],'original_kit':item['original_kit'],'text':sentence_text,'selected':True,**({'referencia_meses':item['referencia_meses']} if item.get('referencia_meses') else {})})
     rows.sort(key=lambda r:r['start'])
     for first,second in zip(rows,rows[1:]):first['end']=min(first['end'],second['start'])
+    from .editorial import visual_references
+    if T.load(out).get('somente_valores'):rows=price_scope_rows(out,rows)
+    else:rows+=visual_references(raw,rows)
+    for row in rows:row['end']=min(row['end'],round(info['duration']*1000))
+    return sorted(rows,key=lambda r:r['start'])
+
+def detect(out):
     with T.LOCK:
-        from .editorial import visual_references
-        if T.load(out).get('somente_valores'):rows=price_scope_rows(out,rows)
-        else:rows+=visual_references(raw,rows)
-        for row in rows:row['end']=min(row['end'],round(info['duration']*1000))
-        rows.sort(key=lambda r:r['start'])
-        state=load(out);state.update(mentions=rows,segments=[],prepared=None,issues=[],basis=basis(out));write(out,state)
-    return state
+        state=load(out)
+        state.update(mentions=detected_mentions(out),segments=[],prepared=None,issues=[],basis=basis(out),mencoes_monetarias_revisadas=True)
+        write(out,state)
+        return state
+
+def correct_saved_price_mentions(out):
+    from .valores import RX_PRICE
+    with T.LOCK:
+        state=load(out)
+        if state.get('mencoes_monetarias_revisadas'):
+            return state
+        def includes_price_kit(row):
+            price_tokens = (token for match in RX_PRICE.finditer(row.get('text',''))
+                            for token in re.findall(r'\w+', match[0].lower()))
+            return any(quantity(token) == row['original_kit'] for token in price_tokens)
+
+        suspects=[r for r in state['mentions'] if r.get('original_kit') and r.get('kit')==r['original_kit']
+                  and r.get('selected') and not r.get('editada') and includes_price_kit(r)]
+        if suspects:
+            valid={row['id'] for row in detected_mentions(out)}
+            invalid={row['id'] for row in suspects if row['id'] not in valid}
+            if invalid:
+                state['mentions']=[r for r in state['mentions'] if r['id'] not in invalid]
+                state.update(segments=[],prepared=None,issues=[])
+        state['mencoes_monetarias_revisadas']=True
+        write(out,state)
+        return state
 
 def audio_windows(out, *, plan=None):
     """Only selection/timing affects coverage; voice approval does not."""
@@ -226,7 +270,10 @@ def _covered_mentions(out, state, plan, policy):
     windows = audio_windows(out, plan=plan) if prices or state.get('cobrir_falas') else []
     if prices:
         rows = price_scope_rows(out, rows, windows=windows)
-    if not state.get('cobrir_falas'):return rows
+    if not state.get('cobrir_falas'):
+        from . import deteccao_visual as DV
+        reveal=DV.load(out).get('apresentacao_ms') if not plan.get('somente_valores') else None
+        return rows if reveal is None else [dict(row,start=max(row['start'],reveal)) for row in rows if row['end']>reveal]
     # Quantity/manual intervals take priority. Fill only their uncovered gaps.
     occupied=sorted((r['start'],r['end']) for r in rows)
     from .armazenamento import visual_margin_ms
@@ -311,6 +358,10 @@ def first_product_mention(out, *, plan=None):
     from .mencoes import names, transcript_words, timed_spans
     if plan is None:
         plan = T.load(out)
+    from . import deteccao_visual as DV
+    if DV.path(out).exists():
+        confirmed=DV.load(out).get('apresentacao_ms')
+        if confirmed is not None:return confirmed
     file=Path(out)/'transcricao_bruta.json';stat=file.stat()
     aliases=str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases',''))
     key=(str(file.resolve()),stat.st_size,stat.st_mtime_ns,plan.get('produto'),aliases)
@@ -335,7 +386,7 @@ def coverage_policy(out, *, plan=None):
         return {'versao':3,'escopo':'somente_valores','primeira_mencao_ms':None,
                 'margem_visual_ms':visual_margin_ms(),'margem_fala_ms':MT.margin_ms()}
     aliases=str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases',''))
-    policy={'versao':3,'primeira_mencao_ms':first_product_mention(out, plan=plan),'margem_visual_ms':visual_margin_ms(),'margem_fala_ms':MT.margin_ms(),
+    policy={'versao':4,'primeira_mencao_ms':first_product_mention(out, plan=plan),'margem_visual_ms':visual_margin_ms(),'margem_fala_ms':MT.margin_ms(),
             'nomes':sorted(set(compact(n) for n in names(plan['produto'],aliases)))}
     # Só entra quando há aprovados: trabalhos sem detecção mantêm os takes já preparados.
     old=DV.coverage_signature(out)
@@ -390,7 +441,7 @@ def signature(state):
     values=[state['assets'],state['mentions'],float(state['max_clip_s']),state['segments'],state.get('modo_takes','recortes'),state.get('ajustar_janela',False),state.get('kit_sem_quantidade'),state.get('aleatorios_autorizados',{}),state.get('manual_markers',[])]
     if state.get('cobrir_falas'):values.extend([state.get('audio_windows'),state.get('coverage_policy'),state.get('coverage_markers')])
     return T.digest(values)
-def save(out,body):
+def save(out,body,*,preparar=False):
     with T.LOCK:
         state=load(out);before=signature(state);by_asset={a['id']:a for a in state['assets']};by_row={r['id']:r for r in state['mentions']};duration=round(T.probe(T.source(out))['duration']*1000)
         for change in body.get('assets',[]):
@@ -409,6 +460,7 @@ def save(out,body):
             if not all(math.isfinite(v) for v in (start,end)) or not 0<=start<end<=duration or end-start<100:raise ValueError('Confira os tempos visuais: início e fim devem estar dentro da VSL.')
             selected=bool(change.get('selected'))
             if selected and not kit and not row.get('somente_visual'):raise ValueError('Informe o kit das menções selecionadas.')
+            if (round(start),round(end),kit,selected)!=(row['start'],row['end'],row['kit'],row.get('selected')):row['editada']=True
             row.update(start=round(start),end=round(end),kit=kit,selected=selected)
         if 'mapa_meses' in body:
             clean={}
@@ -427,6 +479,9 @@ def save(out,body):
         if not math.isfinite(limit) or not 1<=limit<=30:raise ValueError('Duração máxima por material: de 1 a 30 segundos.')
         state['max_clip_s']=limit;state['sem_takes']=bool(body.get('sem_takes',state.get('sem_takes',False)));state['incluir']=bool(body.get('incluir',state['incluir'])) and not state['sem_takes']
         if signature(state)!=before:state.update(segments=[],prepared=None,issues=[])
+        if preparar:
+            state['cobrir_falas']=True
+            refresh_coverage(out,state)
         write(out,state);return state
 
 def schedule(out,seed=None,job=None):
@@ -489,6 +544,16 @@ def valid_prepared(out,require_include=True):
         original=segment.get('source_original') and any(Path(a['path']).resolve()==file and a.get('kind')=='video' and a['stamp']==segment.get('stamp') for a in state['assets'])
         if original and file.is_file() and [file.stat().st_size,file.stat().st_mtime_ns]!=segment['stamp']:raise ValueError('Um take original foi alterado. Prepare novamente.')
         if (not original and not file.is_relative_to(Path(out).resolve())) or not file.is_file():raise ValueError('Um vídeo visual preparado não está mais disponível.')
+    if not state.get('cobrir_falas') and prepared['segments'] and T.plan_path(out).exists():
+        from . import deteccao_visual as DV
+        plan=T.load(out)
+        reveal=DV.load(out).get('apresentacao_ms')
+        if reveal is not None and not plan.get('somente_valores'):
+            fps=state['fps']
+            if not (state.get('timeline_final') or prepared.get('timeline_final')) and any(
+                segment['start_frame']<round(reveal/1000*fps) for segment in prepared['segments']
+            ):
+                raise ValueError('Há takes antes da apresentação confirmada. Prepare os takes novamente.')
     gaps=coverage_gaps(out,state,prepared['segments'])
     if gaps:
         first=gaps[0]['frestas'][0] if gaps[0].get('frestas') else gaps[0]
@@ -752,8 +817,9 @@ def automatic(job,out,root='',max_clip_s=6):
     if not basis_ok(out,state.get('basis')):
         if state['mentions'] and not T.load(out).get('somente_valores'):raise ValueError('A transcrição ou os kits mudaram. Identifique as menções novamente antes de continuar.')
         state=detect(out)
-    state=save(out,{'max_clip_s':max_clip_s,'incluir':True,'sem_takes':False})
-    state['cobrir_falas']=True;state=refresh_coverage(out,state);write(out,state)
+    else:
+        state=correct_saved_price_mentions(out)
+    state=save(out,{'max_clip_s':max_clip_s,'incluir':True,'sem_takes':False},preparar=True)
     if state['coverage_policy'].get('escopo')!='somente_valores' and state['coverage_policy']['primeira_mencao_ms'] is None:
         raise ValueError('Não localizei a primeira menção ao produto. Confira o nome e suas variações em Falas antes de preparar os takes.')
     if not covered_mentions(out,state) and not state.get('coverage_markers'):raise ValueError('Selecione as falas ou identifique as menções antes de preparar os takes.')
@@ -763,7 +829,10 @@ def automatic(job,out,root='',max_clip_s=6):
     phase('4/4 · Preparando os takes em tela inteira')
     try:valid_prepared(out)
     except ValueError:prepare(job,out)
-    state=load(out);state.pop('cobertura_desatualizada',None);write(out,state);job.pct=1;job.step='Plano visual pronto — somente preços e kits selecionados' if T.load(out).get('somente_valores') else 'Plano visual pronto — takes após a primeira menção e adaptações anteriores marcadas'
+    with T.LOCK:
+        state=load(out)
+        if state.get('prepared') and state.pop('cobertura_desatualizada',None):write(out,state)
+    job.pct=1;job.step='Plano visual pronto — somente preços e kits selecionados' if T.load(out).get('somente_valores') else 'Plano visual pronto — takes após a primeira menção e adaptações anteriores marcadas'
     return {'mentions':len([r for r in state['mentions'] if r['selected']]),'segments':len(state['segments']),'falas_cobertas':len(state.get('audio_windows',[])),'takes_apoio':sum(s['kit'] is None for s in state['segments'])}
 
 

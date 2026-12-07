@@ -46,7 +46,7 @@ class AudioReviewDeliveryTests(unittest.TestCase):
         self.assertTrue(result['revisao_pendencias'])
         self.assertFalse(result['completa'])
         self.assertEqual(result['pendencias'][0]['id_fala'], pending['id'])
-        seq = ET.parse(self.out / result['xml']).find('sequence')
+        seq = ET.parse(self.out / result['xml']).find('project/children/sequence')
         self.assertTrue(seq.findtext('name').startswith('REVISÃO DE ÁUDIO'))
         markers = [m for m in seq.findall('marker') if 'PENDÊNCIA DE ÁUDIO' in m.findtext('name')]
         self.assertEqual([(m.findtext('in'), m.findtext('out')) for m in markers], [('125', '175')])
@@ -80,7 +80,7 @@ class AudioReviewDeliveryTests(unittest.TestCase):
         transcript.write_text(json.dumps(raw))
         result = T.fast_delivery_job(self.job(), self.out, True, revisao_pendencias=True)
         self.assertEqual(result['total_pendencias'], 2)
-        seq = ET.parse(self.out / result['xml']).find('sequence')
+        seq = ET.parse(self.out / result['xml']).find('project/children/sequence')
         markers = [m for m in seq.findall('marker') if 'PENDÊNCIA DE ÁUDIO' in m.findtext('name')]
         self.assertEqual(len(markers), 1)
 
@@ -88,7 +88,7 @@ class AudioReviewDeliveryTests(unittest.TestCase):
         self.setup_review(mode='expandir')
         with patch.object(MT, 'margin_ms', return_value=200):
             result = T.fast_delivery_job(self.job(), self.out, True, revisao_pendencias=True)
-        seq = ET.parse(self.out / result['xml']).find('sequence')
+        seq = ET.parse(self.out / result['xml']).find('project/children/sequence')
         marker = next(m for m in seq.findall('marker') if 'PENDÊNCIA DE ÁUDIO' in m.findtext('name'))
         expansion = math.ceil(T.probe(self.out / 'ready.mp3')['duration'] * 25 - 1e-3) - 25
         self.assertEqual(int(marker.findtext('in')), 125 + expansion - 5)
@@ -105,7 +105,7 @@ class AudioReviewDeliveryTests(unittest.TestCase):
         before = V.path(self.out).read_bytes()
         with patch.object(V, 'automatic', side_effect=AssertionError('não recalcular os takes')):
             result = T.fast_delivery_job(self.job(), self.out, True, revisao_pendencias=True)
-        seq = ET.parse(self.out / result['xml']).find('sequence')
+        seq = ET.parse(self.out / result['xml']).find('project/children/sequence')
         v2 = seq.findall('media/video/track')[1].find('clipitem')
         self.assertEqual((v2.findtext('name'), v2.findtext('start'), v2.findtext('end')), ('take.mp4', '30', '75'))
         self.assertEqual(V.path(self.out).read_bytes(), before)

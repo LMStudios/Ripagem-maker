@@ -39,12 +39,17 @@ def read(out):
     file=Path(out)/'nomenclatura.json'
     return normalize(json.loads(file.read_text()) if file.exists() else {})
 
+def _time(value):
+    return isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value) and value>=0
+
 def pitch(plan,config):
+    """Prioridade: manual > primeiro valor no áudio final > primeiro valor da transcrição levado à montagem."""
     if config['pitch_manual']:return config['pitch_manual'],'manual_confirmado'
-    found=(plan.get('revisao') or {}).get('pitch')
-    if isinstance(found,dict) and found.get('status')=='contexto_6_potes':
-        time=found.get('tempo')
-        if isinstance(time,(int,float)) and not isinstance(time,bool) and math.isfinite(time) and time>=0:return clock(time),'audio_final_6_potes'
+    review=plan.get('revisao') or {}
+    rows=[c for c in review.get('candidatos_pitch') or [] if isinstance(c,dict) and _time(c.get('tempo'))]
+    if rows:return clock(min(rows,key=lambda c:c['tempo'])['tempo']),'audio_final_primeiro_valor'
+    found=review.get('pitch')
+    if isinstance(found,dict) and found.get('status')=='contexto_6_potes' and _time(found.get('tempo')):return clock(found['tempo']),'audio_final_6_potes'
     return 'A IDENTIFICAR','pendente'
 
 def identity(plan,out=None,config=None):
@@ -53,7 +58,10 @@ def identity(plan,out=None,config=None):
     if origin=='pendente' and out and plan.get('pitch_transcricao'):
         from .experiencia import mapped_pitch
         candidate=mapped_pitch(plan,out)
-        if candidate and not candidate.get('confirmar'):when,origin=clock(candidate['tempo']),'transcricao_6_potes_mapeado'
+        # Sem os áudios das falas não há como levar o tempo para a montagem: continua pendente.
+        if candidate and _time(candidate.get('tempo')) and (not candidate.get('confirmar') or candidate.get('aproximado')):
+            when=clock(candidate['tempo'])
+            origin='transcricao_primeiro_valor_aproximado' if candidate.get('confirmar') else 'transcricao_primeiro_valor_mapeado'
     product=re.sub(r'\s+',' ',str(plan.get('produto_novo') or '')).strip().upper() or 'PRODUTO A DEFINIR'
     name=f"FUNIL VSL {config['numero_vsl'] or 'XX'} MOD - {product} - {config['copy'] or 'COPY A DEFINIR'} - {config['editor'] or 'EDITOR A DEFINIR'} - PITCH {when}"
     return {'config':config,'nome_sequencia':name,'pitch':when,'origem_pitch':origin}
