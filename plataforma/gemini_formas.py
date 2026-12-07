@@ -47,7 +47,7 @@ def generate(job,out,key):
     with T.LOCK:
         plan=T.load(out);config=F.normalize(plan.get('forma'));base=fingerprint(plan,out)
     if not config.get('ativo'):raise ValueError('Ative e aplique a troca de forma antes de usar o Gemini.')
-    rows=[r for r in plan['itens'] if r.get('forma_detectada') or r.get('forma_pendente') or F.match(r['original'],config)]
+    rows=[r for r in plan['itens'] if r.get('forma_detectada') or r.get('forma_pendente') or F.relevant(r['original'],config)]
     if not rows:raise ValueError('Não há frases de modo de uso identificadas. Aplique a busca de forma primeiro.')
     old=state(out);result=old if old.get('base')==base else {'base':base,'modelo':MODEL,'itens':[]};done={r['id'] for r in result['itens']};remaining=[r for r in rows if r['id'] not in done]
     raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())

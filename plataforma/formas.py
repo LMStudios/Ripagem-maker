@@ -25,7 +25,14 @@ def normalize(config):
     if route and ((target=='patch' and route!='cutanea') or (target not in ('patch','spray') and route=='cutanea')):raise ValueError('Confira a via de uso da forma selecionada.')
     description=str(c.get('descricao_nova','')).strip()
     if len(description)>2000:raise ValueError('Descrição confirmada: máximo de 2000 caracteres.')
-    return {'ativo':True,'origem':source,'destino':target,'uso_original':before,'uso_novo':after,'descricao_nova':description,**({'via_uso':route} if route else {})}
+    advantages=c.get('vantagens') or []
+    if isinstance(advantages,str):advantages=advantages.splitlines()
+    if not isinstance(advantages,list):raise ValueError('Vantagens confirmadas: informe uma frase por linha.')
+    advantages=[str(a).strip() for a in advantages if str(a).strip()]
+    if len(advantages)>20 or any(len(a)>500 for a in advantages):raise ValueError('Vantagens confirmadas: até 20 frases de no máximo 500 caracteres.')
+    rival=str(c.get('rival') or '').strip()
+    if rival and (rival not in FORMS or rival==target):raise ValueError('A forma criticada no lugar da nova precisa ser outra forma válida.')
+    return {'ativo':True,'origem':source,'destino':target,'uso_original':before,'uso_novo':after,'descricao_nova':description,**({'via_uso':route} if route else {}),**({'vantagens':advantages} if advantages else {}),**({'rival':rival} if rival else {})}
 
 FORM_PATTERNS={name:re.compile(r'(?<!\w)(?:'+form['pattern']+r')(?!\w)',re.I) for name,form in FORMS.items()}
 
@@ -87,7 +94,7 @@ def lexical(text,config):
 INSTRUCTIONS={
  'spray':r'\bpress (?:the )?pump\b|\bspray\s+(?:it|them|the|your|once|twice|directly|into|on)\b|\b(?:spraying|sprayed|spritz|pump|pumps|shake|shaking|borrife|borrifar|pulverize|pulverizar|agite|agitar|roc[ií]a(?:lo)?|pulveriza)\b',
  'patch':r'\b(?:apply|applying|applied|wear|wearing|worn|stick|sticking|stuck|peel|peeling|peeled|remove|removing|removed|replace|replacing|replaced|put\s+(?:it|them|on)|aplique|aplicar|cole|colar|retire|retirar|troque|trocar|pegue|coloque|colocar|aplica|aplicar|ponte|retira)\b|\b(?:on|onto|to)\s+(?:your|the)\s+skin\b|\b(?:na|sobre a|en la)\s+(?:sua\s+)?(?:pele|piel)\b',
- 'dropper':r'\b(?:drops?\s+(?:under|on|into)|drip|dripping|dripped|put|coloque|administered|take|taking|taken|use|using|used|shake|shaking|shaken|tome|tomar|pingue|pingar|agite|agitar|use|usar|toma|tomar|ag[ií]ta(?:l[oa]s?)?)\b|under (?:the|your) tongue|(?:debaixo|embaixo) da l[íi]ngua|sublingual',
+ 'dropper':r'\b(?:drops?\s+(?:under|on|into)\s+(?:(?:the|your|a)\s+)?(?:tongue|mouth|water|glass|drink|juice|coffee|tea)|drip|dripping|dripped|put|coloque|administered|take|taking|taken|use|using|used|shake|shaking|shaken|tome|tomar|pingue|pingar|agite|agitar|use|usar|toma|tomar|ag[ií]ta(?:l[oa]s?)?)\b|under (?:the|your) tongue|(?:debaixo|embaixo) da l[íi]ngua|sublingual',
  'capsule':r'\b(?:take|taking|taken|swallow|swallowing|swallowed|tome|tomar|engula|engolir|toma|tr[aá]ga(?:l[oa]s?)?|tragar)\b',
  'powder':r'\b(?:mix|mixing|mixed|dissolve|dissolving|dissolved|stir|stirring|stirred|scoop|scoops|misture|misturar|dissolva|dissolver|beba|beber|mezcla|mezclar|disu[eé]lve(?:l[oa]s?)?)\b',
  'gummy':r'\b(?:take|taking|taken|chew|chewing|chewed|tome|tomar|mastigue|mastigar|mast[ií]ca(?:l[oa]s?)?|masticar)\b',
@@ -153,8 +160,19 @@ def route_adaptation(text,config):
         if m:return f"{m['prefix']} {m['actor']} {'usasse' if m['actor'].lower()=='eu' else 'usássemos' if lang=='pt' else 'usara' if m['actor'].lower()=='yo' else 'usáramos'} {m['owner']} {'fórmula'} {routes[route]}?"
     return None
 
-def adapt(text,config):
+OLD_RIVAL_KEPT='Crítica à forma antiga mantida: o produto não usa mais essa forma.'
+
+def advantage(config,state):
+    """Próxima vantagem confirmada, sem repetir enquanto houver outra disponível."""
+    options=config.get('vantagens') or []
+    if not options:return None
+    used=state.setdefault('vantagens_usadas',0) if state is not None else 0
+    if state is not None:state['vantagens_usadas']=used+1
+    return options[used%len(options)]
+
+def adapt(text,config,state=None):
     if not config.get('ativo'):return text,[]
+    from . import papeis as P
     # Frases inteiras são substituídas por orientações confirmadas, sem herdar dose/rota antigas.
     parts=re.split(r'(?<!\b[Dd][Rr]\.)(?<!\b[Ss][Rr]\.)(?<!\b[A-Z]\.)(?<=[.!?])\s+',text);result=[];notes=[]
     for sentence in parts:
@@ -163,6 +181,16 @@ def adapt(text,config):
         has_instruction=instruction(sentence,config)
         mechanism=bool(MECHANISM.search(sentence))
         quantified=bool(DOSE.search(sentence)) and match(sentence,config)
+        roles=P.analyze(sentence)
+        # "Contém sem X"/"no X" contradiz a composição do produto: segue a regra de contradição já existente.
+        resolved=None if contradiction(sentence,config) else P.resolve(sentence,config,(state or {}).get('palavras'))
+        if resolved is not None:
+            changed,note,waiting=resolved
+            # A crítica à forma nova nunca passa; instrução ou dose do produto seguem a reescrita completa abaixo.
+            if waiting or not (has_instruction or quantified):
+                result.append(sentence if waiting else changed);notes.append(note);continue
+        elif roles and not has_instruction and not quantified and all(m['papel']=='rival' for m in roles if m['forma']==config['origem']) and any(m['forma']==config['origem'] for m in roles):
+            result.append(sentence);notes.append(OLD_RIVAL_KEPT);continue
         exact=bool(config.get('uso_original') and config['uso_original'].casefold() in sentence.casefold())
         if exact:
             changed=re.sub(re.escape(config['uso_original']),lambda _:config['uso_novo'],sentence,flags=re.I)
@@ -180,8 +208,10 @@ def adapt(text,config):
             description=config.get('descricao_nova','').strip();usage=config.get('uso_novo','').strip()
             scientific=bool(re.search(r'transderm|absorp|absor[çc]|absorb|bloodstream|corrente sangu|bypass|digestiv|nicotin|hormon|slow.release',sentence,re.I))
             replacement=description if scientific or incompatible or (mechanism and not has_instruction) else usage
+            if replacement==description and not incompatible:replacement=advantage(config,state) or description
             if replacement:
-                result.append(finish(replacement));notes.append('Frase inteira reescrita com '+('a descrição' if replacement==description else 'o modo de uso')+' confirmado do produto novo. A dose, frequência e aplicação antigas não foram reaproveitadas.')
+                kind='a descrição confirmada' if replacement==description else 'o modo de uso confirmado' if replacement==usage else 'uma vantagem confirmada'
+                result.append(finish(replacement));notes.append('Frase inteira reescrita com '+kind+' do produto novo. A dose, frequência e aplicação antigas não foram reaproveitadas.')
             else:
                 # Preserva uma frase legível para editar, em vez de criar uma instrução híbrida.
                 result.append(sentence);notes.append(PENDING)
@@ -193,7 +223,8 @@ CONTINUATION='Continuação da instrução antiga retirada: o modo de uso confir
 def _drop_continuations(parts,result,notes,config):
     # Uma instrução substituída não pode deixar o resto da instrução antiga ("segure…", "depois engula") nem repetir o modo novo.
     usage=finish(config.get('uso_novo','')) if config.get('uso_novo') else None;description=finish(config.get('descricao_nova','')) if config.get('descricao_nova') else None
-    replaced=[bool(r) and r!=s and r in (usage,description) for s,r in zip(parts,result)]
+    confirmed={usage,description,*(finish(a) for a in config.get('vantagens') or [])}-{None}
+    replaced=[bool(r) and r!=s and r in confirmed for s,r in zip(parts,result)]
     loose=[r==s and followup(s,config) and not pattern(config).search(s) for s,r in zip(parts,result)]
     drop=[False]*len(parts)
     # Em cadeia, para frente e para trás a partir de cada instrução substituída.
@@ -209,7 +240,14 @@ def _drop_continuations(parts,result,notes,config):
         keep.append(text)
     return ' '.join(keep) or ' '.join(result),list(dict.fromkeys(notes))
 
-def pending(notes):return any(note==PENDING for note in notes)
+def pending(notes):
+    from .papeis import RIVAL_PENDING
+    return any(note==PENDING or note.startswith(RIVAL_PENDING) for note in notes)
+
+def relevant(text,config):
+    """Frase que cita a forma antiga ou critica a forma nova."""
+    from .papeis import criticizes
+    return bool(match(text,config) or criticizes(text,config['destino']))
 
 def augment(phrases,raw,config,old_names,new_name):
     if not config.get('ativo'):return phrases
@@ -221,7 +259,7 @@ def augment(phrases,raw,config,old_names,new_name):
         if re.search(r'[.!?]["\')\]]*$',word['text']) and word['text'].lower() not in {'dr.','mr.','mrs.','u.s.','etc.'}:sentences.append(current);current=[]
     if current:sentences.append(current)
     texts=[' '.join(w['text'] for w in sentence) for sentence in sentences]
-    plain=[match(t,config) for t in texts]
+    plain=[relevant(t,config) for t in texts]
     # Only already detected rows can seed usage through a timeline overlap.
     known=sorted((r for r in rows if match(r.get('novo') or r['text'],config)),key=lambda r:r['start'])
     usage=plain.copy()
@@ -267,9 +305,11 @@ def augment(phrases,raw,config,old_names,new_name):
                 target['forma_contexto']=True;continue
         rows.append({'start':a,'end':b,'text':text,'novo':swapped(text),'speaker':sentence[0].get('speaker'),'origem':'forma','forma_detectada':True,'forma_contexto_isolado':context[index] and not usage[index]})
         rows.sort(key=lambda r:r['start'])
+    from .papeis import preferred_words
+    state={'palavras':preferred_words(texts)}
     for row in rows:
-        if row.get('forma_detectada') or match(row.get('novo') or row['text'],config):
-            row['novo'],row['forma_avisos']=adapt(row.get('novo') or row['text'],config);row['forma_detectada']=True
+        if row.get('forma_detectada') or relevant(row.get('novo') or row['text'],config):
+            row['novo'],row['forma_avisos']=adapt(row.get('novo') or row['text'],config,state);row['forma_detectada']=True
             if row.pop('forma_contexto_isolado',False) and not row['forma_avisos']:row['forma_avisos']=[PENDING]
             row['forma_pendente']=pending(row['forma_avisos'])
     return sorted(rows,key=lambda r:r['start'])
