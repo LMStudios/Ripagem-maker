@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prévia · Dashboard do administrador</title>
+<style>
+ :root{color-scheme:dark;--bg:#101114;--panel:#191b22;--panel-2:#20232d;--ink:#f3f4fa;--mute:#b0b5c6;--faint:#9097ad;--line:#303544;--line-2:#46506a;--acc:#a9c6ff;--acc-soft:#242c49;--ok:#74dfad;--warn:#f5ca7a;--warn-soft:#352c1c;--err:#ff9d9b;--err-soft:#3d242d;--radius:18px;--font:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  --series-1:#338ced;--series-2:#e76624}
+ *{box-sizing:border-box}
+ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font)}
+ .wrap{max-width:1280px;margin:0 auto;padding:28px 32px 60px}
+ .sample{display:flex;gap:10px;align-items:center;background:var(--warn-soft);color:var(--warn);border:1px solid #5a4a2a;border-radius:12px;padding:10px 14px;margin-bottom:18px;font-size:13px}
+ h1{font-size:28px;margin:0 0 4px} h2{font-size:16px;margin:0 0 4px} h3{font-size:14px;margin:0}
+ .sub{color:var(--mute);margin:0}
+ .head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:16px}
+ .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:18px 0}
+ .tabs span{padding:10px 14px;color:var(--mute);border-bottom:2px solid transparent}
+ .tabs .on{color:var(--ink);border-color:var(--acc);font-weight:600}
+ .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
+ .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+ .seg button{background:transparent;color:var(--mute);border:0;padding:8px 12px;font:inherit;cursor:pointer}
+ .seg button.on{background:var(--acc-soft);color:var(--ink)}
+ select,.btn{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font:inherit}
+ .btn{cursor:pointer}
+ .grid{display:grid;gap:16px}
+ .kpis{grid-template-columns:repeat(6,1fr)}
+ .two{grid-template-columns:1.25fr 1fr}
+ .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+ .kpi .label{color:var(--mute);font-size:12.5px}
+ .kpi .value{font-size:28px;font-weight:650;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+ .delta{font-size:12.5px;color:var(--mute)} .delta b{font-weight:600}
+ .good{color:var(--ok)} .bad{color:var(--err)} .warn{color:var(--warn)}
+ .card-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px}
+ .note{color:var(--faint);font-size:12px}
+ .legend{display:flex;gap:14px;font-size:12.5px;color:var(--mute)}
+ .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+ .rank{display:grid;grid-template-columns:minmax(150px,1.1fr) 2fr 44px 74px;gap:8px 12px;align-items:center}
+ .rank .name{font-weight:600} .rank .name small{display:block;color:var(--faint);font-weight:400}
+ .bar{height:14px;background:transparent;position:relative}
+ .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--series-1);border-radius:0 4px 4px 0}
+ .num{text-align:right;font-variant-numeric:tabular-nums}
+ svg text{fill:var(--mute);font:12px var(--font)}
+ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+ th{color:var(--mute);font-weight:500;font-size:12.5px;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+ td{padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+ tr:last-child td{border-bottom:0}
+ td.r,th.r{text-align:right}
+ .pill{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--mute);font-size:12px}
+ .mini{display:inline-block;height:8px;border-radius:0 4px 4px 0;background:var(--series-1);vertical-align:middle;margin-right:8px}
+ .alerts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+ .alerts li{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+ .ico{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700}
+ .ico.err{background:var(--err-soft);color:var(--err)} .ico.warn{background:var(--warn-soft);color:var(--warn)}
+ .tip{position:fixed;pointer-events:none;background:#0b0c0f;border:1px solid var(--line-2);border-radius:10px;padding:8px 10px;font-size:12.5px;box-shadow:0 8px 24px #0006;display:none;z-index:9}
+ .tip b{display:block;margin-bottom:2px}
+ .hit{fill:transparent;cursor:default}
+ .hit:hover+rect,.col:hover rect.v{opacity:.85}
+ .best td:first-child{font-weight:600}
+ .tag-ok{color:var(--ok)} .tag-bad{color:var(--err)}
+ .foot{color:var(--faint);font-size:12px;margin-top:22px}
+ @media (max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <div class="sample">⚠ <span><b>Prévia com dados de exemplo.</b> Nomes de produtos, editores e números são fictícios, só para aprovar o layout.</span></div>
+
+ <div class="head"><div><h1>Equipe</h1><p class="sub">Gerencie os acessos e acompanhe as ripagens da equipe.</p></div></div>
+ <div class="tabs"><span>Acessos</span><span>Relatórios</span><span class="on">Dashboard</span></div>
+
+ <div class="filters" aria-label="Filtros">
+  <div class="seg" role="group" aria-label="Período"><button>7 dias</button><button class="on">30 dias</button><button>90 dias</button><button>Personalizado</button></div>
+  <select aria-label="Editor"><option>Todos os editores</option></select>
+  <select aria-label="Produto"><option>Todos os produtos</option></select>
+  <span class="note">Comparado com os 30 dias anteriores</span>
+  <span style="flex:1"></span><button class="btn">Exportar CSV</button>
+ </div>
+
+ <section class="grid kpis" id="kpis" aria-label="Visão geral"></section>
+
+ <div class="grid two" style="margin-top:16px">
+  <section class="card" aria-labelledby="t-prod">
+   <div class="card-h"><div><h2 id="t-prod">Produtos que mais estão vindo</h2><p class="note">Projetos por produto novo no período · tendência vs período anterior</p></div></div>
+   <div class="rank" id="rank"></div>
+  </section>
+  <section class="card" aria-labelledby="t-week">
+   <div class="card-h"><div><h2 id="t-week">Projetos por semana</h2><p class="note">Últimas 12 semanas</p></div>
+    <div class="legend"><span><i style="background:var(--series-1)"></i>Entregues</span><span><i style="background:var(--series-2)"></i>Em andamento</span></div></div>
+   <svg id="weeks" viewBox="0 0 560 250" width="100%" role="img" aria-label="Projetos por semana, entregues e em andamento"></svg>
+  </section>
+ </div>
+
+ <div class="grid two" style="margin-top:16px">
+  <section class="card" aria-labelledby="t-ed">
+   <div class="card-h"><div><h2 id="t-ed">Editores</h2><p class="note">Ordenado por projetos no período</p></div></div>
+   <table id="editors"></table>
+  </section>
+  <section class="card" aria-labelledby="t-step">
+   <div class="card-h"><div><h2 id="t-step">Onde o tempo vai</h2><p class="note">Tempo médio por etapa, em minutos por projeto</p></div></div>
+   <div class="rank" id="steps" style="grid-template-columns:110px 2fr 60px"></div>
+   <p class="note" style="margin-top:12px">Maior gargalo: <b class="warn">Busca visual</b>, 38% do tempo de uma ripagem.</p>
+  </section>
+ </div>
+
+ <section class="card" style="margin-top:16px" aria-labelledby="t-best">
+  <div class="card-h"><div><h2 id="t-best">Melhores implementações</h2><p class="note">Recurso usado × resultado. Comparado com projetos que não usaram o recurso.</p></div></div>
+  <table id="best" class="best"></table>
+ </section>
+
+ <div class="grid two" style="margin-top:16px">
+  <section class="card" aria-labelledby="t-clean">
+   <div class="card-h"><div><h2 id="t-clean">Ripagens mais limpas</h2><p class="note">Rápidas, sem retrabalho e sem pendências: boas referências para a equipe</p></div></div>
+   <table id="clean"></table>
+  </section>
+  <section class="card" aria-labelledby="t-alert">
+   <div class="card-h"><div><h2 id="t-alert">Alertas</h2><p class="note">O que precisa da sua atenção agora</p></div></div>
+   <ul class="alerts" id="alerts"></ul>
+  </section>
+ </div>
+
+ <section class="card" style="margin-top:16px" aria-labelledby="t-fb">
+  <div class="card-h"><div><h2 id="t-fb">Feedback e versões</h2><p class="note">Etapa mais apontada pelos editores e falhas por versão do app</p></div></div>
+  <div class="grid two" style="gap:28px">
+   <div class="rank" id="feedback" style="grid-template-columns:110px 2fr 40px"></div>
+   <table id="versions"></table>
+  </div>
+ </section>
+
+ <p class="foot">Dados: resumos de ripagem sincronizados pelo Ripagem Maker (Supabase). Só administradores veem esta aba. Projetos ainda não sincronizados não aparecem.</p>
+</div>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+const D = {
+ kpis: [
+  ['Projetos no período', '64', '+12', 'good', 'vs 52'],
+  ['Entregues', '51', '+9', 'good', '80% do total'],
+  ['Em andamento', '13', '+3', 'warn', '4 parados há 3+ dias'],
+  ['Tempo médio por ripagem', '1h 42min', '−14 min', 'good', 'vs 1h 56min'],
+  ['Retrabalho', '9%', '−3 p.p.', 'good', 'do tempo total'],
+  ['XML com pendências', '6', '+2', 'bad', '12% das entregas'],
+ ],
+ products: [
+  ['GlicoMax', 'VitaGluco → GlicoMax', 14, +5], ['DentaPure', 'OralFresh → DentaPure', 11, +2],
+  ['SlimBrew', 'CaféSlim → SlimBrew', 9, -1], ['SonoLeve', 'NoiteBoa → SonoLeve', 8, +4],
+  ['NeuroFoco', 'MenteViva → NeuroFoco', 7, 0], ['FlexiJunta', 'ArtroMax → FlexiJunta', 6, -2],
+  ['Outros (5 produtos)', '', 9, +1],
+ ],
+ weeks: [[3,1],[4,1],[3,2],[5,1],[4,2],[6,1],[5,2],[7,1],[6,2],[8,2],[9,3],[7,6]],
+ editors: [['Ana Souza','AS01',18,'1h 31min','6%',1,'GlicoMax'],['Bruno Lima','BL02',15,'1h 38min','8%',2,'DentaPure'],
+  ['Carla Dias','CD03',13,'1h 55min','12%',4,'SlimBrew'],['Diego Rocha','DR04',11,'1h 47min','9%',1,'SonoLeve'],['Elisa Nunes','EN05',7,'2h 10min','15%',5,'NeuroFoco']],
+ steps: [['Transcrição',8],['Falas e voz',24],['Busca visual',39],['Takes',21],['Exportação',10]],
+ best: [
+  ['Modo automático', '23 de 64', '1h 18min', '−31 min', 'good', '5%', '−5 p.p.', 'good', 'Use como padrão em VSLs sem troca de forma'],
+  ['Áudios em lote', '19 de 64', '1h 29min', '−17 min', 'good', '7%', '−3 p.p.', 'good', 'Bom para listas de CTA e preços'],
+  ['Clonagem de voz', '31 de 64', '1h 40min', '−6 min', 'good', '10%', '+1 p.p.', 'bad', 'Retrabalho em amostras curtas: exigir 30 s+'],
+  ['Varredura Gemini do modo de uso', '12 de 64', '1h 51min', '+8 min', 'bad', '4%', '−8 p.p.', 'good', 'Mais lenta, mas quase zera o retrabalho'],
+  ['Troca de forma do produto', '17 de 64', '2h 06min', '+29 min', 'bad', '14%', '+6 p.p.', 'bad', 'Maior fonte de retrabalho: revisar a ficha antes'],
+ ],
+ clean: [['GlicoMax · VSL 2', 'Ana Souza', '58 min', 'Automático + lote'], ['DentaPure · VSL 1', 'Bruno Lima', '1h 04min', 'Automático'],
+  ['SonoLeve · VSL 3', 'Diego Rocha', '1h 09min', 'Clonagem + lote'], ['GlicoMax · VSL 4', 'Ana Souza', '1h 12min', 'Automático']],
+ alerts: [['err','!','3 projetos parados há mais de 3 dias','SlimBrew, FlexiJunta, NeuroFoco','Ver projetos'],
+  ['err','!','Elisa Nunes: 5 falhas seguidas na exportação','Todas na versão 3.15.0','Ver detalhes'],
+  ['warn','i','Troca de forma com retrabalho alto','FlexiJunta: 22% do tempo em retrabalho','Ver produto'],
+  ['warn','i','2 editores ainda na versão 3.14.2','Atualizar resolve a falha de exportação','Ver editores']],
+ feedback: [['Busca visual',17],['Falas e voz',11],['Takes',7],['Exportação',4],['Transcrição',2]],
+ versions: [['3.15.1', 38, '0,4'], ['3.15.0', 19, '1,6'], ['3.14.2', 7, '2,1']],
+};
+const tip = document.getElementById('tip');
+function bindTip(el, html){ el.addEventListener('mousemove', e => { tip.innerHTML = html; tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - 220) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; }); el.addEventListener('mouseleave', () => tip.style.display = 'none'); }
+const arrow = v => v > 0 ? `<span class="good">▲ ${v}</span>` : v < 0 ? `<span class="bad">▼ ${-v}</span>` : '<span class="note">— 0</span>';
+
+document.getElementById('kpis').innerHTML = D.kpis.map(([l,v,d,c,n]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="delta"><b class="${c}">${d}</b> · ${n}</div></div>`).join('');
+
+const maxP = Math.max(...D.products.map(p => p[2]));
+const rank = document.getElementById('rank');
+D.products.forEach(([n, swap, v, t]) => {
+ rank.insertAdjacentHTML('beforeend', `<div class="name">${n}${swap ? `<small>${swap}</small>` : ''}</div><div class="bar"><i style="width:${v / maxP * 100}%"></i></div><div class="num"><b>${v}</b></div><div class="num">${arrow(t)}</div>`);
+ bindTip(rank.lastElementChild.previousElementSibling.previousElementSibling, `<b>${n}</b>${v} projetos · ${t >= 0 ? '+' : ''}${t} vs período anterior`);
+});
+
+(() => {
+ const svg = document.getElementById('weeks'), W = 560, H = 250, L = 30, B = 26, T = 10, max = 12;
+ const step = (W - L - 6) / D.weeks.length, bw = step - 10, y = v => H - B - v / max * (H - B - T);
+ let g = '';
+ for (const t of [0, 4, 8, 12]) g += `<line x1="${L}" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="#303544" stroke-width="1"/><text x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${t}</text>`;
+ D.weeks.forEach(([a, b], i) => {
+  const x = L + 6 + i * step, ya = y(a), yb = y(a + b);
+  g += `<g class="col" data-i="${i}"><rect class="v" x="${x}" y="${ya}" width="${bw}" height="${H - B - ya}" fill="var(--series-1)"/>` +
+       `<path class="v" d="M${x},${ya - 2} V${yb + 4} q0,-4 4,-4 h${bw - 8} q4,0 4,4 V${ya - 2} Z" fill="var(--series-2)"/>` +
+       `<rect class="hit" x="${x - 4}" y="${T}" width="${bw + 8}" height="${H - B - T}"/></g>`;
+  if (i % 2 === 0 || i === D.weeks.length - 1) g += `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${i === D.weeks.length - 1 ? 'Esta' : 'S' + (i + 1)}</text>`;
+ });
+ svg.innerHTML = g;
+ svg.querySelectorAll('.col').forEach(c => { const [a, b] = D.weeks[c.dataset.i]; bindTip(c, `<b>${+c.dataset.i === D.weeks.length - 1 ? 'Esta semana' : 'Semana ' + (+c.dataset.i + 1)}</b>${a} entregues · ${b} em andamento`); });
+})();
+
+const maxE = Math.max(...D.editors.map(e => e[2]));
+document.getElementById('editors').innerHTML = '<tr><th>Editor</th><th>Projetos</th><th class="r">Tempo médio</th><th class="r">Retrabalho</th><th class="r">Falhas</th><th>Mais pega</th></tr>' +
+ D.editors.map(([n, c, p, t, r, f, prod]) => `<tr><td>${n} <span class="pill">${c}</span></td><td><span class="mini" style="width:${p / maxE * 56}px"></span>${p}</td><td class="r">${t}</td><td class="r ${parseInt(r) >= 12 ? 'bad' : ''}">${r}</td><td class="r ${f >= 4 ? 'bad' : ''}">${f}</td><td>${prod}</td></tr>`).join('');
+
+const maxS = Math.max(...D.steps.map(s => s[1])), steps = document.getElementById('steps');
+D.steps.forEach(([n, v]) => { steps.insertAdjacentHTML('beforeend', `<div>${n}</div><div class="bar"><i style="width:${v / maxS * 100}%"></i></div><div class="num">${v} min</div>`); bindTip(steps.children[steps.children.length - 2], `<b>${n}</b>${v} min em média por projeto`); });
+
+document.getElementById('best').innerHTML = '<tr><th>Recurso</th><th class="r">Usado em</th><th class="r">Tempo médio</th><th class="r">Diferença</th><th class="r">Retrabalho</th><th class="r">Diferença</th><th>Leitura</th></tr>' +
+ D.best.map(([n, u, t, dt, ct, r, dr, cr, txt]) => `<tr><td>${n}</td><td class="r">${u}</td><td class="r">${t}</td><td class="r ${ct}">${ct === 'good' ? '▼' : '▲'} ${dt.replace(/^[−+]/, '')}</td><td class="r">${r}</td><td class="r ${cr}">${cr === 'good' ? '▼' : '▲'} ${dr.replace(/^[−+]/, '')}</td><td class="note" style="font-size:13px;color:var(--mute)">${txt}</td></tr>`).join('');
+
+document.getElementById('clean').innerHTML = '<tr><th>Projeto</th><th>Editor</th><th class="r">Tempo</th><th>Recursos</th></tr>' +
+ D.clean.map(([p, e, t, r]) => `<tr><td>${p}</td><td>${e}</td><td class="r">${t}</td><td><span class="pill">${r}</span></td></tr>`).join('');
+
+document.getElementById('alerts').innerHTML = D.alerts.map(([k, i, t, s, a]) => `<li><span class="ico ${k}" aria-hidden="true">${i}</span><div><b>${t}</b><div class="note">${s}</div></div><button class="btn" style="padding:6px 10px">${a}</button></li>`).join('');
+
+const maxF = Math.max(...D.feedback.map(f => f[1])), fb = document.getElementById('feedback');
+D.feedback.forEach(([n, v]) => { fb.insertAdjacentHTML('beforeend', `<div>${n}</div><div class="bar"><i style="width:${v / maxF * 100}%"></i></div><div class="num">${v}</div>`); bindTip(fb.children[fb.children.length - 2], `<b>${n}</b>${v} feedbacks apontando esta etapa`); });
+document.getElementById('versions').innerHTML = '<tr><th>Versão do app</th><th class="r">Projetos</th><th class="r">Falhas por projeto</th></tr>' +
+ D.versions.map(([v, p, f]) => `<tr><td>${v}</td><td class="r">${p}</td><td class="r ${parseFloat(f.replace(',', '.')) >= 1.5 ? 'bad' : ''}">${f}</td></tr>`).join('');
+</script>
+</body>
+</html>
