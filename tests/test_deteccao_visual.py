@@ -26,10 +26,30 @@ def label(path, text, color):
 
 
 class PureTests(unittest.TestCase):
-    def test_windows_uses_one_visual_worker(self):
+    def test_windows_processes_follow_free_memory(self):
         from unittest.mock import patch
-        with patch.object(D.sys, 'platform', 'win32'), patch.object(D.os, 'cpu_count', return_value=32):
-            self.assertEqual(D.workers(), 1)
+        from plataforma import recursos_leitura as RL
+        from plataforma import acelerador_ocr as AC
+        with patch.object(RL.sys, 'platform', 'win32'), patch.object(RL.os, 'cpu_count', return_value=32), patch.object(AC, 'active', return_value=None):
+            with patch.object(RL, 'available_mb', return_value=3000):
+                self.assertEqual(D.workers(), 1)
+            with patch.object(RL, 'available_mb', return_value=16000):
+                self.assertEqual(RL.budget(60), (2, 8))
+            with patch.object(RL, 'available_mb', return_value=None):
+                self.assertEqual(D.workers(), 2)
+
+    def test_budget_uses_threads_and_keeps_a_core_in_background(self):
+        from unittest.mock import patch
+        from plataforma import recursos_leitura as RL
+        from plataforma import acelerador_ocr as AC
+        with patch.object(RL.sys, 'platform', 'linux'), patch.object(RL, 'available_mb', return_value=None), patch.object(AC, 'active', return_value=None):
+            with patch.object(RL.os, 'cpu_count', return_value=4):
+                self.assertEqual(RL.budget(10), (2, 2))
+                self.assertEqual(RL.budget(10, background=True), (1, 3))
+                self.assertEqual(RL.budget(1), (1, 4))
+            with patch.object(RL.os, 'cpu_count', return_value=1):
+                self.assertEqual(RL.budget(10, background=True), (1, 1))
+        self.assertEqual(RL.spread([1, 2, 3, 4, 5], 2), [[1, 3, 5], [2, 4]])
 
     def test_match_tolerates_split_boxes_and_misreads(self):
         score, text, _ = D.match([['GOLDEN', .9, .3, .2], ['NERVES', .9, .4, .2]], ['golden nerves'])

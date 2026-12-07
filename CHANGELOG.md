@@ -1,5 +1,14 @@
 # Notas de versão
 
+## 3.16.1
+
+- Busca do produto antigo na imagem mais rápida, com os mesmos resultados: a leitura usa todos os núcleos do processador (no Windows eram 1 processo e 1 thread), com prioridade baixa em segundo plano e o número de processos ajustado à memória livre. Num vídeo de teste de 3 min, a busca caiu de 552 s para 262 s com a configuração antiga do Windows.
+- A conferência dos rótulos e o acompanhamento da entrada e da saída das aparições se dividem entre processos. Os textos lidos em cada quadro são os mesmos da leitura em sequência.
+- A leitura da imagem começa enquanto o AssemblyAI transcreve, do meio do vídeo para o fim. A busca aproveita os minutos já lidos e mostra quantos foram adiantados.
+- O resumo da busca mostra o tempo de cada etapa.
+- Ajustes: opção de ler a imagem com a placa de vídeo (CoreML no Mac, DirectML no Windows). Só é ativada depois de uma verificação que compara textos, posições e tempo com o processador.
+- `tests/regressao_busca_visual.py` refaz a busca em projetos já revisados e confere se todas as aparições aprovadas pelos editores continuam encontradas.
+
 ## 3.16.0
 
 - Nova aparência: paleta, tipografia, botões, campos, abas, avisos e diálogos seguem um único sistema visual no painel e na Troca de potes.

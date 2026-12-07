@@ -192,6 +192,27 @@ routes['/ajustes']=async()=>{
  card.querySelector('button').onclick=async()=>{const b=card.querySelector('button');b.disabled=true;try{const value=Number(card.querySelector('input').value);if(!Number.isInteger(value)||value<0||value>3000)throw Error('Informe de 0 a 3000 ms.');await post('/api/ajustes',{margem_visual_ms:value});card.querySelector('[role=status]').textContent='Margem salva. Prepare os takes novamente e gere o XML.';}catch(e){card.querySelector('[role=status]').textContent=e.message;}finally{b.disabled=false;}};
 };
 
+const settingsBeforeOcrAccelerator=routes['/ajustes'];
+routes['/ajustes']=async()=>{
+ await settingsBeforeOcrAccelerator();const heading=document.querySelector('#view .page-h');if(location.hash!=='#/ajustes'||!heading)return;
+ let d=(await api('/api/ajustes')).acelerador_ocr;if(!d)return;
+ const card=document.createElement('section');card.className='card';card.id='ocr-accelerator';
+ const name={coreml:'CoreML, no Mac',dml:'DirectML, no Windows'}[d.tipo];
+ card.innerHTML=`<h2>Leitura da imagem com a placa de vídeo</h2><p>A busca do produto antigo na imagem usa todos os núcleos do processador, com prioridade baixa quando roda em segundo plano. ${name?`Neste computador ela também pode usar a placa de vídeo (${name}).`:'O uso da placa de vídeo está disponível só no Mac e no Windows.'}</p><p class="small mute">Ao ativar, o app lê os mesmos quadros de teste com o processador e com a placa de vídeo. A placa só passa a ser usada se ler o mesmo texto, nas mesmas posições, e mais rápido. Em qualquer falha, a leitura continua no processador.</p><p data-ocr-state></p><div class="row"><button class="btn pri" data-ocr-on>Verificar e ativar</button><button class="btn" data-ocr-off>Desativar</button></div><p role="status"></p>`;
+ const msg=card.querySelector('[role=status]');
+ function show(){
+  const v=d.verificacao;let text=d.ativo?'Ativa: a leitura usa a placa de vídeo.':'Desativada: a leitura usa o processador.';
+  if(v)text+=` Última verificação (${v.verificado_em||'—'}): processador ${Number(v.cpu_s||0).toFixed(2).replace('.',',')} s por quadro, placa de vídeo ${Number(v.acelerado_s||0).toFixed(2).replace('.',',')} s.`+(v.motivo?' '+v.motivo:'');
+  card.querySelector('[data-ocr-state]').textContent=text;card.querySelector('[data-ocr-off]').disabled=!d.ativo;
+ }
+ if(!d.tipo)card.querySelector('.row').hidden=true;else show();
+ heading.after(card);
+ async function set(on){card.querySelectorAll('button').forEach(b=>b.disabled=true);msg.textContent=on?'Verificando a leitura com a placa de vídeo… pode levar até um minuto.':'Desativando…';
+  try{d=(await post('/api/ajustes',{acelerador_ocr:on})).acelerador_ocr;msg.textContent=on?(d.ativo?'Placa de vídeo verificada e ativada para as próximas buscas.':'Mantida a leitura no processador.'):'Leitura no processador.';}
+  catch(e){msg.textContent=e.message;}finally{card.querySelectorAll('button').forEach(b=>b.disabled=false);show();}}
+ card.querySelector('[data-ocr-on]').onclick=()=>set(true);card.querySelector('[data-ocr-off]').onclick=()=>set(false);
+};
+
 const settingsBeforeNotifications = routes['/ajustes'];
 routes['/ajustes'] = async () => {
   await settingsBeforeNotifications();

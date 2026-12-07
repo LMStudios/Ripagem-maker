@@ -856,7 +856,11 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
     started_studio = studio_started or time.time()
     notification_start = time.monotonic()
     notification_status = 'erro'
+    pre_read = None
     try:
+        # A leitura da imagem não depende da transcrição: começa já, com prioridade baixa.
+        from plataforma import leitura_previa as PRE
+        pre_read = PRE.start(src, prod)
         set_state(jid, step="Extraindo somente o áudio da segunda metade…" if second_half else "Extraindo somente o áudio do arquivo inteiro…", pct=3)
         asr_src, selection = RECORTE.prepare(src, FFMPEG, PLATAFORMA.M.FFPROBE, second_half)
         set_state(jid, recorte_transcricao=selection)
@@ -927,7 +931,11 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
                           "text": u["text"], "file": f"SPEAKER_{u['speaker']}/{name}"})
 
         frases, resumo_f = None, None
+        if pre_read:
+            pre_read.stop()  # o vídeo precisa estar fechado para ser movido (Windows)
         shutil.move(str(src), str(out / f"_fonte{src.suffix}"))
+        if pre_read:
+            pre_read.adopt(out)
         if prod and prod.get("otimizacao"):
             frases=[]
             resumo_f="Otimização de preços e kits: informe os valores novos na etapa Falas. Menções ao produto não foram buscadas."
@@ -984,6 +992,8 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
     except Exception as e:  # noqa: BLE001
         set_state(jid, status="error", step=str(e), pct=100)
     finally:
+        if pre_read:
+            pre_read.discard()
         for f in (src, src.with_suffix(".work.wav"), src.with_suffix(".transcricao.mp3")):
             try:
                 f.unlink()
@@ -1050,7 +1060,8 @@ class H(BaseHTTPRequestHandler):
             from plataforma import credenciais
             return self.send(200,credenciais.status())
         if p.path == "/api/ajustes":
-            return self.send(200, STORAGE.status())
+            from plataforma import acelerador_ocr
+            return self.send(200, STORAGE.status() | {'acelerador_ocr': acelerador_ocr.status()})
         if p.path.startswith('/fatiador/visual-media/'):
             try:
                 from plataforma import visuais as VIS
@@ -1220,10 +1231,17 @@ class H(BaseHTTPRequestHandler):
                 return self.send(400,{'erro':'Não foi possível salvar. Cole somente a chave do AssemblyAI e confira a permissão de gravação da pasta do app.'})
         if p.path == "/api/ajustes":
             try:
+                busy=lambda:any(j.status in ('na_fila','executando') for j in PLATAFORMA.M.JOBS.values()) or any(j.get('status')=='running' for j in JOBS.values())
+                data=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))) or b'{}')
+                if 'acelerador_ocr' in data:
+                    # A verificação lê quadros de teste por alguns segundos: roda fora da trava das pastas.
+                    from plataforma import acelerador_ocr
+                    if not isinstance(data['acelerador_ocr'], bool):raise ValueError('Escolha válida para a placa de vídeo.')
+                    if busy():return self.send(409,{'erro':'Aguarde as tarefas em andamento terminarem antes de mudar a leitura da imagem.'})
+                    return self.send(200, STORAGE.status() | {'acelerador_ocr': acelerador_ocr.enable(data['acelerador_ocr'])})
                 with STORAGE.LOCK:
-                    if any(j.status in ('na_fila','executando') for j in PLATAFORMA.M.JOBS.values()) or any(j.get('status')=='running' for j in JOBS.values()):
+                    if busy():
                         return self.send(409,{'erro':'Aguarde as tarefas em andamento terminarem antes de mudar a pasta.'})
-                    data=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))) or b'{}')
                     result=STORAGE.save_margin(data['margem_fala_ms']) if 'margem_fala_ms' in data else STORAGE.save_visual_margin(data['margem_visual_ms']) if 'margem_visual_ms' in data else STORAGE.save(data.get('pasta_principal',''))
                     PLATAFORMA.M.OUT_DIR=STORAGE.current('montagens');PLATAFORMA.M.VID_DIR=STORAGE.current('videos')
                     return self.send(200,result)

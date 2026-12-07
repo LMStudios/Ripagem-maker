@@ -5,12 +5,7 @@ recortes são dirigidos ao produto procurado. Nenhum resultado aprova um take.
 """
 import json
 import math
-import os
 import re
-import subprocess
-import sys
-import threading
-import time
 from pathlib import Path
 
 VERSION = 'refino-visual-2'
@@ -124,7 +119,7 @@ def reference_candidates(samples, wanted, start, end, match):
     return spread(chosen, MAX_REFERENCES)
 
 def run(job, out, samples, changes, wanted, start, end, info, match, group, source_key):
-    from . import deteccao_visual as D, trocas as T, ml_core as M
+    from . import acelerador_ocr as AC, deteccao_visual as D, trocas as T, ml_core as M, recursos_leitura as RL
     refs = reference_candidates(samples, wanted, start, end, match)
     points, skipped = targets(samples, changes, wanted, start, end, match, group, refs)
     key = T.digest([VERSION, source_key, wanted, refs])
@@ -140,42 +135,43 @@ def run(job, out, samples, changes, wanted, start, end, info, match, group, sour
         except (ValueError, TypeError, KeyError, OSError): pass
     if not points:
         return [], {'quadros': 0, 'pendentes': skipped, 'reaproveitado': False}
-    request = directory / 'pedido.json'
-    T.write(request, {'pontos': points, 'nomes': wanted, 'referencias': refs})
     width, height = image_size(info, 1440)
-    command = [M.PY, str(M.BASE / 'ocr_worker.py'), str(T.source(out)), str(directory), '--ffmpeg', M.FFMPEG,
-               '--unidades', '0', '--largura', str(width), '--altura', str(height), '--threads', '1' if sys.platform == 'win32' else '2', '--refinar', str(request)]
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    if getattr(job,'params',{}).get('automatico') and hasattr(os,'setpriority'):
-        try: os.setpriority(os.PRIO_PROCESS,proc.pid,10)
-        except OSError: pass
-    errors, completed = [], []
-    def read_progress():
-        for line in proc.stdout:
-            if line.startswith('REFINO '): completed.append(line)
-    def read_errors():
-        for line in proc.stderr:
-            errors.append(line)
-            if len(errors) > 40: del errors[0]
-    threads = [threading.Thread(target=fn, daemon=True) for fn in (read_progress, read_errors)]
-    for thread in threads: thread.start()
+    background = D.background_job(job)
+    stored = lambda t: directory / f'quadro_{t:010.3f}.json'
+    pending = [t for t in points if not stored(t).exists()]
+    count, threads = RL.budget(len(pending), background)
+    requests = []
+
+    def command(chunk, threads):
+        request = directory / f'pedido_{D.uuid_hex()}.json'
+        T.write(request, {'pontos': chunk, 'nomes': wanted, 'referencias': refs})
+        requests.append(request)
+        return [M.PY, str(M.BASE / 'ocr_worker.py'), str(T.source(out)), str(directory), '--ffmpeg', M.FFMPEG,
+                '--unidades', '0', '--largura', str(width), '--altura', str(height), '--threads', str(threads), '--refinar', str(request), *AC.args()]
+    label, phase = 'Conferindo rótulos e bordas dos takes', 'Conferindo rótulos e bordas'
     try:
-        while proc.poll() is None:
-            if job.cancel: raise M.Cancelled()
-            job.pct = .86 + .08 * min(1, len(completed) / len(points))
-            job.step = f'Conferindo rótulos e bordas dos takes · {len(completed)} de {len(points)} quadros'
-            job.progress = {'tipo':'deteccao','fase':'Conferindo rótulos e bordas','processadas':len(completed),'total':len(points),'indeterminado':False}
-            time.sleep(.2)
-        for thread in threads: thread.join(timeout=3)
-        if proc.returncode: raise RuntimeError(M.process_error(''.join(errors), proc.returncode))
-        raw = directory / 'resultado.json'
-        data = json.loads(raw.read_text())
-        if len(data['leituras']) != len(points): raise ValueError('A conferência visual ficou incompleta. Refazer busca retoma o trabalho já lido.')
-        data['estatisticas'] = {'quadros':len(points),'pendentes':skipped,'reaproveitado':False}
+        if pending:
+            # As referências do rótulo valem para todos os quadros: são lidas uma vez, antes da divisão.
+            anchors = [t for t in refs if not stored(t).exists()]
+            if anchors and count > 1:
+                solo = RL.budget(1, background)[1]
+                RL.run_many(job, [command(anchors, solo)], len(points), 'REFINO ', label, phase, (.86, .08 * len(anchors) / len(points)), background, unit=' quadros')
+            rest = [t for t in pending if not stored(t).exists()]
+            done = len(points) - len(rest)
+            if rest:
+                count, threads = RL.budget(len(rest), background)
+                RL.run_many(job, [command(chunk, threads) for chunk in RL.spread(rest, count)], len(rest), 'REFINO ', label, phase,
+                            (.86 + .08 * done / len(points), .08 * len(rest) / len(points)), background, unit=' quadros')
+        readings = []
+        for t in points:
+            try:
+                readings.append([t, json.loads(stored(t).read_text())])
+            except (OSError, ValueError):
+                raise ValueError('A conferência visual ficou incompleta. Refazer busca retoma o trabalho já lido.') from None
+        data = {'leituras': readings, 'estatisticas': {'quadros': len(points), 'pendentes': skipped, 'reaproveitado': not pending}}
         T.write(cache, data)
         return data['leituras'], data['estatisticas']
     finally:
-        if proc.poll() is None: proc.kill(); proc.wait()
-        for thread in threads: thread.join(timeout=3)
-        for stream in (proc.stdout, proc.stderr): stream.close()
+        for request in requests:
+            request.unlink(missing_ok=True)
+            (directory / f'resultado_{request.stem}.json').unlink(missing_ok=True)
