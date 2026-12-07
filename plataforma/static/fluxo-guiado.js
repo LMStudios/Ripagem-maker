@@ -18,9 +18,9 @@
   const setup = start.closest('.card');
   const name = byId('projeto-nome');
   const destination = byId('novo');
-  const projectChoices = { usage: '', prices: '', fields: {} };
-  const formFields = ['from', 'to', 'route', 'usage-new', 'description'];
-  const formDefaults = {from:'', to:'', route:'oral', 'usage-new':'', description:''};
+  const projectChoices = { usage: '', prices: '', videoForm: '', fields: {} };
+  const formFields = ['from', 'to', 'route', 'usage-new', 'description', 'advantages', 'rival'];
+  const formDefaults = {from:'', to:'', route:'oral', 'usage-new':'', description:'', advantages:'', rival:''};
   let entryMode = query.has('trabalho') || query.get('inicio') === 'continuar' ? 'resume' : query.get('inicio') === 'novo' ? 'new' : 'home';
   let pendingNew = false;
   let guidedWork = '';
@@ -160,7 +160,9 @@
 
   const prep = block('section', 'card guide-prep', `
     <h3>Enquanto a transcrição acontece</h3><p class="meta">Indique o que também precisa mudar. Você pode ajustar suas escolhas em Falas.</p>
-    <fieldset data-choice="usage"><legend>Precisa mudar a forma ou o modo de uso?</legend>
+    <label class="guide-video-form">Forma do produto neste vídeo<select id="guide-video-form"><option value="">Não sei · o app identifica pela transcrição</option></select></label>
+    <p class="meta">Com a forma definida, o app confere que a VSL nunca fala mal da forma do produto e alinha as trocas com ela.</p>
+    <fieldset data-choice="usage"><legend>O produto novo tem outra forma ou outro modo de uso?</legend>
       <button type="button" class="ghost" value="yes">Sim</button><button type="button" class="ghost" value="no">Não</button>
       <div class="guide-form-fields" hidden></div>
     </fieldset>
@@ -176,6 +178,16 @@
   byId('wizard-title-2').textContent = 'Transcrição em andamento';
   byId('wizard-title-2').nextElementSibling.hidden = true;
 
+  const videoForm = byId('guide-video-form');
+  for (const option of byId('form-from').options) videoForm.append(new Option(option.text, option.value));
+  videoForm.addEventListener('change', () => {
+    projectChoices.videoForm = videoForm.value;
+    if (videoForm.value && !projectChoices.fields.from) {
+      projectChoices.fields.from = videoForm.value;
+      byId('guide-form-from').value = videoForm.value;
+    }
+    persist();
+  });
   for (const field of formFields) {
     const original = byId('form-' + field);
     const copy = original.cloneNode(true);
@@ -183,7 +195,8 @@
     if (field === 'from' || field === 'to') copy.prepend(new Option('Selecione a forma', ''));
     const label = block('label', '', '');
     label.textContent = {
-      from:'Forma original', to:'Nova forma', route:'Via de uso', 'usage-new':'Instrução de uso confirmada', description:'Descrição confirmada'
+      from:'Forma original', to:'Nova forma', route:'Via de uso', 'usage-new':'Instrução de uso confirmada', description:'Descrição confirmada',
+      advantages:'Vantagens confirmadas da forma nova · uma por linha', rival:'Forma criticada no lugar da nova'
     }[field];
     label.append(copy);
     prep.querySelector('.guide-form-fields').append(label);
@@ -212,6 +225,7 @@
       input.value = projectChoices.fields[field] ?? formDefaults[field];
       projectChoices.fields[field] = input.value;
     }
+    videoForm.value = projectChoices.videoForm || '';
     routes();
     const priceOnly = window.RipagemOptimization?.pending() || U.plan?.somente_valores;
     prep.querySelector('[data-choice="usage"]').hidden = !!priceOnly;
@@ -255,7 +269,7 @@
     if (!name.value.trim()) {
       name.value = suggested || file.name.replace(/\.[^.]+$/, '').slice(0, 80);
     }
-    if (!pendingNew) Object.assign(projectChoices, {usage:'', prices:'', fields:{}});
+    if (!pendingNew) Object.assign(projectChoices, {usage:'', prices:'', videoForm:'', fields:{}});
     pendingUpload = {};
     choiceUI();
     transcriptionConfirmed = true;
@@ -368,6 +382,22 @@
     review.querySelector('[data-review="prices"]').hidden = projectChoices.prices !== 'yes' || !!U.plan?.somente_valores;
   }
 
+  async function productForm() {
+    // A forma escolhida no início é conferida com a transcrição; o alerta aparece antes da revisão.
+    const config = projectChoices.fields, changed = projectChoices.usage === 'yes' && config.from && config.to && config.from !== config.to;
+    const original = changed ? config.from : projectChoices.videoForm;
+    try {
+      const state = original ? await U.call('forma-video', {original, novo:changed ? config.to : original}) : await U.call('forma-video-estado');
+      const found = state.detectado;
+      const parts = [];
+      if (state.alerta) parts.push(state.alerta);
+      else if (!original && found?.forma) parts.push('Forma identificada na transcrição: ' + (byId('form-from').querySelector(`option[value="${found.forma}"]`)?.text || found.forma) + '. Confirme em Configurar adaptação.');
+      if (state.aviso_criticas) parts.push(state.aviso_criticas);
+      if (parts.length) notice.textContent = (notice.textContent ? notice.textContent + ' ' : '') + parts.join(' ');
+    } catch (error) {
+      if (!/desconhecida/.test(error.message)) notice.textContent = 'Não foi possível conferir a forma do produto. ' + error.message;
+    }
+  }
   async function applyChoices() {
     if (applying || !guidedWork || !U.plan || U.busy || U.plan.somente_valores) return;
     const key = projectKey(guidedWork), state = read(key);
@@ -385,7 +415,8 @@
           if (await U.flushDraft() === false || U.hasDraft()) throw Error('Salve as edições antes de aplicar o modo de uso.');
           const plan = await U.call('forma', {forma:{
             ativo:true, origem:config.from, destino:config.to, via_uso:config.route,
-            uso_novo:config['usage-new'] || '', descricao_nova:config.description || ''
+            uso_novo:config['usage-new'] || '', descricao_nova:config.description || '',
+            vantagens:(config.advantages || '').split('\n').map(v => v.trim()).filter(Boolean), rival:config.rival || ''
           }});
           if (key !== projectKey(folder)) return;
           if (U.hasDraft()) {
@@ -396,6 +427,7 @@
           notice.textContent = 'Modo de uso aplicado. Confira as sugestões antes de aprovar.';
         }
       }
+      await productForm();
       if (projectChoices.prices === 'yes') {
         if (extras) extras.open = true;
         if (offerPanel) offerPanel.open = true;
@@ -439,7 +471,7 @@
       localStorage.setItem(key, JSON.stringify({choices:projectChoices, newProject:true}));
       sessionStorage.removeItem(uploadKey);
     } else {
-      Object.assign(projectChoices, {usage:'', prices:'', fields:{}}, read(key).choices || {});
+      Object.assign(projectChoices, {usage:'', prices:'', videoForm:'', fields:{}}, read(key).choices || {});
       resumeWork = folder;
     }
     renderReview();
