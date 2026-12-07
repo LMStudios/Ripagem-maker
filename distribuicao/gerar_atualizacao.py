@@ -5,6 +5,8 @@ ROOT=Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location('pack',ROOT/'distribuicao/empacotar.py');P=importlib.util.module_from_spec(spec);spec.loader.exec_module(P)
 def build():
  version=(ROOT/'VERSION').read_text().strip()
+ spec2=importlib.util.spec_from_file_location('modulos_motor',ROOT/'distribuicao/modulos_motor.py');MM=importlib.util.module_from_spec(spec2);spec2.loader.exec_module(MM)
+ MM.ensure_mac_engine_has_modules()  # a atualização não refaz o motor: um import novo sem suporte quebraria no Mac
  files={p.relative_to(ROOT).as_posix():p.read_bytes() for p in P.files()}
  for name in ('iniciar.py','requirements.txt'):files[name]=(ROOT/'distribuicao'/name).read_bytes()
  for name in ('desktop_boot.py','desktop_win.py','prepare_windows.py'):files[name]=(ROOT/'distribuicao/windows'/name).read_bytes()

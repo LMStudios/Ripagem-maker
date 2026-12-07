@@ -105,8 +105,20 @@ def step_label(value):
     return next((label for label in _SAFE_STEPS if str(value).startswith(label)), 'Processamento')
 
 
+# Paradas de propósito: o app interrompe e mostra ao editor o que falta (material, seleção, revisão).
+# Não são defeitos; no relatório ficam separadas das falhas.
+EDITOR_STOPS = (
+    'há menções sem takes suficientes', 'escolha uma pasta existente com os materiais', 'escolha a pasta dos takes',
+    'selecione as falas', 'identifique as menções', 'não está mais selecionada', 'as pendências mudaram',
+    'os takes mudaram', 'sem substituição concluída', 'prepare os vídeos do plano visual', 'não localizei a primeira menção',
+    'a pasta não contém imagens ou vídeos', 'associe os materiais',
+)
+
+
 def error_category(error):
     text = str(error).casefold()
+    if any(stop in text for stop in EDITOR_STOPS):
+        return 'pendencia_do_editor'
     checks = (
         ('permissao', ('acesso negado', 'permission', 'winerror 5', 'winerror 32')),
         ('espaco_em_disco', ('espaço em disco', 'no space')),
@@ -233,6 +245,7 @@ def job_finished(job):
             'espera_s': round(max(0.0, (job.started or end) - job.created), 2),
             'duracao_s': round(max(0.0, end - (job.started or end)), 2),
             'erro': error_category(job.error) if job.error else None,
+            'parada_esperada': bool(job.error) and error_category(job.error) == 'pendencia_do_editor',
             'erro_resumo': error_summary(job.error) if job.error else None,
             'excecao': (getattr(job, '_telemetria_falha', None) or (None,))[0],
             'excecao_resumo': error_summary((getattr(job, '_telemetria_falha', None) or (None, None))[1]),

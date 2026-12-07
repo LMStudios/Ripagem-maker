@@ -11,7 +11,7 @@ from pathlib import Path
 import requests
 
 from . import formas as F, ml_core as M, trocas as T
-from .gemini_config import MODEL, BASE_URL, unavailable
+from .gemini_config import MODEL, BASE_URL, unavailable, post as gemini_post
 from .mencoes import transcript_words
 
 DISMISSED = 'trocas/uso_descartados.json'
@@ -250,7 +250,7 @@ def _request(batch, plan, form, key):
                'generationConfig': {'temperature': 0.1, 'maxOutputTokens': 8192, 'responseMimeType': 'application/json',
                                     'responseSchema': SCHEMA}}
     try:
-        r = requests.post(BASE_URL + MODEL + ':generateContent', headers={'x-goog-api-key': key}, json=payload, timeout=(5, 90))
+        r = gemini_post(BASE_URL + MODEL + ':generateContent', key, payload, (5, 90))
     except requests.RequestException:
         raise ValueError('Não foi possível conectar ao Gemini. Confira a internet e tente novamente. O que já foi analisado ficou salvo.') from None
     if r.status_code == 404:
@@ -260,7 +260,7 @@ def _request(batch, plan, form, key):
     if r.status_code in (400, 401, 403):
         raise ValueError('O Gemini recusou a solicitação. Confira a chave e as permissões em Ajustes.')
     if not r.ok:
-        raise ValueError('Gemini indisponível (HTTP ' + str(r.status_code) + '). Tente novamente mais tarde.')
+        raise ValueError('Gemini indisponível (HTTP ' + str(r.status_code) + ') mesmo depois de 3 tentativas. Tente novamente em alguns minutos; o que já foi analisado ficou salvo.')
     try:
         candidate = r.json()['candidates'][0]
         if candidate.get('finishReason') != 'STOP':

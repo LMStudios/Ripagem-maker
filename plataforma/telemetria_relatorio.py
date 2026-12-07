@@ -66,6 +66,7 @@ def aggregate(events, names=None, *, source='local'):
     rage = Counter()
     js_errors = Counter()
     task_errors = Counter()
+    editor_stops = Counter()  # paradas de propósito (falta material, seleção mudou): não são defeitos
     warnings = Counter()
     stage_time = defaultdict(lambda: {'ativo': [], 'ocioso': [], 'visitas': 0, 'voltas': 0})
     machines = {}
@@ -138,8 +139,14 @@ def aggregate(events, names=None, *, source='local'):
             for step in data.get('passos') or []:
                 if isinstance(step, dict) and step.get('passo'):
                     steps[(name, step['passo'])].append({'s': step.get('segundos'), 'sistema': e.get('sistema')})
-            if data.get('estado') == 'erro':
-                task_errors[(TASK_NAMES.get(name, name), data.get('erro') or 'sem mensagem')] += 1
+            stop = data.get('estado') == 'erro' and (data.get('parada_esperada') or data.get('erro') == 'pendencia_do_editor')
+            if stop:
+                editor_stops[(TASK_NAMES.get(name, name), data.get('erro_resumo') or 'pendência do editor')] += 1
+            elif data.get('estado') == 'erro':
+                key = data.get('erro') or 'sem mensagem'
+                if data.get('onde'):
+                    key += ' · ' + str(data['onde'])
+                task_errors[(TASK_NAMES.get(name, name), key)] += 1
                 ed['erros'] += 1
             if p is not None:
                 p['tarefas'].append(dict(row, tipo=name))
@@ -147,14 +154,17 @@ def aggregate(events, names=None, *, source='local'):
                 if data.get('audio_s'):
                     p['audio_s'] = data['audio_s']
                 p['retrabalho'][name] += 1
-                if data.get('estado') == 'erro':
+                if data.get('estado') == 'erro' and not stop:
                     p['erros'] += 1
         elif kind == 'fase':
             phases[(e.get('etapa'), data.get('fase'))].append({'s': data.get('segundos'), 'sistema': e.get('sistema'),
                                                                'minutos_video': data.get('minutos_video'), 'processos': data.get('processos'),
                                                                'editor': editor})
         elif kind == 'erro_js':
-            js_errors[(data.get('mensagem') or '?', data.get('arquivo') or '')] += 1
+            where = data.get('arquivo') or ''
+            if where and data.get('linha'):
+                where += ':' + str(data['linha'])
+            js_errors[((data.get('mensagem') or '?') + (' · ' + data['texto'] if data.get('texto') else ''), where)] += 1
             ed['erros'] += 1
             if p is not None:
                 p['erros'] += 1
@@ -251,6 +261,7 @@ def aggregate(events, names=None, *, source='local'):
         'desativados': [{'texto': k[0], 'alvo': k[1], 'vezes': v} for k, v in disabled_clicks.most_common(20)],
         'etapas': stages, 'equipe': team, 'maquinas': list(machines.values()),
         'erros_tarefas': [{'tarefa': k[0], 'mensagem': k[1], 'vezes': v} for k, v in task_errors.most_common(25)],
+        'paradas_do_editor': [{'tarefa': k[0], 'mensagem': k[1], 'vezes': v} for k, v in editor_stops.most_common(25)],
         'erros_interface': [{'mensagem': k[0], 'arquivo': k[1], 'vezes': v} for k, v in js_errors.most_common(25)],
         'avisos': [{'tipo': k[0], 'rota': k[1], 'vezes': v} for k, v in warnings.most_common(25)],
     }
@@ -450,6 +461,8 @@ def render(r):
 
     parts.append('<section id="erros"><h2>Erros e avisos</h2><h3>Erros em tarefas</h3>'
                  + _table(['Tarefa', 'Mensagem', 'Vezes'], [[_e(x['tarefa']), _e(x['mensagem']), _e(x['vezes'])] for x in r['erros_tarefas']])
+                 + '<h3>Paradas para o editor resolver</h3><p>Falta de material, seleção que mudou ou revisão pendente. O app parou de propósito; não é defeito.</p>'
+                 + _table(['Tarefa', 'Motivo', 'Vezes'], [[_e(x['tarefa']), _e(x['mensagem']), _e(x['vezes'])] for x in r.get('paradas_do_editor', [])])
                  + '<h3>Erros na interface</h3>' + _table(['Mensagem', 'Arquivo', 'Vezes'], [[_e(x['mensagem']), _e(x['arquivo']), _e(x['vezes'])] for x in r['erros_interface']])
                  + '<h3>Chamadas lentas ou sem resposta</h3>' + _table(['Tipo', 'Rota', 'Vezes'], [[_e(x['tipo']), f'<code>{_e(x["rota"])}</code>', _e(x['vezes'])] for x in r['avisos']])
                  + '</section>')

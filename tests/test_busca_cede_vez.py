@@ -70,9 +70,16 @@ class FailureDetailTests(unittest.TestCase):
         self.assertNotIn('/Users', text)
 
     def test_more_specific_categories(self):
-        self.assertEqual(telemetria.error_category('Escolha uma pasta existente com os materiais dos potes.'), 'arquivo_ausente')
+        self.assertEqual(telemetria.error_category('[Errno 2] No such file or directory'), 'arquivo_ausente')
         self.assertEqual(telemetria.error_category('Resposta inválida do Gemini'), 'resposta_invalida')
         self.assertEqual(telemetria.error_category('401 Unauthorized'), 'chave_api')
+
+    def test_intentional_stops_are_not_defects(self):
+        for text in ('Há menções sem takes suficientes: Não há vídeo disponível para o kit 2. Associe os materiais ao kit correto.',
+                     'Escolha uma pasta existente com os materiais dos potes.',
+                     'Uma janela pendente não está mais selecionada.'):
+            self.assertEqual(telemetria.error_category(text), 'pendencia_do_editor')
+        self.assertEqual(telemetria.error_category('Gemini indisponível (HTTP 503)'), 'erro_de_processamento')
 
     def test_exception_location_is_recorded_without_path(self):
         try:

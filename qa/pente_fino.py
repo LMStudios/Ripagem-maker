@@ -15,6 +15,7 @@ Verificações estáticas
   8. ids-orfaos         ids buscados no JS (getElementById / $('#id')) que não existem em lugar nenhum
   9. segredos-em-jobs   chave de API passada como parâmetro de job (seria gravada em disco)
  10. dados-sem-escape   innerHTML montado com ${...} de dados do servidor sem esc() (aviso)
+ 12. motor-modulos      todo módulo importado pelo código existe no motor congelado do Mac (só no Mac)
 
 Verificação dinâmica (--telas)
  11. telas              cada rota do painel e cada etapa do fluxo: erros de JS, console e respostas 5xx/404
@@ -350,6 +351,23 @@ def _check_screens(demo):
                 break
 
 
+def check_engine_modules():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('modulos_motor', ROOT / 'distribuicao/modulos_motor.py')
+    mm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mm)
+    try:
+        missing = mm.missing_in_mac_engine()
+    except Exception as e:  # noqa: BLE001
+        report('AVISO', 'motor-modulos', 'electron/engine', f'não foi possível consultar o motor: {e}')
+        return
+    if missing is None:
+        report('INFO', 'motor-modulos', '-', 'sem motor do Mac congelado nesta máquina; verificação pulada.')
+        return
+    for name, error, files in missing:
+        report('ERRO', 'motor-modulos', ', '.join(files), f'o motor do Mac não importa {name} ({error}); a atualização online quebraria no Mac')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--telas', action='store_true', help='abre as telas no navegador (Playwright) e coleta erros')
@@ -364,6 +382,7 @@ def main(argv=None):
     check_ids()
     check_secrets()
     check_escape()
+    check_engine_modules()
     if args.telas:
         check_screens()
     if args.json:

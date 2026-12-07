@@ -1,6 +1,9 @@
 # Notas de versão
 
 ## 3.23.1
+- Quando o Gemini está sobrecarregado (HTTP 503), o app tenta de novo sozinho até 3 vezes antes de avisar. Antes, essas falhas passageiras interrompiam a adaptação do modo de uso.
+- A atualização online passa a conferir se o motor do Mac tem todos os módulos que o código usa. Isso evita falhas como a de Preparar áudio e espaço na timeline, que parou 9 vezes seguidas por falta de um módulo. Os próximos instaladores incluem esses módulos.
+- O relatório de uso separa as paradas para o editor resolver, como falta de vídeo de um kit ou uma seleção que mudou, das falhas de verdade.
 - Continuar ripagem e Iniciar otimização não geram mais erro ao abrir. Na otimização, o botão mostra Buscar preços na segunda metade, e o modo automático e os campos avançados ficam ocultos, como previsto.
 - Conferir speakers ganhou seleção em lote. Marque as frases (Shift+clique marca uma sequência) e confirme como estão ou troque todas para um speaker, inclusive um speaker novo.
 - Quando a busca do produto na imagem é pedida, a leitura em segundo plano do mesmo projeto é interrompida e a busca começa na hora. Os minutos já lidos são reaproveitados. Antes, a busca podia esperar até 12 minutos na fila.
