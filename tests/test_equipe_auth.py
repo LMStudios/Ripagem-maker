@@ -224,9 +224,43 @@ class TeamAuthTests(unittest.TestCase):
 
     def test_reports_read_uses_active_session_and_filters_returned_fields(self):
         self.signin()
-        remote_row = {'projeto_id': BRUNO, 'usuario': ALICE, 'versao_app': '3.11.1', 'html': 'não é métrica'}
+        remote_row = {'projeto_id': BRUNO, 'usuario': ALICE, 'versao_app': '3.11.1', 'html': 'não é métrica',
+                      'etapa': 'entregue', 'entregue_em': '2026-03-05T12:00:00+00:00', 'recursos': {'automatico': 1}}
         self.http.side_effect = [response(200, USER), response(200, [PROFILE]), response(200, [remote_row])]
         result = self.auth.get_reports(limit=1, offset=2)
         self.assertEqual(result['proximo_offset'], 3)
         self.assertEqual(result['relatorios'], [{k: v for k, v in remote_row.items() if k != 'html'}])
-        self.assertEqual(self.http.call_args.kwargs['params']['order'], 'atualizado_em.desc,projeto_id.asc')
+        self.assertEqual(self.http.call_args.kwargs['params']['order'], 'criado_em.desc,projeto_id.asc')
+        self.assertIn('recursos', self.http.call_args.kwargs['params']['select'].split(','))
+
+
+class ReportPayloadTests(unittest.TestCase):
+    VALID = {'produto_original': 'Golden Brain', 'produto_novo': 'Neuro Max', 'forma_origem': 'capsule',
+             'forma_destino': 'patch', 'etapa': 'takes', 'iniciado_em': '2026-03-04T10:20:30-03:00',
+             'entregue_em': '2026-03-05T12:00:00+00:00', 'duracao_video_ms': 2592000000,
+             'recursos': {'automatico': 1, 'clonagem': 0, 'gemini_forma': 0, 'gemini_uso': 1, 'troca_forma': 1}}
+
+    def test_project_columns_are_sent_when_valid_and_omitted_when_unknown(self):
+        payload = auth._report_payload(dict(self.VALID), BRUNO)
+        self.assertEqual({key: payload[key] for key in self.VALID}, self.VALID)
+        legacy = auth._report_payload({}, BRUNO)
+        self.assertFalse(set(self.VALID) & legacy.keys())
+        nulls = auth._report_payload({key: None for key in self.VALID if key != 'recursos'}, BRUNO)
+        self.assertIsNone(nulls['produto_original'])
+        for key in self.VALID:
+            self.assertIn(key, auth.REPORT_FIELDS)
+
+    def test_project_columns_follow_the_database_rules(self):
+        invalid = [
+            ('produto_original', ''), ('produto_original', 'x' * 121), ('produto_original', ' Golden'),
+            ('produto_novo', 'Neuro\nMax'), ('produto_novo', 7), ('forma_origem', 'Capsule'),
+            ('forma_destino', 'patch-1'), ('forma_destino', 'a' * 31), ('etapa', 'voz'),
+            ('iniciado_em', '2026-03-04T10:20:30'), ('entregue_em', 'ontem'), ('duracao_video_ms', -1),
+            ('duracao_video_ms', 2592000001), ('duracao_video_ms', 1.5), ('duracao_video_ms', True),
+            ('recursos', {'lote_audios': 1}), ('recursos', {'automatico': 2}), ('recursos', {'automatico': True}),
+            ('recursos', None), ('recursos', []),
+        ]
+        for key, value in invalid:
+            with self.subTest(key=key, value=value), self.assertRaises(auth.AuthError):
+                auth._report_payload({key: value}, BRUNO)
+        self.assertEqual(auth._report_payload({'produto_novo': 'x' * 120}, BRUNO)['produto_novo'], 'x' * 120)

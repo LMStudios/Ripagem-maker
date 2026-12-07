@@ -76,6 +76,7 @@ def handle(handler, method, path):
                 result = auth.login(data.get('email'), data.get('senha'))
                 from . import relatorio_ripagem
                 relatorio_ripagem.schedule_sync(result['perfil']['id'])
+                _backfill(result.get('perfil'))
             elif path == '/api/equipe/sair':
                 result = auth.logout()
             elif path == '/api/equipe/recuperar':
@@ -89,6 +90,7 @@ def handle(handler, method, path):
                 if profile:
                     from . import relatorio_ripagem
                     relatorio_ripagem.schedule_sync(profile['id'])
+                    _backfill(profile)
                 result = {'ok': True}
             elif path == '/api/equipe/fechar':
                 auth.close_session()
@@ -120,12 +122,25 @@ def handle(handler, method, path):
     return True
 
 
+def _backfill(profile):
+    # Reenvio único dos projetos locais deste perfil; roda em thread e nunca atrapalha o login.
+    try:
+        from . import relatorio_ripagem
+        relatorio_ripagem.backfill(profile)
+    except Exception:
+        pass
+
+
 def project_created(out, profile, applied):
     if not profile:
         return
-    from . import projetos
+    from . import projetos, relatorio_ripagem
     metadata = projetos.write_meta(out, projeto_id=str(uuid.uuid4()), criado_por=profile['id'])
     auth.record_event('projeto_criado', perfil=profile, projeto_id=metadata['projeto_id'], codigo_aplicado=applied)
+    try:
+        relatorio_ripagem.progress(out, profile)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
 
 
 def xml_saved(out, profile, result, applied):

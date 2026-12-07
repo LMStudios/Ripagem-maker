@@ -10,6 +10,7 @@ import platform
 import re
 from threading import RLock
 import time
+import unicodedata
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -24,13 +25,19 @@ INTERVALO_ATIVIDADE_S = 60
 TIMEOUT = (3, 5)
 REPORT_FIELDS = ('projeto_id', 'tempo_ripagem_ms', 'espera_ms', 'retrabalho_ms', 'fora_app_ms',
                  'xml_revisao', 'pendencias_visuais', 'tentativas', 'falhas', 'medicao_completa', 'versao_app',
-                 'sistema', 'etapas_ms', 'feedback_etapa', 'visuais', 'revisao')
+                 'sistema', 'etapas_ms', 'feedback_etapa', 'visuais', 'revisao',
+                 'produto_original', 'produto_novo', 'forma_origem', 'forma_destino', 'etapa',
+                 'iniciado_em', 'entregue_em', 'duracao_video_ms', 'recursos')
 REPORT_TIMES = ('tempo_ripagem_ms', 'espera_ms', 'retrabalho_ms', 'fora_app_ms')
 REPORT_STEPS = frozenset(('transcricao', 'voz', 'busca_visual', 'takes', 'exportacao'))
 MAX_TIME_MS = 30 * 24 * 60 * 60 * 1000
 REPORT_COUNT_MAX = 100000
 REPORT_REVISION_MAX = 9007199254740991
 VISUAL_COUNTS = frozenset(('sugeridas', 'aprovadas', 'descartadas', 'manuais', 'marcadas'))
+# Colunas de acompanhamento do projeto (contrato com public.relatorios_ripagem). Todas opcionais.
+PROJECT_STAGES = frozenset(('transcricao', 'falas', 'takes', 'entrega', 'entregue'))
+PROJECT_FEATURES = frozenset(('automatico', 'clonagem', 'gemini_forma', 'gemini_uso', 'troca_forma'))
+VIDEO_MAX_MS = 2592000000
 
 
 class AuthError(ValueError):
@@ -199,6 +206,58 @@ def _report_ids(row):
         raise AuthError('O relatório precisa de um projeto e um editor identificados.') from None
 
 
+def _product_name(value):
+    # Mesma regra do banco: 1..120 caracteres, sem controle e igual ao btrim (que remove só espaços).
+    return (isinstance(value, str) and 1 <= len(value) <= 120 and value == value.strip(' ')
+            and not any(unicodedata.category(char) == 'Cc' for char in value))
+
+
+def _timestamp_value(value):
+    if not isinstance(value, str) or len(value) > 40:
+        return False
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return moment.tzinfo is not None and 2000 <= moment.year <= 2100
+
+
+def _project_payload(row, payload):
+    # Só envia as colunas que o app conhece; ausentes ficam com o valor do banco.
+    for key in ('produto_original', 'produto_novo'):
+        if key in row:
+            value = row[key]
+            if value is not None and not _product_name(value):
+                raise AuthError('Nome de produto inválido no relatório.')
+            payload[key] = value
+    for key in ('forma_origem', 'forma_destino'):
+        if key in row:
+            value = row[key]
+            if value is not None and (not isinstance(value, str) or not re.fullmatch(r'[a-z_]{1,30}', value)):
+                raise AuthError('Forma do produto inválida no relatório.')
+            payload[key] = value
+    if 'etapa' in row:
+        if row['etapa'] is not None and (not isinstance(row['etapa'], str) or row['etapa'] not in PROJECT_STAGES):
+            raise AuthError('Etapa do projeto inválida no relatório.')
+        payload['etapa'] = row['etapa']
+    for key in ('iniciado_em', 'entregue_em'):
+        if key in row:
+            if row[key] is not None and not _timestamp_value(row[key]):
+                raise AuthError('Data inválida no relatório.')
+            payload[key] = row[key]
+    if 'duracao_video_ms' in row:
+        value = row['duracao_video_ms']
+        if value is not None and (type(value) is not int or not 0 <= value <= VIDEO_MAX_MS):
+            raise AuthError('Duração do vídeo inválida no relatório.')
+        payload['duracao_video_ms'] = value
+    if 'recursos' in row:
+        features = row['recursos']
+        if not isinstance(features, dict) or features.keys() - PROJECT_FEATURES or any(
+                type(value) is not int or value not in (0, 1) for value in features.values()):
+            raise AuthError('Recursos inválidos no relatório.')
+        payload['recursos'] = dict(features)
+
+
 def _report_payload(row, project_id):
     # O dono é atribuído no Postgres a partir do JWT. São enviados só os campos de acompanhamento.
     payload = dict(projeto_id=project_id)
@@ -244,6 +303,7 @@ def _report_payload(row, project_id):
     if type(version_number) is not int or not 1 <= version_number <= REPORT_REVISION_MAX:
         raise AuthError('Revisão inválida no relatório.')
     payload['revisao'] = version_number
+    _project_payload(row, payload)
     return payload
 
 
@@ -564,7 +624,7 @@ class _Equipe:
                 raise AuthError('Entre com sua conta para ver os relatórios.', 401)
             fields = REPORT_FIELDS + ('usuario', 'criado_em', 'atualizado_em')
             rows = _remote(self.config, 'GET', '/rest/v1/relatorios_ripagem', token=self.tokens.access,
-                           query={'select': ','.join(fields), 'order': 'atualizado_em.desc,projeto_id.asc',
+                           query={'select': ','.join(fields), 'order': 'criado_em.desc,projeto_id.asc',
                                   'limit': limit, 'offset': offset})
             if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                 raise _unavailable()

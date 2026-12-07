@@ -143,6 +143,21 @@ def size_of(path):
     return total
 
 
+def plan_stage(plan):
+    """Etapa exibida a partir do plano salvo (sem plano válido, o projeto ainda está na transcrição)."""
+    if not isinstance(plan, dict):
+        return 'Transcrição'
+    delivery = plan.get('entrega')
+    items = plan.get('itens')
+    if isinstance(delivery, dict) and delivery.get('xml'):
+        return 'Entregue'
+    if isinstance(items, list) and all(isinstance(row, dict) for row in items):
+        chosen = [row for row in items if row.get('aprovado')]
+        approved = chosen and all(isinstance(row.get('audio'), dict) and row['audio'].get('aprovado') for row in chosen)
+        return 'Takes / entrega' if approved else 'Falas'
+    return 'Transcrição'
+
+
 def summary(out, with_size=False, *, active=None):
     from . import trocas as T
     out = Path(out)
@@ -160,14 +175,7 @@ def summary(out, with_size=False, *, active=None):
         product = plan.get('produto_novo') or plan.get('produto') or product
         original = plan.get('produto') or original
         new_product = plan.get('produto_novo') or new_product
-        delivery = plan.get('entrega')
-        items = plan.get('itens')
-        if isinstance(delivery, dict) and delivery.get('xml'):
-            stage = 'Entregue'
-        elif isinstance(items, list) and all(isinstance(row, dict) for row in items):
-            chosen = [row for row in items if row.get('aprovado')]
-            approved = chosen and all(isinstance(row.get('audio'), dict) and row['audio'].get('aprovado') for row in chosen)
-            stage = 'Takes / entrega' if approved else 'Falas'
+        stage = plan_stage(plan)
     times = []
     for name in ('trocas/plano.json', 'transcricao_bruta.json', META):
         try:

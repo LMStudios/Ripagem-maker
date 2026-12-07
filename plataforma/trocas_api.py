@@ -14,6 +14,15 @@ from . import editorial as E, automatico as AUTO
 _UPLOAD_GUARD=threading.Lock()
 _UPLOADS=set()
 
+def _report_progress(h,out):
+    # Resumo de andamento para o painel: sem sessão não faz nada; roda depois, em thread, e nunca quebra a ação.
+    try:
+        profile=getattr(h,'editor_profile',None)
+        if profile:
+            from . import relatorio_ripagem as RR
+            RR.touch(out,profile)
+    except Exception:pass
+
 def handle(h,path,root):
     if not path.startswith('/fatiador/trocas/'):return False
     upload_lease=None
@@ -347,6 +356,7 @@ def handle(h,path,root):
                     if action=='preferencias-voz' and body.get('salvar') is True:action='preferencias-voz-salvar'
                     if action=='finalizacao-confirmar' and body.get('conferida') is True:action='finalizacao-confirmada'
                     AUTO.resume_on_edit(out, action)
+                    _report_progress(h,out)
         h.send(200,result)
     except (ValueError,KeyError) as error:h.send(400,{'erro':str(error)})
     # Pedido malformado (tipo errado vindo da tela ou de uma versão antiga): resposta clara, sem texto técnico.
