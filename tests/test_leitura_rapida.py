@@ -70,6 +70,27 @@ class RunManyTests(unittest.TestCase):
             self.assertEqual(RL.budget(20), (2, 8))
 
 
+class LimitsSplitTests(unittest.TestCase):
+    def test_every_chunk_gets_the_editor_references_when_any_group_needs_them(self):
+        from plataforma import referencias_visuais as RV
+        requests = []
+
+        def fake(job, commands, total, *args):
+            for command in commands:
+                requests.append(json.loads(Path(command[command.index('--limites') + 1]).read_text()))
+        raw = lambda a, b, **extra: {'inicio_ms': a, 'fim_ms': b, 'primeiro_s': a / 1000, 'ultimo_s': b / 1000, 'ancora_s': a / 1000,
+                                     'caixa': [.5, .5, .2, .2], 'referencia_visual': False, 'evidencias': ['nome_lido'], 'referencias': [],
+                                     'local': 'imagem', 'leituras': 2, 'legenda_ms': [], 'nota': 1, 'texto': 'x', 'ocr_confianca': 1} | extra
+        raws = [raw(1000, 2000, caixa=None), raw(5000, 6000), raw(9000, 9500)]
+        with tempfile.TemporaryDirectory() as temp, patch.object(D, 'source_key', return_value='k'), \
+             patch.object(D.T, 'source', return_value=Path(temp) / '_fonte.mp4'), patch.object(RV, 'request_items', return_value=[{'id': 'r1'}]), \
+             patch.object(RV, 'signature', return_value='s'), patch.object(RL, 'budget', return_value=(3, 1)), patch.object(D, '_run_tracked', side_effect=fake):
+            D.refine_limits(FakeJob(), Path(temp), raws, {'width': 960, 'height': 540, 'fps': 25}, ['nome'], [])
+            self.assertEqual(sorted(p.name for p in (D.folder(Path(temp)) / 'limites').iterdir()), [])
+        self.assertEqual(len(requests), 3)
+        self.assertTrue(all(r['referencias'] == [{'id': 'r1'}] for r in requests))
+
+
 class AcceleratorTests(unittest.TestCase):
     def test_only_enabled_when_used_identical_and_faster(self):
         good = {'disponivel': True, 'igual': True, 'cpu_s': 1.0, 'acelerado_s': .4}
@@ -157,6 +178,27 @@ class PreReadTests(unittest.TestCase):
         self.assertFalse(pre.staging.exists())
         self.assertTrue(D.unit_file(D.cache(self.out), 0.0).is_file())
         self.assertEqual(D.view(self.out)['leitura_adiantada_min'], 1)
+
+    def test_timestamp_precision_lost_on_another_disk_still_reuses(self):
+        pre = PRE.start(self.upload, {'product': 'Golden Brain'})
+        self.wait(pre)
+        target = self.out / '_fonte.mp4'
+        shutil.move(str(self.upload), str(target))
+        mtime = target.stat().st_mtime_ns
+        os.utime(target, ns=(mtime, mtime - mtime % 2_000_000_000))  # FAT32: 2 s
+        self.assertEqual(pre.adopt(self.out), 1)
+        self.assertTrue(D.unit_file(D.cache(self.out), 0.0).is_file())
+
+    def test_waits_while_a_visual_search_runs(self):
+        busy = [True]
+        with patch.object(PRE, 'visual_busy', side_effect=lambda: busy[0]):
+            pre = PRE.start(self.upload, {'product': 'Golden Brain'})
+            time.sleep(3)
+            self.assertEqual(pre.read_units(), 0)
+            busy[0] = False
+            self.wait(pre)
+        self.assertEqual(pre.read_units(), 1)
+        pre.discard()
 
     def test_different_video_discards_the_reading(self):
         pre = PRE.start(self.upload, {'product': 'Golden Brain'})

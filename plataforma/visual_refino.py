@@ -159,7 +159,7 @@ def run(job, out, samples, changes, wanted, start, end, info, match, group, sour
             rest = [t for t in pending if not stored(t).exists()]
             done = len(points) - len(rest)
             if rest:
-                count, threads = RL.budget(len(rest), background)
+                # Mesma divisão já decidida: com um só processo, as âncoras não lidas ficam com ele.
                 RL.run_many(job, [command(chunk, threads) for chunk in RL.spread(rest, count)], len(rest), 'REFINO ', label, phase,
                             (.86 + .08 * done / len(points), .08 * len(rest) / len(points)), background, unit=' quadros')
         readings = []

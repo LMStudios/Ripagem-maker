@@ -548,11 +548,13 @@ def refine_limits(job, out, raws, info, wanted, changes):
         stats['reaproveitado'] = False
         # Cada aparição é acompanhada de forma independente: os grupos se dividem entre processos.
         count, threads = RL.budget(len(pending), background_job(job))
+        # As referências valem para todos os grupos quando algum precisa delas (como no pedido único):
+        # a localização do pote nas bordas não pode depender de como os grupos foram divididos.
+        shared = refs if any(g['somente_referencia'] or g['caixa'] is None for g in pending) else []
         requests, commands = [], []
         for chunk in RL.spread(pending, count):
             request = directory / f'pedido_{uuid_hex()}.json'
-            T.write(request, {'grupos': chunk, 'nomes': wanted,
-                              'referencias': refs if any(g['somente_referencia'] or g['caixa'] is None for g in chunk) else []})
+            T.write(request, {'grupos': chunk, 'nomes': wanted, 'referencias': shared})
             requests.append(request)
             commands.append([M.PY, str(M.BASE / 'ocr_worker.py'), str(T.source(out)), str(directory), '--ffmpeg', M.FFMPEG, '--unidades', '0',
                              '--largura', str(width), '--altura', str(height), '--threads', str(threads), '--limites', str(request), *AC.args()])
@@ -561,6 +563,7 @@ def refine_limits(job, out, raws, info, wanted, changes):
         finally:
             for request in requests:
                 request.unlink(missing_ok=True)
+                (directory / f'resultado_{request.stem}.json').unlink(missing_ok=True)
     for g in groups:
         file = directory / f'limite_{g["chave"]}.json'
         if file.exists():

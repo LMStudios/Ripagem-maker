@@ -933,7 +933,15 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         frases, resumo_f = None, None
         if pre_read:
             pre_read.stop()  # o vídeo precisa estar fechado para ser movido (Windows)
-        shutil.move(str(src), str(out / f"_fonte{src.suffix}"))
+        for attempt in range(6):
+            try:
+                shutil.move(str(src), str(out / f"_fonte{src.suffix}"))
+                break
+            except PermissionError:
+                # Windows: um processo de leitura recém-encerrado ainda pode estar soltando o arquivo.
+                if not pre_read or attempt == 5:
+                    raise
+                time.sleep(1)
         if pre_read:
             pre_read.adopt(out)
         if prod and prod.get("otimizacao"):
