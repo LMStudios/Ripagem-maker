@@ -283,6 +283,9 @@ def handle(h,path,root):
                         result=json.loads(file.read_text()) if file.exists() else {}
                     else:
                         result=O.apply(out,O.preview(out,body,VAL.RX_PRICE,VAL.price_key))
+                        from . import fichas as FI
+                        try:FI.save(result['plano'].get('produto_novo') or result['plano']['produto'],{k:result['config'].get(k) for k in ('preco_cheio','dias_por_frasco') if result['config'].get('dias_origem')!='transcricao' or k!='dias_por_frasco'})
+                        except (OSError,ValueError):pass
                 elif path=='/fatiador/trocas/otimizacao':
                     from . import otimizacao as OT
                     result=OT.state(out,body)
@@ -297,6 +300,9 @@ def handle(h,path,root):
                     from . import otimizacao as OT
                     if OT.active(out):raise ValueError('Este trabalho altera somente preços e kits, sem adaptar o modo de uso.')
                     plan=T.load(out);result=T.build(out,plan['produto'],plan.get('incluir_precos',False),body.get('forma',{}),only_prices=OT.active(out))
+                    from . import fichas as FI
+                    try:FI.from_form(result.get('produto_novo') or result['produto'],result.get('forma'))
+                    except (OSError,ValueError):pass
                 elif path in ('/fatiador/trocas/gemini-gerar','/fatiador/trocas/gemini-estado','/fatiador/trocas/gemini-aplicar'):
                     from . import gemini_formas as G
                     if path.endswith('gerar'):result=G.submit(out,body.get('autoriza_envio'))
@@ -311,6 +317,14 @@ def handle(h,path,root):
                 elif path in ('/fatiador/trocas/forma-video-estado','/fatiador/trocas/forma-video'):
                     from . import forma_video as FVID
                     result=FVID.state(out) if path.endswith('estado') else FVID.choose(out,body)
+                elif path=='/fatiador/trocas/demanda-interpretar':
+                    from . import demanda_troca as DT, fichas as FI
+                    parsed=DT.parse(body.get('texto',''))
+                    name=parsed.get('produto_novo') or body.get('produto_novo') or ''
+                    result=DT.with_profile(parsed,FI.get(name))
+                elif path in ('/fatiador/trocas/ficha-estado','/fatiador/trocas/ficha-salvar'):
+                    from . import fichas as FI
+                    result={'ficha':FI.get(body.get('nome','')) if path.endswith('estado') else FI.save(body.get('nome',''),body.get('ficha') or {})}
                 elif path=='/fatiador/trocas/aprendizado-estado':
                     from . import aprendizado as A
                     result=A.summary()

@@ -28,20 +28,34 @@ def validate(config, prices):
     if not inventory(root):
         raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
     demand = str(config.get('demanda', '')).strip()
+    from . import demanda_troca as DT
+    parsed = DT.parse(demand)
+    offers = parsed.get('ofertas') or {}
+    extra = {k: config.get(k) or offers.get(k) for k in ('preco_cheio', 'dias_por_frasco') if config.get(k) or offers.get(k)}
     if prices:
-        O.config({'demanda': demand})
-    form = FORMS.normalize(config.get('forma'))
+        O.config({'demanda': demand, **extra})
+    requested = config.get('forma') or {}
+    # A demanda pode trazer a troca de forma; o que foi preenchido na tela tem prioridade.
+    if not requested.get('ativo') and (parsed.get('forma') or {}).get('ativo') and not prices:
+        requested = parsed['forma']
+    form = FORMS.normalize(requested)
     voices = config.get('vozes', {})
     if not isinstance(voices, dict) or len(voices) > 20 or any(
         not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', s) or not isinstance(v, str)
         or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', v) for s, v in voices.items()
     ):
         raise ValueError('Use um ID de voz válido por speaker, como A=id_da_voz.')
-    return {'pasta': str(Path(root).resolve()), 'demanda': demand, 'forma': form,
+    product_form = form['destino'] if form.get('ativo') else parsed.get('forma_produto')
+    return {**extra, **({'forma_produto': product_form} if product_form else {}), 'avisos_demanda': parsed['avisos'],
+            'pasta': str(Path(root).resolve()), 'demanda': demand, 'forma': form,
             'vozes': voices, 'autoriza': True, 'renderizar_video': config.get('renderizar_video') is True}
 
 
 def initialize(out, config, product):
+    if config.get('forma_produto'):
+        from . import forma_video as FVID
+        form = config.get('forma') or {}
+        FVID.choose(out, {'original': form.get('origem') if form.get('ativo') else config['forma_produto'], 'novo': config['forma_produto']})
     with T.LOCK:
         T.write(path(out), {'config': config, 'produto': product or '', 'estado': 'preparando',
                             'fase': 'textos', 'mensagem': 'Transcrição concluída.', 'textos': False})
