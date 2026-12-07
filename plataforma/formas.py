@@ -6,9 +6,9 @@ FORMS={
  'patch':{'en':('patch','patches'),'pt':('adesivo','adesivos'),'es':('parche','parches'),'pattern':r'patch(?:es)?|adesivos?|parches?'},
  'dropper':{'en':('dropper','droppers'),'pt':('conta-gotas','conta-gotas'),'es':('gotero','goteros'),'pattern':r'droppers?|drops?|conta[- ]gotas|gotas?|goteros?'},
  'capsule':{'en':('capsule','capsules'),'pt':('cápsula','cápsulas'),'es':('cápsula','cápsulas'),'pattern':r'capsules?|c[áa]psulas?|pills?|tablets?|comprimidos?|pastillas?'},
- 'powder':{'en':('powder','powder'),'pt':('pó','pó'),'es':('polvo','polvo'),'pattern':r'powder|p[óo]|polvo'},
+ 'powder':{'en':('powder','powder'),'pt':('pó','pó'),'es':('polvo','polvo'),'pattern':r'powders?|p[óo]|polvo'},
  'gummy':{'en':('gummy','gummies'),'pt':('goma','gomas'),'es':('gomita','gomitas'),'pattern':r'gumm(?:y|ies)|gomas?|gomitas?'},
- 'liquid':{'en':('liquid','liquid'),'pt':('líquido','líquido'),'es':('líquido','líquido'),'pattern':r'liquid|l[íi]quido'},
+ 'liquid':{'en':('liquid','liquid'),'pt':('líquido','líquido'),'es':('líquido','líquido'),'pattern':r'liquids?|l[íi]quidos?'},
 }
 
 def normalize(config):

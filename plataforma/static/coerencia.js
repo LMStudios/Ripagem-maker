@@ -29,6 +29,8 @@
       $('coherence-learning').textContent = form && form.taxa_correcao !== null
         ? `Aprendizado: o editor corrigiu ${Math.round(form.taxa_correcao * 100)}% das sugestões de forma (${form.aceitas + form.corrigidas} decisões registradas neste computador).`
         : '';
+      const cls = learning?.classificador;
+      if (cls) $('coherence-learning').textContent += ` Classificador local: ${cls.ativo ? 'ativo' : `aguardando correções (${cls.exemplos_editor} de ${cls.minimo_editor})`} · prova fixa: regras acertam ${Math.round((cls.prova.regras_prova || 0) * 100)}% de ${cls.prova.frases_prova} frases.`;
     } catch (error) {
       $('coherence-status').textContent = /desconhecida/.test(error.message) ? 'Atualize o Ripagem Maker para usar a checagem final.' : error.message;
     } finally {

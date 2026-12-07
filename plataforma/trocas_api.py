@@ -326,8 +326,15 @@ def handle(h,path,root):
                     from . import fichas as FI
                     result={'ficha':FI.get(body.get('nome','')) if path.endswith('estado') else FI.save(body.get('nome',''),body.get('ficha') or {})}
                 elif path=='/fatiador/trocas/aprendizado-estado':
-                    from . import aprendizado as A
-                    result=A.summary()
+                    from . import aprendizado as A, classificador as CL
+                    result={**A.summary(),'classificador':CL.public()}
+                elif path=='/fatiador/trocas/papel-corrigir':
+                    from . import aprendizado as A, formas as FO
+                    text=str(body.get('texto',''))[:2000];form=body.get('forma');role=body.get('papel')
+                    if not text.strip() or form not in FO.FORMS or role not in ('produto','rival'):raise ValueError('Informe a frase, a forma e se ela é o produto ou uma forma criticada.')
+                    A.record(out,'papel_corrigido',{'original':text,'forma':form,'papel':role})
+                    from . import classificador as CL
+                    result=CL.public()
                 elif path=='/fatiador/trocas/editorial':result=E.settings(out,body)
                 elif path=='/fatiador/trocas/speaker-confirmar':result=E.assign(out,body)
                 elif path=='/fatiador/trocas/preflight':result=E.preflight(out)

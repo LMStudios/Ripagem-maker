@@ -15,7 +15,7 @@ HERO = re.compile(r'\b(?:our|my|these|this|nosso|nossa|nossos|nossas|meu|minha|m
 COMPARE = re.compile(
     r'\b(?:unlike|instead of|rather than|forget(?:\s+about)?|(?:better|faster|stronger|safer|more \w+|superior)\s+(?:than|to)|compared to|'
     r'ao contr[áa]rio d[aeo]s?|em vez d[eo]s?|no lugar d[eo]s?|diferente d[aeo]s?|esque[çc]a(?:\s+(?:[oa]s?|d[aeo]s?))?|(?:melhor|mais \w+|superior)\s+(?:que|do que|a)|'
-    r'a diferencia de|en lugar de|en vez de|olv[ií]d(?:a|ese)(?:te)?(?:\s+de)?|(?:mejor|m[áa]s \w+)\s+que)\s+(?:(?:the|those|all|regular|ordinary|other|os|as|aquel[ae]s|outr[oa]s|los|las|otr[oa]s)\s+)?$',
+    r'a diferencia de|en lugar de|en vez de|olv[ií]d(?:a|ese)(?:te)?(?:\s+de)?|(?:mejor|m[áa]s \w+)\s+que)\s+(?:(?:\w+ing|tomar|usar|engolir|tragar)\s+)?(?:(?:the|those|all|regular|ordinary|other|os|as|aquel[ae]s|outr[oa]s|los|las|otr[oa]s)\s+)?$',
     re.I)
 NEGATED_AT = re.compile(r'\b(?:no|not|without|sem|nada de|sin|nenhum|nenhuma|ning[uú]n|ninguna)\s+(?:\w+\s+)?$', re.I)
 WORSE = re.compile(r'\b(?:worse|weaker|slower|less \w+|inferior|pior(?:es)?|menos \w+|peor(?:es)?)\b', re.I)
@@ -83,8 +83,23 @@ def _negative(segment):
     return any(not CANCEL.search(segment[:m.start()]) for m in NEGATIVE.finditer(segment))
 
 
-def analyze(text):
-    """Lista de menções com papel 'produto' ou 'rival'."""
+def analyze(text, learned=True):
+    """Lista de menções com papel 'produto' ou 'rival'.
+
+    Com learned=True, o classificador local pode corrigir a regra quando já
+    aprendeu o suficiente com o editor (ver classificador.py).
+    """
+    found = _rules(text)
+    if learned and found:
+        from . import classificador as C
+        try:
+            found = C.adjust(text, found)
+        except (OSError, ValueError, KeyError):
+            pass
+    return found
+
+
+def _rules(text):
     found = mentions(text)
     if not found:
         return []

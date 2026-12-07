@@ -1,5 +1,16 @@
 # Notas de versão
 
+## Próxima versão (em desenvolvimento)
+
+- Troca de forma completa: cada menção de forma é lida como o produto ou como uma forma criticada. A forma nova nunca fica criticada: a crítica passa para outra forma (a antiga, por padrão, ou a escolhida) ou fica pendente quando o argumento também vale para a forma nova (estômago, açúcar, pele…). Crítica à forma antiga é mantida.
+- Vantagens confirmadas da forma nova substituem, alternadas, os elogios à forma antiga.
+- Forma do produto escolhida no início e conferida com a transcrição, com alerta quando não bate ou quando o vídeo critica essa forma.
+- Checagem final do roteiro antes do XML e da entrega rápida: forma do produto criticada, forma antiga como produto, valor antigo, economia ou custo por dia fora da conta e kit removido. Cada trecho pode ser marcado como conferido.
+- Otimização de valores recalcula economia, custo por dia, desconto em % e preço cheio com a tabela nova; sem dado confirmado, a frase fica pendente.
+- Demanda colada preenche forma, modo de uso, vantagens, kits, preço cheio e dias por frasco; a ficha do produto completa o que faltar na próxima demanda.
+- Gemini recebe o papel de cada forma, o roteiro das formas e correções anteriores parecidas; sugestões que criticam a forma nova voltam pendentes.
+- Aprendizado local: decisões do editor ficam registradas neste computador; um classificador local passa a corrigir as regras após 10 correções, somente se não piorar a prova fixa de acerto.
+
 ## 3.16.0
 
 - Nova aparência: paleta, tipografia, botões, campos, abas, avisos e diálogos seguem um único sistema visual no painel e na Troca de potes.

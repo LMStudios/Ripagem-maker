@@ -113,7 +113,8 @@ def check(out, plan=None):
     for sentence in script:
         text = sentence['texto']
         if product:
-            roles = P.analyze(text)
+            # Regras e modelo somados: o aprendizado pode apontar um trecho a mais, nunca esconder um.
+            roles = P.analyze(text, learned=False) + P.analyze(text)
             if any(m['forma'] == product and m['papel'] == 'rival' for m in roles):
                 add('forma_nova_criticada', sentence, f'Troque a crítica para outra forma ou reescreva sem citar {F.FORMS[product]["pt"][1]}.')
             if old_form and old_form != product and any(m['forma'] == old_form and m['papel'] == 'produto' for m in roles):
@@ -162,5 +163,6 @@ def ignore(out, issue_id, reason='', value=True):
             items.pop(issue_id, None)
         T.write(ignored_path(out), {'itens': items})
         from . import aprendizado as A
-        A.record(out, 'coerencia_ignorada' if value else 'coerencia_restaurada', {'checagem': known[issue_id]['tipo'], 'original': known[issue_id]['texto']})
+        A.record(out, 'coerencia_ignorada' if value else 'coerencia_restaurada', {'checagem': known[issue_id]['tipo'], 'original': known[issue_id]['texto'],
+                                                                                   'forma_produto': report.get('forma_produto'), 'forma_antiga': report.get('forma_antiga')})
     return check(out)
