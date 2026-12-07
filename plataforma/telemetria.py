@@ -108,14 +108,28 @@ def step_label(value):
 def error_category(error):
     text = str(error).casefold()
     checks = (
-        ('permissao', ('acesso negado', 'permission', 'winerror')),
-        ('espaco_em_disco', ('espaço', 'no space')),
-        ('timeout', ('timeout', 'tempo limite', 'timed out')),
-        ('cota', ('cota', 'crédito', 'quota', '429')),
-        ('rede', ('rede', 'conexão', 'connection')),
-        ('midia', ('ffmpeg', 'ffprobe', 'codec')),
+        ('permissao', ('acesso negado', 'permission', 'winerror 5', 'winerror 32')),
+        ('espaco_em_disco', ('espaço em disco', 'no space')),
+        ('timeout', ('timeout', 'tempo limite', 'timed out', 'demorou demais')),
+        ('cota', ('cota', 'crédito', 'quota', '429', 'rate limit')),
+        ('chave_api', ('chave', 'api key', 'unauthorized', '401', '403')),
+        ('rede', ('rede', 'conexão', 'connection', 'offline', 'getaddrinfo')),
+        ('resposta_invalida', ('json', 'resposta inválida', 'resposta vazia', 'invalid response')),
+        ('arquivo_ausente', ('não encontrado', 'not found', 'no such file', 'pasta existente', 'arquivo ausente')),
+        ('midia', ('ffmpeg', 'ffprobe', 'codec', 'decod')),
+        ('memoria', ('memória', 'memory', 'memoryerror')),
+        ('falta_material', ('materiais', 'nenhum take', 'nenhum pote', 'sem material', 'transcrição')),
+        ('fechado_durante', ('foi fechado durante',)),
     )
     return next((label for label, words in checks if any(w in text for w in words)), 'erro_de_processamento')
+
+
+_QUOTED = re.compile(r'(["“«\'])(?:(?!\1).){2,}?(["”»\'])')
+
+
+def error_summary(error, limit=120):
+    """Mensagem curta para o relatório: tira trechos entre aspas (podem ser falas), caminhos e e-mails."""
+    return clean_text(_QUOTED.sub('<texto>', str(error or '')), limit) or None
 
 
 def _system():
@@ -219,6 +233,10 @@ def job_finished(job):
             'espera_s': round(max(0.0, (job.started or end) - job.created), 2),
             'duracao_s': round(max(0.0, end - (job.started or end)), 2),
             'erro': error_category(job.error) if job.error else None,
+            'erro_resumo': error_summary(job.error) if job.error else None,
+            'excecao': (getattr(job, '_telemetria_falha', None) or (None,))[0],
+            'excecao_resumo': error_summary((getattr(job, '_telemetria_falha', None) or (None, None))[1]),
+            'onde': (getattr(job, '_telemetria_falha', None) or (None, None, None))[2],
             'passos': timeline[-40:],
             'processos': progress.get('processos'), 'nucleos_por_processo': progress.get('nucleos_por_processo'),
             'automatico': bool(params.get('automatico')),

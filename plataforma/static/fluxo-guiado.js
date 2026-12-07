@@ -78,7 +78,8 @@
   if (automatic) advanced.append(automatic);
 
   const entryFields = block('div', 'guide-fields', '');
-  destination.closest('label').replaceChildren(document.createTextNode('Produto novo'), destination);
+  const destinationText = document.createTextNode('Produto novo');
+  destination.closest('label').replaceChildren(destinationText, destination);
   entryFields.append(destination.closest('label'), block('p', 'meta', 'O projeto recebe o nome automaticamente: produto identificado → produto novo.'));
   upload.prepend(entryFields);
   const saveTo = block('p', 'meta guide-path', 'Consultando a pasta dos projetos…');

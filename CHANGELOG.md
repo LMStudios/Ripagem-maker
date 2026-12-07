@@ -1,5 +1,11 @@
 # Notas de versão
 
+## 3.23.1
+- Continuar ripagem e Iniciar otimização não geram mais erro ao abrir. Na otimização, o botão mostra Buscar preços na segunda metade, e o modo automático e os campos avançados ficam ocultos, como previsto.
+- Conferir speakers ganhou seleção em lote. Marque as frases (Shift+clique marca uma sequência) e confirme como estão ou troque todas para um speaker, inclusive um speaker novo.
+- Quando a busca do produto na imagem é pedida, a leitura em segundo plano do mesmo projeto é interrompida e a busca começa na hora. Os minutos já lidos são reaproveitados. Antes, a busca podia esperar até 12 minutos na fila.
+- O relatório de uso passa a registrar o arquivo, a linha e a mensagem dos erros da interface, e o tipo e o local das falhas das tarefas. Trechos entre aspas e caminhos são removidos. Pedidos interrompidos ao sair da página e o teste da placa de vídeo não contam mais como lentidão.
+
 ## 3.23.0
 - Nova logo em preto e azul Miami, com o símbolo do Ripagem Maker no app e nos instaladores.
 - A troca de forma distingue a apresentação do produto de comparações e críticas. O Gemini usa o contexto do roteiro e exemplos de correções anteriores.

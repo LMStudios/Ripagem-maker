@@ -121,7 +121,7 @@ def run_many(job, commands, total, marker, label, phase, span, background=False,
                 threads.append(thread)
         count = len(procs)
         while any(p.poll() is None for p in procs):
-            if job.cancel:
+            if job.cancel or getattr(job, 'ceder', False):
                 raise M.Cancelled()
             with lock:
                 finished, failed = len(done), bool(errors)

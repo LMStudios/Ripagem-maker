@@ -151,6 +151,8 @@ def early_order(unit_list, duration):
 
 def scan_early(job, out, automatico=True):
     """Indexa os quadros enquanto o serviço de transcrição trabalha."""
+    if getattr(job, 'ceder', False):
+        return {'minutos_lidos': 0}
     info = T.probe(T.source(out), False)
     if not info['video']:
         return
@@ -159,11 +161,32 @@ def scan_early(job, out, automatico=True):
     pending = [u for u in all_units if not unit_file(directory, u).exists()]
     try:
         run_workers(job, out, pending, info, directory=directory)
+    except M.Cancelled:
+        if not getattr(job, 'ceder', False):
+            raise
+        job.step = 'Leitura continuada pela busca'  # os minutos já lidos ficam em disco e a busca os reaproveita
     finally:
         read = sum(unit_file(directory, u).exists() for u in all_units)
         if read:
             T.write(folder(out) / 'leitura_adiantada.json', {'minutos': read, 'chave': source_key(out)})
     return {'minutos_lidos': read}
+
+
+def yield_early(out):
+    """A busca foi pedida: a leitura em segundo plano do mesmo projeto para entre uma unidade e outra e libera a fila.
+
+    Sem isso a busca esperava na fila até a leitura de baixa prioridade terminar o vídeo inteiro (até 12 min medidos)."""
+    target = Path(out).resolve()
+    for job in list(M.JOBS.values()):
+        if job.kind == 'deteccao_preparacao' and job.status in ('na_fila', 'executando') and not job.cancel \
+                and Path(job.params.get('out', '')).resolve() == target:
+            job.ceder = True
+
+
+def submit_scan(out, title, automatico=False):
+    yield_early(out)
+    params = {'automatico': True} if automatico else {}
+    return M.submit('deteccao_visual', title, analyze_job, 'visual', dedupe_key=str(Path(out).resolve()), out=str(out), **params)
 
 
 def start_early(out):
@@ -224,7 +247,7 @@ def automatic(out, enabled=None):
         if state.get('auto_tentativa') == key: return {'situacao': 'ja_solicitado'}
         state['auto_tentativa'] = key
         write(out, state)
-        job = M.submit('deteccao_visual', 'Busca automática do produto antigo na imagem', analyze_job, 'visual', dedupe_key=str(out.resolve()), out=str(out), automatico=True)
+        job = submit_scan(out, 'Busca automática do produto antigo na imagem', automatico=True)
         return {'situacao': job.status, 'job': job.to_dict()}
 
 

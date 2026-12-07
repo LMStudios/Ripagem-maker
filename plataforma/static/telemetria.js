@@ -73,30 +73,66 @@
     }
   }
 
+  let leaving = false;
+  window.addEventListener('beforeunload', () => { leaving = true; });
+  window.addEventListener('pagehide', () => { leaving = true; });
+  document.addEventListener('click', e => {
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (a && !a.target && !e.defaultPrevented && a.origin === location.origin && a.pathname !== location.pathname) leaving = true;
+  });
+  window.addEventListener('pageshow', () => { leaving = false; });
+
+  // Rota sem identificadores: só os 3 primeiros trechos com nomes de rota; números, ids e nomes de arquivo viram ":id".
+  function routeOf(raw) {
+    const path = String(raw || '').replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0];
+    const parts = path.split('/').filter(Boolean).slice(0, 3).map(p => /^[a-z][a-z0-9_-]{0,30}$/i.test(p) && !/\d{3,}/.test(p) ? p.toLowerCase() : ':id');
+    return '/' + parts.join('/');
+  }
+
   // Chamadas ao servidor lentas (> 4 s) ou com erro.
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const started = performance.now();
     const raw = typeof input === 'string' ? input : (input && input.url) || '';
-    const first = raw.replace(/^https?:\/\/[^/]+/, '').split(/[/?]/);
-    const apiGroups = new Set(['telemetria','ml','equipe','atualizacoes','versao','ajustes','integracoes']);
-    const route = first[1] === 'api' && apiGroups.has(first[2]) ? '/api/' + first[2] : '/outra';
+    const route = routeOf(raw);
+    const method = String(init?.method || input?.method || 'GET').toUpperCase();
+    // Verificação da placa de vídeo roda um teste real de propósito; não é lentidão.
+    const longByDesign = method === 'POST' && route === '/api/ajustes' && /acelerador_ocr/.test(String(init?.body || ''));
     const skip = route.startsWith('/api/telemetria');
     try {
       const response = await nativeFetch(input, init);
       const ms = Math.round(performance.now() - started);
-      if (!skip && (response.status >= 500 || ms > 4000)) push('aviso', {tipo_aviso: response.status >= 500 ? 'erro_servidor' : 'resposta_lenta', rota: route, status: response.status, ms});
+      if (!skip && (response.status >= 500 || (ms > 4000 && !longByDesign))) push('aviso', {tipo_aviso: response.status >= 500 ? 'erro_servidor' : 'resposta_lenta', rota: route, metodo: method, status: response.status, ms, tela_visivel: !document.hidden});
       return response;
     } catch (error) {
-      if (!skip && error?.name !== 'AbortError') push('aviso', {tipo_aviso: 'sem_resposta', rota: route, ms: Math.round(performance.now() - started)});
+      // Pedidos cortados porque o editor saiu da página (ex.: clicou no logo) não são falha do servidor.
+      if (!skip && !leaving && error?.name !== 'AbortError') push('aviso', {tipo_aviso: 'sem_resposta', rota: route, metodo: method, ms: Math.round(performance.now() - started)});
       throw error;
     }
   };
 
   const errorTypes = new Set(['TypeError','ReferenceError','SyntaxError','RangeError','URIError','Error']);
   const errorType = error => errorTypes.has(error?.name) ? error.name : 'Erro da interface';
-  window.addEventListener('error', e => push('erro_js', {mensagem: errorType(e.error), linha: e.lineno || null}));
-  window.addEventListener('unhandledrejection', e => push('erro_js', {mensagem: errorType(e.reason), tipo_erro: 'promessa'}));
+  // Arquivo (sem caminho nem ?v=), mensagem do navegador sem trechos entre aspas e os 3 primeiros quadros da pilha.
+  const fileOf = url => String(url || '').split(/[?#]/)[0].split('/').pop() || (url ? 'inline' : '');
+  const safeText = text => short(String(text || '').replace(/(["'`“«])(?:(?!\1).){2,}?(["'`”»])/g, '<texto>'), 140);
+  const stackOf = error => String(error?.stack || '').split('\n').map(l => l.match(/([^/\s()]+\.(?:js|html|cjs))(?:\?[^:\s)]*)?:(\d+):(\d+)/)).filter(Boolean).slice(0, 3).map(m => m[1] + ':' + m[2] + ':' + m[3]);
+  const seen = new Map();
+  function jsError(dados) {
+    const key = [dados.mensagem, dados.arquivo, dados.linha, dados.texto].join('|');
+    const n = (seen.get(key) || 0) + 1; seen.set(key, n);
+    if (n <= 3) push('erro_js', n === 3 ? Object.assign(dados, {repetido: true}) : dados);
+  }
+  window.addEventListener('error', e => {
+    if (!e.error && e.target && e.target !== window) return; // falha ao carregar imagem/script: não é erro de código
+    jsError({mensagem: errorType(e.error), texto: safeText(e.error?.message || e.message), arquivo: fileOf(e.filename),
+      linha: e.lineno || null, coluna: e.colno || null, pilha: stackOf(e.error)});
+  });
+  window.addEventListener('unhandledrejection', e => {
+    const stack = stackOf(e.reason);
+    jsError({mensagem: errorType(e.reason), tipo_erro: 'promessa', texto: safeText(e.reason?.message || e.reason),
+      arquivo: stack[0]?.split(':')[0] || '', pilha: stack});
+  });
 
   function body() {
     const eventos = queue.splice(0, queue.length);

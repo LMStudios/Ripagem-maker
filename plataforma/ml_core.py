@@ -236,6 +236,7 @@ def _worker(qname):
         except Exception as e:  # noqa: BLE001
             job.status, job.error = "erro", friendly_error(e, job)
             job.step = "Erro"
+            job._telemetria_falha = (type(e).__name__, str(e), _telemetria_onde(e))
         finally:
             job.finished, job.proc = now(), None
             q.task_done()
@@ -283,6 +284,17 @@ def aac_args(target="x.m4a", bitrate="192k"):
         except (OSError, subprocess.SubprocessError):
             _AAC = "aac"
     return ["-c:a", _AAC, "-b:a", bitrate]
+
+
+def _telemetria_onde(e):
+    """Arquivo e linha do projeto onde a exceção nasceu (sem caminho), para o relatório de uso."""
+    import traceback
+    try:
+        frames = [f for f in traceback.extract_tb(e.__traceback__) if '/plataforma/' in f.filename.replace('\\', '/') or f.filename.endswith('app.py')]
+        f = frames[-1] if frames else None
+        return f'{Path(f.filename).name}:{f.lineno}' if f else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def friendly_error(error, job=None):

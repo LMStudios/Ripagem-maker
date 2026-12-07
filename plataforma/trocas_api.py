@@ -194,7 +194,7 @@ def handle(h,path,root):
                     elif path.endswith('revisar'):result=DV.review(out,body)
                     else:
                         DV.config(out,body)
-                        result=M.submit('deteccao_visual','Procurar o produto antigo na imagem',DV.analyze_job,'visual',dedupe_key=str(out),out=str(out)).to_dict()
+                        result=DV.submit_scan(out,'Procurar o produto antigo na imagem').to_dict()
                 elif path.startswith('/fatiador/trocas/deteccao-referencia') or path=='/fatiador/trocas/deteccao-manual':
                     from . import deteccao_visual as DV, referencias_visuais as RV
                     action=path.rsplit('/',1)[1]

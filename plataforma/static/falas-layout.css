@@ -21,3 +21,7 @@
 .sp-label{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.04em;opacity:.7;margin-bottom:6px}
 .sp-compare{min-width:0}
 .sp-pick input{width:100%;box-sizing:border-box}
+.sp-bulk{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:12px;padding:10px 12px;border:1px dashed var(--line,rgba(255,255,255,.18));border-radius:12px;position:sticky;top:0;z-index:2;background:var(--bg,inherit)}
+.sp-bulk .sp-bulk-pick{display:flex;gap:6px;align-items:center}
+.sp-sel{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.sp-row.sp-selected{border-color:var(--accent,#3b82f6);box-shadow:0 0 0 1px var(--accent,#3b82f6) inset}
