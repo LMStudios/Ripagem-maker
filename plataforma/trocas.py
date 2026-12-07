@@ -167,7 +167,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
 
 def save(out,updates):
     with LOCK:
-        plan=load(out);before=digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']]);byid={r['id']:r for r in plan['itens']}
+        plan=load(out);before=digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']]);byid={r['id']:r for r in plan['itens']};learned=[]
         for change in updates:
             if change.get('id') not in byid:raise ValueError('Trecho desconhecido; atualize a lista.')
             row=byid[change['id']]
@@ -195,9 +195,15 @@ def save(out,updates):
                 row['forma_confirmada']=True
             if (new,speaker)!=(row['novo'],row['speaker']) and row.get('audio'):row.setdefault('historico_audio',[]).append(copy.deepcopy(row.pop('audio')))
             if speaker!=row['speaker'] and speaker!='A_CONFIRMAR':row.update(speaker_pendente=False,speaker_confirmado=True,speaker_aviso='')
+            if (accepted and not row['aprovado']) or change.get('forma_confirmada') is True:learned.append(row)
             row.update(novo=new,speaker=speaker,aprovado=accepted)
         if digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']])!=before:plan['revisao']=None;plan.pop('previa',None)
-        write(plan_path(out),plan);return plan
+        write(plan_path(out),plan)
+        from . import aprendizado as A
+        for row in {id(r):r for r in learned}.values():
+            if row.get('forma_detectada') and plan.get('forma',{}).get('ativo'):A.form_row(out,row,plan['forma'])
+            elif row.get('origem') in ('preco_kit','produto_e_preco'):A.offer_row(out,row)
+        return plan
 
 def approved(plan,with_audio=False):
     rows=[r for r in plan['itens'] if r['aprovado']]
@@ -436,6 +442,9 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     if not revisao_pendencias:
         rows=[] if visual_only else approved(plan,True)
         coverage={} if visual_only else CM.require(out,plan,job=job)
+        if not visual_only:
+            from . import coerencia as CO
+            CO.require(out,plan)
     if revisao_pendencias:
         visual_state = VIS.load(out)
         if not (visual_state.get('sem_takes') or visual_state.get('incluir')):
@@ -802,6 +811,8 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
     require_takes(out)
     from . import conferencia_mencoes as CM
     CM.require(out,job=job)
+    from . import coerencia as CO
+    CO.require(out)
     plan=load(out);rows=approved(plan,True);mode=plan.get('modo_duracao','fixo')
     if any(not r.get('audio',{}).get('raw') or not (Path(out)/r['audio']['raw']).is_file() for r in rows):raise ValueError('Há falas selecionadas sem áudio gerado. Gere ou importe os áudios antes da entrega rápida.')
     if any(not r['audio'].get('fit') or r['audio'].get('modo_duracao','fixo')!=mode for r in rows):

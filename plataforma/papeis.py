@@ -235,3 +235,24 @@ def resolve(text, config, preferred=None):
     changed = ''.join(parts)
     note = f'A frase criticava {F.FORMS[target]["pt"][1]}, a forma nova. A crítica passou para {F.FORMS[rival]["pt"][1]}; confira o sentido.'
     return changed, note, False
+
+
+def detect(texts):
+    """Qual forma o vídeo apresenta como o produto, contando papéis e instruções de uso."""
+    score = {name: {'produto': 0, 'rival': 0, 'instrucoes': 0} for name in F.FORMS}
+    for text in texts:
+        found = analyze(text)
+        for m in found:
+            score[m['forma']][m['papel']] += 1
+        for name in {m['forma'] for m in found if m['papel'] == 'produto'}:
+            if F.instruction(text, {'origem': name}) or F.DOSE.search(text):
+                score[name]['instrucoes'] += 1
+    ranked = sorted(score.items(), key=lambda item: -(item[1]['produto'] + 2 * item[1]['instrucoes']))
+    best, data = ranked[0]
+    points = data['produto'] + 2 * data['instrucoes']
+    second = ranked[1][1]['produto'] + 2 * ranked[1][1]['instrucoes']
+    if not points:
+        return {'forma': None, 'confianca': 'nenhuma', 'contagem': score, 'criticadas': []}
+    confidence = 'alta' if points >= 4 and points >= 2 * max(second, 1) else 'media' if points > second else 'baixa'
+    criticized = [name for name, d in score.items() if d['rival']]
+    return {'forma': best, 'confianca': confidence, 'contagem': score, 'criticadas': criticized}

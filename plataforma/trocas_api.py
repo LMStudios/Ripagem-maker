@@ -302,6 +302,18 @@ def handle(h,path,root):
                     if path.endswith('gerar'):result=G.submit(out,body.get('autoriza_envio'))
                     elif path.endswith('estado'):result=G.state(out)
                     else:result=G.apply(out,body.get('ids'))
+                elif path=='/fatiador/trocas/coerencia-estado':
+                    from . import coerencia as CO
+                    result=CO.check(out)
+                elif path=='/fatiador/trocas/coerencia-ignorar':
+                    from . import coerencia as CO
+                    result=CO.ignore(out,body.get('id'),body.get('motivo',''),body.get('ignorar') is not False)
+                elif path in ('/fatiador/trocas/forma-video-estado','/fatiador/trocas/forma-video'):
+                    from . import forma_video as FVID
+                    result=FVID.state(out) if path.endswith('estado') else FVID.choose(out,body)
+                elif path=='/fatiador/trocas/aprendizado-estado':
+                    from . import aprendizado as A
+                    result=A.summary()
                 elif path=='/fatiador/trocas/editorial':result=E.settings(out,body)
                 elif path=='/fatiador/trocas/speaker-confirmar':result=E.assign(out,body)
                 elif path=='/fatiador/trocas/preflight':result=E.preflight(out)

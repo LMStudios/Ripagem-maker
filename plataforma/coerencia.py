@@ -1,0 +1,166 @@
+"""Checagem final do roteiro inteiro: forma do produto e valores coerentes antes do XML.
+
+O roteiro final é a transcrição original com as falas aprovadas no lugar dos trechos
+que elas substituem. Nada aqui chama IA nem altera textos.
+"""
+import json
+import re
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from . import formas as F, papeis as P, trocas as T
+
+DERIVED = re.compile(
+    r'\b(?:save|saving|savings|off|discount\w*|regular(?:ly)?|retail|normally|usually|a day|per day|daily|each day|a month|per month|'
+    r'economi\w*|desconto\w*|por dia|ao dia|pre[çc]o normal|de\s+(?:R\$|\$)|ahorr\w*|descuento\w*|al d[íi]a|por d[íi]a|precio normal)\b', re.I)
+FREE = re.compile(r'\b(?P<n>\d{1,2}|one|two|three|four|five|six|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|un|una|dos|tres)\s+'
+                  r'(?:free|extra|bonus|gr[áa]tis|de presente|de brinde|de regalo)\s+(?:bottles?|jars?|frascos?|potes?)\b|'
+                  r'\b(?:bottles?|frascos?|potes?)\s+(?:free|gr[áa]tis)\b', re.I)
+SUMMARY = {
+    'forma_nova_criticada': 'A forma do produto está sendo criticada.',
+    'forma_antiga_como_produto': 'A forma antiga ainda aparece como se fosse o produto.',
+    'valor_antigo': 'Valor da oferta antiga ainda falado.',
+    'valor_derivado': 'Economia, desconto ou custo por dia com valor que não bate com a oferta nova.',
+    'kit_antigo': 'Kit que não existe mais na oferta nova.',
+}
+
+
+def amount(value):
+    try:
+        return format(Decimal(str(value)).normalize(), 'f')
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def ignored_path(out):
+    return Path(out) / 'trocas' / 'coerencia_ignorados.json'
+
+
+def ignored(out):
+    file = ignored_path(out)
+    return json.loads(file.read_text()).get('itens', {}) if file.exists() else {}
+
+
+def final_script(out, plan):
+    """Frases do vídeo final: falas aprovadas no lugar do trecho original que cobrem."""
+    from . import falas_visuais as FV
+    from .mencoes import transcript_words
+    file = Path(out) / 'transcricao_bruta.json'
+    if not file.exists():
+        return None
+    words = transcript_words(json.loads(file.read_text()))
+    chosen = sorted((r for r in plan.get('itens', []) if r.get('aprovado')), key=lambda r: r['inicio_ms'])
+    result, used = [], set()
+    for group in FV.sentences(words):
+        a, b = group[0]['start'], group[-1]['end']
+        cover = [r for r in chosen if r['inicio_ms'] < b and r['fim_ms'] > a]
+        if not cover:
+            result.append({'inicio_ms': a, 'fim_ms': b, 'texto': ' '.join(w['text'] for w in group), 'fonte': 'original'})
+        for row in cover:
+            if row['id'] not in used:
+                used.add(row['id'])
+                result.append({'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'], 'texto': row['novo'], 'fonte': 'fala', 'id_fala': row['id']})
+    for row in chosen:
+        if row['id'] not in used:
+            result.append({'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'], 'texto': row['novo'], 'fonte': 'fala', 'id_fala': row['id']})
+    return sorted(result, key=lambda s: s['inicio_ms'])
+
+
+def product_forms(plan, out=None):
+    """(forma do produto, forma antiga) segundo a troca configurada ou a forma informada no início."""
+    form = plan.get('forma') or {}
+    if form.get('ativo'):
+        return form['destino'], form['origem']
+    from . import forma_video as FVID
+    known = plan.get('forma_produto') or (FVID.product(out) if out else None)
+    return (known, None) if known in F.FORMS else (None, None)
+
+
+def offer(out):
+    file = Path(out) / 'trocas' / 'ofertas.json'
+    if not file.exists():
+        return None
+    data = json.loads(file.read_text())
+    cfg = data.get('config') or {}
+    if not cfg.get('kits') or not data.get('blocos'):
+        return None
+    allowed = {amount(k[key]) for k in cfg['kits'] for key in ('unitario', 'total')}
+    allowed |= {amount(v) for v in cfg.get('valores_permitidos', [])}
+    old = {amount(v) for block in data['blocos'] for v in block.get('precos_detectados', [])}
+    starts = [b['start'] for b in data['blocos']]
+    ends = [b['end'] for b in data['blocos']]
+    return {'permitidos': allowed - {None}, 'antigos': old - allowed - {None}, 'quantidades': {k['quantidade'] for k in cfg['kits']},
+            'regiao': (min(starts) - 60000, max(ends) + 120000)}
+
+
+def check(out, plan=None):
+    from . import ofertas as O, valores as VAL
+    plan = T.load(out) if plan is None else plan
+    script = final_script(out, plan)
+    if script is None:
+        return {'itens': [], 'pendencias': [], 'indisponivel': True}
+    product, old_form = product_forms(plan, out)
+    prices = offer(out)
+    skip = ignored(out)
+    issues = []
+
+    def add(kind, sentence, detail):
+        issue_id = T.digest([kind, sentence['inicio_ms'], sentence['texto']])
+        issues.append({'id': issue_id, 'tipo': kind, 'inicio_ms': sentence['inicio_ms'], 'fim_ms': sentence['fim_ms'],
+                       'texto': sentence['texto'], 'fonte': sentence['fonte'], 'id_fala': sentence.get('id_fala'),
+                       'motivo': SUMMARY[kind] + (' ' + detail if detail else ''), 'ignorado': issue_id in skip})
+
+    for sentence in script:
+        text = sentence['texto']
+        if product:
+            roles = P.analyze(text)
+            if any(m['forma'] == product and m['papel'] == 'rival' for m in roles):
+                add('forma_nova_criticada', sentence, f'Troque a crítica para outra forma ou reescreva sem citar {F.FORMS[product]["pt"][1]}.')
+            if old_form and old_form != product and any(m['forma'] == old_form and m['papel'] == 'produto' for m in roles):
+                add('forma_antiga_como_produto', sentence, f'O produto agora é {F.FORMS[product]["pt"][0]}.')
+        if prices:
+            found = [amount(VAL.price_key(m)) for m in VAL.RX_PRICE.finditer(text)]
+            stale = [v for v in found if v in prices['antigos']]
+            if stale:
+                add('valor_antigo', sentence, 'Valores: ' + ', '.join(sorted(set(stale))) + '.')
+            start, end = prices['regiao']
+            inside = start <= sentence['inicio_ms'] <= end
+            if inside and not stale and DERIVED.search(text):
+                unknown = [v for v in found if v not in prices['permitidos']]
+                if unknown:
+                    add('valor_derivado', sentence, 'Valores sem conta na oferta nova: ' + ', '.join(sorted(set(unknown))) + '.')
+            if inside and sentence['fonte'] == 'original':
+                quantity = O.qty(text)
+                if quantity and quantity not in prices['quantidades']:
+                    add('kit_antigo', sentence, f'Kit de {quantity}.')
+    pending = [i for i in issues if not i['ignorado']]
+    return {'itens': issues, 'pendencias': pending, 'forma_produto': product, 'forma_antiga': old_form, 'checa_valores': bool(prices)}
+
+
+def require(out, plan=None):
+    report = check(out, plan)
+    if report['pendencias']:
+        first = report['pendencias'][0]
+        t = first['inicio_ms'] // 1000
+        raise ValueError(f"A checagem final encontrou {len(report['pendencias'])} trecho(s) incoerente(s) no roteiro. "
+                         f"Primeiro em {t // 60:02}:{t % 60:02}: {first['motivo']} Corrija em Falas ou marque como conferido. Nenhum XML novo foi gerado.")
+    return report
+
+
+def ignore(out, issue_id, reason='', value=True):
+    if not isinstance(issue_id, str) or not issue_id:
+        raise ValueError('Escolha um trecho da checagem final.')
+    with T.LOCK:
+        report = check(out)
+        known = {i['id']: i for i in report['itens']}
+        if issue_id not in known:
+            raise ValueError('Este trecho mudou. Atualize a checagem final.')
+        items = ignored(out)
+        if value:
+            items[issue_id] = {'motivo': str(reason or 'Conferido pelo editor')[:300], 'tipo': known[issue_id]['tipo'], 'texto': known[issue_id]['texto']}
+        else:
+            items.pop(issue_id, None)
+        T.write(ignored_path(out), {'itens': items})
+        from . import aprendizado as A
+        A.record(out, 'coerencia_ignorada' if value else 'coerencia_restaurada', {'checagem': known[issue_id]['tipo'], 'original': known[issue_id]['texto']})
+    return check(out)
