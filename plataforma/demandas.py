@@ -150,12 +150,10 @@ def check_url(url):
     if p.scheme not in ('http','https') or not p.hostname or p.username or p.password:
         raise ValueError('Use um link HTTP/HTTPS válido, sem usuário ou senha na URL.')
 
-def download(job, url, label="Vídeo de origem"):
+def fetch_to(job, url, dest, label="Vídeo de origem"):
+    """Baixa um link (Drive compartilhado, HTTP direto ou HLS VOD) para dest. Não registra na biblioteca."""
     check_url(url)
-    vid = uuid.uuid4().hex[:10]
-    directory = M.vdir(vid)
-    directory.mkdir(parents=True)
-    dest = directory/'original.mp4'
+    dest = Path(dest)
     p = urlparse(url)
     if p.hostname in ('drive.google.com','www.drive.google.com'):
         match = re.search(r'/d/([\w-]+)',p.path)
@@ -164,38 +162,45 @@ def download(job, url, label="Vídeo de origem"):
         url = 'https://drive.google.com/uc?export=download&id='+fileid
     phase(job,'download',label)
     job.step = 'Conectando para baixar '+label
-    try:
-        if p.path.lower().endswith('.m3u8'):
-            download_hls(job,url,dest,label)
-            info=M.probe(dest)
-            M.write_meta(vid,id=vid,nome=f'Download {vid}',arquivo=dest.name,criado=M.now(),status='importado',probe=info,confirmado={})
-            return vid
-        with requests.Session() as session:
-            response = session.get(url,stream=True,timeout=(20,60))
-            # Google Drive pede confirmação para arquivos grandes.
+    if p.path.lower().endswith('.m3u8'):
+        download_hls(job,url,dest,label)
+        return dest
+    with requests.Session() as session:
+        response = session.get(url,stream=True,timeout=(20,60))
+        # Google Drive pede confirmação para arquivos grandes.
+        if 'text/html' in response.headers.get('Content-Type',''):
+            page = response.text
+            response.close()
+            action = re.search(r'<form[^>]+action="([^"]+)"',page)
+            fields = dict(re.findall(r'<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"',page))
+            if action and 'drive.google.com' in url and urlparse(html.unescape(action[1])).hostname in ('drive.google.com','drive.usercontent.google.com'):
+                response = session.get(html.unescape(action[1]),params=fields,stream=True,timeout=(20,60))
+            else:
+                raise ValueError('O link retornou uma página HTML. Compartilhe o arquivo do Drive ou use a URL direta do vídeo/CDN.')
+        with response:
+            response.raise_for_status()
             if 'text/html' in response.headers.get('Content-Type',''):
-                page = response.text
-                response.close()
-                action = re.search(r'<form[^>]+action="([^"]+)"',page)
-                fields = dict(re.findall(r'<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"',page))
-                if action and 'drive.google.com' in url and urlparse(html.unescape(action[1])).hostname in ('drive.google.com','drive.usercontent.google.com'):
-                    response = session.get(html.unescape(action[1]),params=fields,stream=True,timeout=(20,60))
-                else:
-                    raise ValueError('O link retornou uma página HTML. Compartilhe o arquivo do Drive ou use a URL direta do vídeo/CDN.')
-            with response:
-                response.raise_for_status()
-                if 'text/html' in response.headers.get('Content-Type',''):
-                    raise ValueError('Download exige acesso. Libere o arquivo no Drive ou informe o link direto.')
-                progress=DownloadProgress(job,label,response.headers)
-                with dest.open('wb') as fp:
-                    for chunk in response.iter_content(64*1024):
-                        if job.cancel: raise M.Cancelled()
-                        fp.write(chunk)
-                        progress.add(len(chunk))
-                progress.update(force=True)
-                if job.cancel: raise M.Cancelled()
-        phase(job,'analise','Análise do arquivo baixado')
-        job.step='Conferindo o download de '+label
+                raise ValueError('Download exige acesso. Libere o arquivo no Drive ou informe o link direto.')
+            progress=DownloadProgress(job,label,response.headers)
+            with dest.open('wb') as fp:
+                for chunk in response.iter_content(64*1024):
+                    if job.cancel: raise M.Cancelled()
+                    fp.write(chunk)
+                    progress.add(len(chunk))
+            progress.update(force=True)
+            if job.cancel: raise M.Cancelled()
+    phase(job,'analise','Análise do arquivo baixado')
+    job.step='Conferindo o download de '+label
+    return dest
+
+def download(job, url, label="Vídeo de origem"):
+    check_url(url)
+    vid = uuid.uuid4().hex[:10]
+    directory = M.vdir(vid)
+    directory.mkdir(parents=True)
+    dest = directory/'original.mp4'
+    try:
+        fetch_to(job, url, dest, label)
         info = M.probe(dest)
         M.write_meta(vid,id=vid,nome=f'Download {vid}',arquivo=dest.name,criado=M.now(),status='importado',probe=info,confirmado={})
         return vid

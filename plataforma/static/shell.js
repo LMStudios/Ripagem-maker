@@ -12,6 +12,7 @@
  /* ------------------------------------------------------------ comandos */
  const BASE = [
   ['Começar', 'Nova ripagem', 'Troca de potes do vídeo à entrega', '/fatiador?inicio=novo', 'swap', 'novo nova troca potes ripagem comecar'],
+  ['Começar', 'Otimização', 'Troque só os valores dos kits a partir da task', '/fatiador?inicio=otimizacao', 'swap', 'otimizacao otimizar precos preco kits valores task squad'],
   ['Começar', 'Continuar projeto', 'Reabra um trabalho salvo', '/fatiador?inicio=continuar', 'folder', 'continuar retomar abrir'],
   ['Ir para', 'Painel', 'Visão geral e projetos recentes', '/#/', 'home', 'inicio home'],
   ['Ir para', 'Projetos', 'Todos os projetos e pastas', '/#/projetos', 'folder', 'pastas trabalhos'],

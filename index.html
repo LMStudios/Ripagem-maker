@@ -298,6 +298,8 @@ async function startTranscription(automatic=null){
   $("step").textContent="Enviando para o app… 0%";
   const x=new XMLHttpRequest(); x.open("POST","/upload");
   x.setRequestHeader("X-Optimization",window.RipagemOptimization?.pending()?"1":"0");
+  if(window.RipagemOptimization?.pending())x.setRequestHeader("X-Optimization-Task",encodeURIComponent(window.RipagemOptimization.task?.()||""));
+  if(file.linkedSource)x.setRequestHeader("X-Linked-Source",file.linkedSource);
   if(automatic)x.setRequestHeader('X-Ripagem-Automatica',encodeURIComponent(JSON.stringify(automatic)));
   const h={"X-Nomenclatura":encodeURIComponent(JSON.stringify(naming)),"X-Filename":encodeURIComponent(file.name),"X-Lang":$("lang").value,"X-Speakers":$("spk").value,
     "X-Pad-Ms":$("pad").value,"X-Min-Ms":$("minms").value,
@@ -611,8 +613,8 @@ initWizard();
 <script src="/static/deteccao-visual.js?v=3.11.0"></script>
 <script src="/static/legendas.js?v=3.10.1"></script>
 <script src="/static/legendas-video.js?v=1"></script>
-<script src="/static/otimizacao.js?v=3.9.0"></script>
-<script src="/static/otimizacao-ofertas.js?v=3.8.3"></script>
+<script src="/static/otimizacao.js?v=3.16.0"></script>
+<script src="/static/otimizacao-ofertas.js?v=3.16.0"></script>
 <script src="/static/tarefas-ui.js?v=3.8.0"></script>
 <script src="/static/fatiador-projeto.js?v=3.10.16"></script>
 <script src="/static/graphite.js?v=3.10.23"></script>
@@ -627,7 +629,9 @@ initWizard();
 <script src="/static/broll.js?v=3.15.0-r1"></script>
 <link rel="stylesheet" href="/static/studio-layout.css?v=3.15.0-r1">
 <link rel="stylesheet" href="/static/design.css?v=4.0.0">
-<script src="/static/shell.js?v=4.0.0"></script>
-<script src="/static/studio-layout.js?v=3.14.0"></script>
+<script src="/static/shell.js?v=4.0.1"></script>
+<script src="/static/studio-layout.js?v=3.16.0"></script>
+<link rel="stylesheet" href="/static/otimizacao-simples.css?v=1">
+<script src="/static/otimizacao-simples.js?v=1"></script>
 </body>
 </html>

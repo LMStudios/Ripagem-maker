@@ -29,7 +29,8 @@ def validate(config, prices):
         raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
     demand = str(config.get('demanda', '')).strip()
     if prices:
-        O.config({'demanda': demand})
+        from . import kits_otimizacao as K
+        K.parse_task(demand) if K.is_task(demand) else O.config({'demanda': demand})
     form = FORMS.normalize(config.get('forma'))
     voices = config.get('vozes', {})
     if not isinstance(voices, dict) or len(voices) > 20 or any(
@@ -138,14 +139,19 @@ def candidates(plan):
 def prepare_offer_mentions(out, rows):
     from . import visuais as VIS
 
-    if any(len(row.get('ofertas_incluidas', [])) != 1 for row in rows):
+    def kit(row):
+        kits = row.get('ofertas_incluidas', [])
+        inserted = row.get('kits_inseridos', [])
+        # Fala com o kit novo inserido entre outros: o take mostra o kit que passa a ser falado.
+        return kits[0] if len(kits) == 1 else inserted[0] if len(inserted) == 1 else None
+    if any(kit(row) is None for row in rows):
         raise ValueError('Uma fala reúne vários kits ou usa troca avulsa. Associe os takes aos kits em Takes para evitar mostrar uma quantidade errada.')
     if not T.load(out).get('somente_valores') and VIS.first_product_mention(out) is None:
         raise ValueError('Não encontrei a primeira menção do produto no vídeo. Confira a identificação em Falas e os intervalos em Takes.')
     state = VIS.load(out)
     state.update(mentions=[
         {'id': T.digest(['oferta', row['id']]), 'start': row['inicio_ms'], 'end': row['fim_ms'],
-         'kit': row['ofertas_incluidas'][0], 'selected': True, 'text': row['novo']}
+         'kit': kit(row), 'selected': True, 'text': row['novo']}
         for row in rows
     ], basis=VIS.basis(out))
     VIS.write(out, state)

@@ -145,6 +145,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
                 elif prior.get('forma_ia_aplicada') and prior.get('base_novo')==row['base_novo']:
                     row.update(forma_ia_aplicada=True,forma_pendente=True,forma_avisos=prior.get('forma_avisos',[]))
             if 'ofertas_incluidas' in p:row['ofertas_incluidas']=p['ofertas_incluidas']
+            if p.get('kits_inseridos'):row['kits_inseridos']=p['kits_inseridos']
             rows.append(row)
         plan={'somente_valores':only_prices,'produto':product,'produto_aliases':meta.get('produto_aliases',''),'produto_novo':product if only_prices else meta.get('produto_novo') or '', 'incluir_precos':include_prices,'speakers':sorted(set(speakers)|{r['speaker'] for r in rows}),'itens':rows,'fps':info['fps'],'duracao_s':info['duration'],'revisao':None,'samples':previous.get('samples',{}),'modo_duracao':previous.get('modo_duracao','fixo' if previous else 'expandir'),'forma':form,'editorial':previous.get('editorial',{}),'trilha':previous.get('trilha',{}),'voz_teste':previous.get('voz_teste'),'recuperadas_visuais':recovered}
         from . import identidade_entrega as ID

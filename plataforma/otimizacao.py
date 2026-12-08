@@ -31,11 +31,13 @@ def state(out, body=None):
         if not isinstance(body['ativar'], bool):
             raise ValueError('Escolha ligar ou desligar a otimização.')
         if body['ativar']:
-            T.write(path(out), {'ativo': True})
+            # Religar preserva a task e o resultado da adaptação já guardados.
+            saved = json.loads(path(out).read_text()) if path(out).exists() else {}
+            T.write(path(out), {**saved, 'ativo': True})
         elif path(out).exists():
             path(out).unlink()
     on = active(out)
-    return {'ativo': on, 'somente_valores': on, 'precos_preparados': (Path(out) / 'precos_TROCA.json').exists()}
+    return {'ativo': on, 'somente_valores': on, 'precos_preparados': (Path(out) / 'precos_TROCA.json').exists(), **(task(out) if on else {})}
 
 
 def prepare(out, product):
@@ -44,3 +46,33 @@ def prepare(out, product):
     T.write(Path(out)/'frases_OTIMIZACAO.json', {
         'produto': product, 'produto_novo': product, 'produto_aliases': '',
         'frases': [], 'resumo': 'Somente preços e kits. Informe os valores novos na etapa Falas.'})
+
+
+def task(out):
+    """Task do squad guardada com a otimização (texto, resultado e erro da adaptação automática)."""
+    if not path(out).exists():
+        return {}
+    data = json.loads(path(out).read_text())
+    return {k: data[k] for k in ('tarefa', 'adaptado', 'erro_tarefa') if k in data}
+
+
+def adapt_task(out, text):
+    """Depois da transcrição: lê a task, monta a lista e já adapta os preços dos kits, sem gerar vozes."""
+    from . import ofertas as O, valores as VAL
+    text = str(text or '').strip()[:6000]
+    data = json.loads(path(out).read_text()) if path(out).exists() else {'ativo': True}
+    data.update(tarefa=text, adaptado=False)
+    data.pop('erro_tarefa', None)
+    T.write(path(out), data)
+    if not text:
+        return data
+    try:
+        if not T.plan_path(out).exists():
+            meta = json.loads((Path(out) / 'frases_OTIMIZACAO.json').read_text())
+            T.build(out, meta['produto'], True, only_prices=True)
+        O.apply(out, O.preview(out, {'demanda': text}, VAL.RX_PRICE, VAL.price_key))
+        data['adaptado'] = True
+    except (ValueError, KeyError, OSError) as error:
+        data['erro_tarefa'] = str(error)
+    T.write(path(out), data)
+    return data

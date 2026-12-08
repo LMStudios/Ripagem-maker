@@ -32,13 +32,13 @@
     active=state.ativo;banner.hidden=!active;document.dispatchEvent(new CustomEvent('optimization:state'));
     banner.innerHTML=active?`<b>Otimização · trocar valores dos kits</b> · somente preços e quantidades de kits · nome e modo de uso preservados`:'';
     const help=document.querySelector('[data-w-panel="3"] > p.meta');
-    if(help){help.dataset.original??=help.textContent;help.textContent=active?'Otimização: cole a solicitação das três ofertas em Preços e kits e clique em “Identificar e adaptar os três kits”. Depois confira e aprove os textos.':help.dataset.original;}
+    if(help){help.dataset.original??=help.textContent;help.textContent=active?'Otimização: confira o antes e depois dos preços dos kits e aprove. Para refazer, cole a task em Preços e kits.':help.dataset.original;}
     document.body.classList.toggle('optimization-only',active);
     if(!active)return;
     // Preços e kits saem do “opcional” e ficam no topo da etapa Falas.
     const panel=$('pcard')?.closest('details');
     if(panel){panel.open=true;panel.querySelector('summary').textContent='Preços e kits da otimização';$('wizard-slot-3')?.prepend(panel);}
-    if($('pdetect')&&!$('pdet')?.textContent.trim())$('pdetect').click();
+    // A tabela numérica avulsa (todos os valores citados) só é detectada quando o editor abre o modo avançado.
   }
   const previousShow=window.show;
   if(previousShow)window.show=async function(s){

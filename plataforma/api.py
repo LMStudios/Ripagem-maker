@@ -219,6 +219,9 @@ def handle(h, method):
                 raise
         elif path == "/api/demanda/catalogo" and method == "GET":
             _send(h, 200, {"copy": D.COPY, "editores": D.EDITORES})
+        elif path == "/api/demanda/classificar" and method == "POST":
+            from . import entrada_tarefas as ET
+            _send(h, 200, ET.classify(_body(h).get("texto", "")))
         elif path == "/api/demanda/interpretar" and method == "POST":
             _send(h, 200, D.parse(_body(h).get("texto", "")))
         elif path == "/api/demanda/nome" and method == "POST":

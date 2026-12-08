@@ -11,7 +11,7 @@ from .api import STATIC, _send
 
 PAGES = {'/', '/painel', '/fatiador'}
 PUBLIC_GET = {'/api/recursos', '/api/desktop/status'}
-NEW_PROJECT = {'/upload/check', '/upload', '/api/ml/upload'}
+NEW_PROJECT = {'/upload/check', '/upload', '/upload/link', '/api/ml/upload'}
 
 
 def authorize(handler, method, path):

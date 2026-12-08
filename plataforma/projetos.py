@@ -175,7 +175,9 @@ def summary(out, with_size=False, *, active=None):
         except OSError:
             continue
     modified = max(times, default=folder_stat.st_mtime)
-    row = {'pasta': out.name, 'caminho': str(resolved), 'nome': display_name(original, new_product, meta.get('nome') or out.name), 'produto': product,
+    # Otimização: o nome vem da task ("GLYCORESET 06 - OTIMIZAÇÃO DE FORMATO"), não "produto → produto".
+    title = meta.get('nome') if meta.get('tipo') == 'otimizacao' and meta.get('nome') else display_name(original, new_product, meta.get('nome') or out.name)
+    row = {'pasta': out.name, 'caminho': str(resolved), 'nome': title, 'tipo': meta.get('tipo', 'ripagem'), 'produto': product,
            'produto_original': original, 'produto_novo': new_product,
            'criado': meta.get('criado') or datetime.fromtimestamp(folder_stat.st_ctime).isoformat(timespec='seconds'),
            'atualizado': modified, 'etapa': stage, 'favorito': bool(meta.get('favorito')),

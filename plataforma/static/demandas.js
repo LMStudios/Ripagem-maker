@@ -31,12 +31,32 @@ routes['/demanda']=async()=>{
   $('#view').innerHTML=`<div class="page-h"><div><h1>Microlead’s</h1><p>Cole a solicitação com links numerados ou no formato “pegar essa ML e plugar nessa VSL”.</p></div></div>
   <div class="card"><label class="f">Solicitação completa<textarea id="d-texto" rows="10" placeholder="VSL: https://…\nDELAY: 58:40\n1. https://… (pegar essa ML até 1:32 e trocar pela da VSL que termina em 1:57)"></textarea></label><button class="btn pri" id="d-ler">Interpretar demanda</button><button class="btn" id="d-manual">Preencher manualmente</button><p class="small mute">Aceita MP4, playlists HLS (.m3u8) de vídeos completos e arquivos compartilhados do Google Drive. O link da página serve apenas como referência; a montagem usa os links de vídeo da explicação.</p></div><p><a class="btn" href="#/microlead">Montar com arquivos locais</a></p><div id="d-plano"></div><div id="d-jobs"></div>`;
   $('#d-texto').value=ls.get('dr.demanda.texto','');
-  $('#d-ler').onclick=async()=>{try{ls.set('dr.demanda.texto',$('#d-texto').value);demandaPlano=await post('/api/demanda/interpretar',{texto:$('#d-texto').value});await showPlan();$('#d-plano').scrollIntoView({block:'start',behavior:'smooth'});}catch(e){toast(e.message,true);}};
+  $('#d-ler').onclick=async()=>{try{ls.set('dr.demanda.texto',$('#d-texto').value);
+    // Task de otimização do squad vai direto para a otimização, não para uma montagem de ML.
+    const tipo=await post('/api/demanda/classificar',{texto:$('#d-texto').value});
+    if(tipo.tipo==='otimizacao'){demandaPlano=null;showOptimization(tipo);return;}
+    demandaPlano=await post('/api/demanda/interpretar',{texto:$('#d-texto').value});await showPlan();$('#d-plano').scrollIntoView({block:'start',behavior:'smooth'});}catch(e){toast(e.message,true);}};
   $('#d-manual').onclick=async()=>{demandaPlano={variacoes:[{}],avisos:[]};await showPlan();};
   if(demandaPlano) await showPlan();
   await demandaJobs();
   pollTimer=setInterval(()=>demandaJobs().catch(()=>{}),2000);
 };
+function openOptimization(text){
+  try{sessionStorage.setItem('ripagem.otimizacao.tarefa',text);}catch{}
+  location.href='/fatiador?inicio=otimizacao';
+}
+function showOptimization(t){
+  const money=v=>(t.moeda||'$')+v;
+  $('#d-plano').innerHTML=`<div class="card" style="margin-top:18px"><p class="small mute">OTIMIZAÇÃO DETECTADA</p><h2>${esc(t.titulo||'Otimização de preços e kits')}</h2>
+  ${t.kits?`<p>${t.kits.map(k=>`<b>${k.quantidade} ${k.quantidade===1?'pote':'potes'}</b> ${esc(money(k.unitario))}/pote (total ${esc(money(k.total))})`).join(' · ')}</p>`:''}
+  ${t.erro_kits?`<p class="banner">${esc(t.erro_kits)}</p>`:''}
+  ${t.vsl_url?`<p class="small mute">VSL: ${esc(t.vsl_url)}</p>`:''}
+  <p class="small mute">${(t.motivos||[]).map(esc).join(' ')} A otimização troca só os valores dos kits na VSL finalizada, sem montar microleads.</p>
+  <div class="row"><button class="btn pri" id="d-otimizar">Abrir otimização →</button><button class="btn" id="d-como-ml">Tratar como microlead</button></div></div>`;
+  $('#d-otimizar').onclick=()=>openOptimization(t.texto||$('#d-texto').value);
+  $('#d-como-ml').onclick=async()=>{try{demandaPlano=await post('/api/demanda/interpretar',{texto:$('#d-texto').value});await showPlan();}catch(e){toast(e.message,true);}};
+  $('#d-plano').scrollIntoView({block:'start',behavior:'smooth'});
+}
 async function showPlan(){
   const p=demandaPlano,c=await catalogo();
   $('#d-plano').innerHTML=`<div class="card" style="margin-top:18px"><h2>Confira a direção da troca</h2><div id="d-resumo-montagem" class="banner" style="display:block"></div>${(p.observacoes||[]).map(a=>`<p class="small mute">${esc(a)}</p>`).join('')}${p.nicho||p.prazo?`<p class="small mute">${esc(p.nicho||'')}${p.prazo?' · Prazo informado: '+esc(p.prazo):''}</p>`:''}${(p.avisos||[]).map(a=>`<p class="banner">${esc(a)}</p>`).join('')}

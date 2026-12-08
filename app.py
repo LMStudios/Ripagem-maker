@@ -453,6 +453,9 @@ def _fmt_new_price(orig, new):
     return f"{new} {orig.group('word') or orig.group('spoken_currency')}"
 
 
+KITS_TASK_LINE = re.compile(r'^\s*(?:valores\s*:)?\s*\d{1,2}\s*/', re.I)
+
+
 def swap_prices(text, mapa_p, mapa_q):
     changed = []
 
@@ -888,6 +891,9 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         if prod and prod.get("otimizacao"):
             from plataforma import otimizacao as OT
             OT.prepare(out,prod["product"])
+            title = next((line.strip() for line in str(prod.get("tarefa") or "").splitlines() if line.strip()), "")
+            PROJ.write_meta(out, tipo="otimizacao", nome=(title[:120] if title and not KITS_TASK_LINE.match(title)
+                                                         else f"{prod['product']} · Otimização"))
         if prod and 'nomenclatura' in prod:
             from plataforma import identidade_entrega as ID
             ID.save(out,prod['nomenclatura'])
@@ -931,6 +937,12 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         if prod and prod.get("otimizacao"):
             frases=[]
             resumo_f="Otimização de preços e kits: informe os valores novos na etapa Falas. Menções ao produto não foram buscadas."
+            if prod.get("tarefa"):
+                from plataforma import otimizacao as OT
+                set_state(jid, step="Adaptando os preços dos kits da task…", pct=94)
+                adapted = OT.adapt_task(out, prod["tarefa"])
+                resumo_f = ("Preços dos kits adaptados pela task. Confira o antes e depois e aprove."
+                            if adapted.get("adaptado") else "Não consegui adaptar a task automaticamente: " + adapted.get("erro_tarefa", ""))
         elif prod and prod.get("product"):
             set_state(jid, step="Achando as frases com o nome do produto…", pct=94)
             frases, resumo_f = write_phrases(
@@ -1329,6 +1341,30 @@ class H(BaseHTTPRequestHandler):
                                        "jsx": f"premiere_{tag}.jsx"})
             except Exception as e:  # noqa: BLE001
                 return self.send(500, {"erro": str(e)})
+        if p.path == "/upload/link":
+            # VSL pelo link da task: baixa para a pasta de envios; o /upload recebe só o token.
+            from plataforma import ml_core as MLC, vsl_link as VL
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 20000)) or b"{}")
+                url = str(body.get("url", "")).strip()
+                from plataforma import demandas as DEM
+                DEM.check_url(url)
+                job = MLC.submit("vsl_link", "Baixar a VSL do link", VL.download, "render", dedupe_key=url, url=url, uploads=str(UPLOADS))
+                return self.send(200, job.to_dict())
+            except (ValueError, TypeError) as e:
+                return self.send(400, {"erro": str(e)})
+        if p.path == "/otimizacao/tarefa":
+            # Confere a task colada antes de enviar a VSL: kits, preços, totais e produto do título.
+            from plataforma import kits_otimizacao as KITS
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 20000)) or b"{}")
+                text = str(body.get("texto", ""))[:6000]
+                if not KITS.is_task(text):
+                    return self.send(400, {"erro": "Não encontrei os kits. Use a linha de valores da task, como 1/3/6 → [79-59-35], ou a tabela de potes."})
+                from plataforma import entrada_tarefas as ET
+                return self.send(200, {**KITS.parse_task(text), "produto": KITS.product(text), "vsl_url": ET._vsl_url(text)})
+            except (ValueError, TypeError) as e:
+                return self.send(400, {"erro": str(e)})
         if p.path in ("/precos", "/precos/aplicar"):
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -1384,6 +1420,15 @@ class H(BaseHTTPRequestHandler):
         if prod["otimizacao"]:
             prod["product"] = prod["product"] or prod["novo"] or "Otimização de preços"
             prod["novo"] = prod["product"]
+            prod["tarefa"] = unquote(self.headers.get("X-Optimization-Task", ""))[:6000]
+            if prod["tarefa"].strip():
+                from plataforma import kits_otimizacao as KITS
+                try:
+                    KITS.parse_task(prod["tarefa"]) if KITS.is_task(prod["tarefa"]) else None
+                except ValueError as error:
+                    return self.send(400, {"erro": "Confira a task antes de transcrever: " + str(error)})
+                if prod["product"] == "Otimização de preços" and KITS.product(prod["tarefa"]):
+                    prod["product"] = prod["novo"] = KITS.product(prod["tarefa"])
         auto = self.headers.get('X-Ripagem-Automatica')
         if auto is not None:
             from plataforma import automatico as AUTO
@@ -1396,8 +1441,14 @@ class H(BaseHTTPRequestHandler):
         UPLOADS.mkdir(exist_ok=True)
         dst = UPLOADS / f"{uuid.uuid4().hex}{Path(name).suffix}"
         from plataforma.uploads import receive
+        linked = self.headers.get("X-Linked-Source", "")
         try:
-            receive(self.rfile, self.headers.get("Content-Length", 0), dst)
+            if linked:
+                from plataforma import vsl_link as VL
+                self.rfile.read(min(int(self.headers.get("Content-Length", 0) or 0), 1024))
+                dst = VL.claim(UPLOADS, linked, dst.with_suffix(".mp4"))
+            else:
+                receive(self.rfile, self.headers.get("Content-Length", 0), dst)
             if auto is not None:
                 from plataforma import trocas as T
                 if not T.probe(dst)['video']:raise ValueError('Use um vídeo com áudio no modo automático.')

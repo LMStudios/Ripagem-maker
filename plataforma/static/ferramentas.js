@@ -29,7 +29,7 @@
    ${interrupted.length ? `<details class="clean-interrupted"><summary><span role="status">${interrupted.length} tarefa(s) interrompida(s) · arquivos salvos preservados</span><span class="small">Ver detalhes</span></summary>${interrupted.map(j => `<p class="small">${esc(j.title)}: ${esc(j.error)}</p>`).join('')}</details>` : ''}
    <section class="card clean-home-start" aria-labelledby="home-start-title">
     <div><span class="clean-eyebrow">TROCA DE POTES</span><h2 id="home-start-title">Do vídeo à entrega.</h2><p>Textos, vozes e takes no mesmo fluxo, com seu trabalho salvo a cada etapa.</p>
-     <div class="clean-home-actions"><a class="btn pri" href="/fatiador?inicio=novo">Nova ripagem <span aria-hidden="true">→</span></a><a class="btn ghost" href="/fatiador?inicio=continuar">Continuar projeto</a></div>
+     <div class="clean-home-actions"><a class="btn pri" href="/fatiador?inicio=novo">Nova ripagem <span aria-hidden="true">→</span></a><a class="btn ghost" href="/fatiador?inicio=continuar">Continuar projeto</a><a class="btn ghost" href="/fatiador?inicio=otimizacao" title="Troque só os valores dos kits a partir da task">Otimização</a></div>
     </div>
     <ol class="clean-home-steps" aria-label="Etapas da ripagem"><li><span>01</span> Importar vídeo</li><li><span>02</span> Revisar falas e takes</li><li><span>03</span> Entregar para o Premiere</li></ol>
    </section>

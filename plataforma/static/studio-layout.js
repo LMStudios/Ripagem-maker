@@ -137,7 +137,9 @@
     qa('button', movedRow || document.createElement('div')).forEach(b => b.classList.toggle('sl-primary', !target && !b.classList.contains('ghost') && !b.hasAttribute('data-w-back') && !/^Voltar/.test(b.textContent.trim()) && visible(b)));
     $('sl-status').textContent = statusText(step);
     const plan = window.SwapUX?.plan;
-    $('sl-project').innerHTML = plan ? `<b>${(plan.produto || '').replace(/[<>&]/g, '')} → ${(plan.produto_novo || '').replace(/[<>&]/g, '')}</b>` : 'Troca de potes';
+    const clean = v => (v || '').replace(/[<>&]/g, '');
+    // Otimização mantém o produto: o cabeçalho mostra o tipo do trabalho em vez de "produto → produto".
+    $('sl-project').innerHTML = plan ? (plan.somente_valores ? `<b>${clean(plan.produto)} · Otimização</b>` : `<b>${clean(plan.produto)} → ${clean(plan.produto_novo)}</b>`) : 'Troca de potes';
     let work = ''; try { work = folder; } catch (e) { work = ''; }
     $('sl-folder').hidden = !work;
     $('sl-tools').hidden = !counts[step];

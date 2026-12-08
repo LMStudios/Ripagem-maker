@@ -119,8 +119,25 @@ def fingerprint(out):
     plan=T.load(out);raw=Path(out)/'transcricao_bruta.json'
     return T.digest([hashlib.sha256(raw.read_bytes()).hexdigest(),[[r['id'],r['novo'],r['speaker'],r.get('aprovado'),r.get('audio')] for r in plan['itens']]])
 
+def preview_task(out,body):
+    """Task do squad (1/3/6 → [79-59-35]): kits originais lidos da fala, só os preços dos kits trocados."""
+    from . import kits_otimizacao as K
+    task=K.parse_task(body.get('demanda',''));base=fingerprint(out)
+    raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
+    result=K.adapt(raw,task,sentences)
+    if not result['blocos']:
+        extra=(' Confira: '+'; '.join(r['motivo'] for r in result['revisar'][:3])) if result['revisar'] else ''
+        raise ValueError('Os preços dos kits na VSL já correspondem à task. Nenhuma fala precisa mudar.'+extra)
+    cfg={**task,'moeda':result['moeda'],'dias_por_frasco':None,'dias_origem':'ausente','mapa_precos':result['mapa_precos']}
+    inserted=[o for o in result['ofertas'] if not o['identificada']]
+    note=' '.join(f"O kit de {o['quantidade']} não aparece na VSL: entra logo depois do kit de {o['inserido_apos']}." for o in inserted)
+    return {'config':cfg,'base':base,'blocos':result['blocos'],'novas_ofertas':result['novas_ofertas'],'ofertas':result['ofertas'],'revisar':result['revisar'],
+            'observacao':(note+' ' if note else '')+'Somente os preços dos kits foram trocados; bônus e outros valores ficam como estão. Nenhuma voz foi gerada e os textos ainda precisam de aprovação.'}
+
 def preview(out,body,price_pattern,price_key):
     if not OT.active(out):raise ValueError('Escolha Otimização de preços e kits no início.')
+    from . import kits_otimizacao as K
+    if K.is_task(body.get('demanda','')):return preview_task(out,body)
     cfg=config(body);base=fingerprint(out);plan=T.load(out);raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
     source=blocks(raw,price_pattern,price_key);product=plan.get('produto_novo') or plan['produto']
     tiers={r['original']:r for r in cfg['kits']};items=[];detected=set()
@@ -158,9 +175,9 @@ def apply(out,result):
         old_prices=file.read_bytes() if file.exists() else None
         old_offers=saved.read_bytes() if saved.exists() else None
         if old_prices is not None:T.write(Path(out)/'trocas'/('precos_antes_ofertas_'+hashlib.sha256(old_prices).hexdigest()[:20]+'.json'),json.loads(old_prices))
-        phrases=[{'n':i+1,'start':r['start'],'end':r['end'],'text':r['text'],'novo':r['novo'],'speaker':r['speaker'],'revisar':[],'ofertas_incluidas':r['ofertas_incluidas']} for i,r in enumerate(result['blocos'])]
+        phrases=[{'n':i+1,'start':r['start'],'end':r['end'],'text':r['text'],'novo':r['novo'],'speaker':r['speaker'],'revisar':[],'ofertas_incluidas':r['ofertas_incluidas'],**({'kits_inseridos':r['kits_inseridos']} if r.get('kits_inseridos') else {})} for i,r in enumerate(result['blocos'])]
         try:
-            T.write(file,{'frases':phrases,'modo':'blocos_oferta','config':result['config'],'mapa_precos':{},'mapa_qtd':{}})
+            T.write(file,{'frases':phrases,'modo':'blocos_oferta','config':result['config'],'mapa_precos':result['config'].get('mapa_precos',{}),'mapa_qtd':{}})
             plan=T.build(out,previous['produto'],True)
             plan['modo_duracao']='expandir'
             by_time={(r['inicio_ms'],r['fim_ms']):r for r in plan['itens']}
