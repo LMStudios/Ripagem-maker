@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Boas práticas de ripagem · Ripagem Maker</title>
+<style>
+/* Mesmos tokens do design.css (Ripagem Maker 4), para a página funcionar sozinha
+   ou embutida no app (onboarding do primeiro acesso e menu "Boas práticas"). */
+:root{
+  color-scheme:dark;
+  --bg:#0d0e12;--side:#111217;--panel:#16181e;--panel-2:#1d1f27;--panel-3:#252833;
+  --line:#252832;--line-2:#343844;
+  --ink:#eceef4;--mute:#a6abb9;--faint:#8a90a0;
+  --acc:#a99cff;--acc-strong:#6655f2;--acc-soft:rgba(140,124,255,.14);--acc-line:rgba(160,146,255,.38);
+  --ok:#62d39c;--ok-soft:rgba(98,211,156,.12);
+  --warn:#f1c470;--warn-soft:rgba(241,196,112,.12);
+  --err:#ff8e8e;--err-soft:rgba(255,142,142,.12);
+  --r-sm:8px;--r:12px;--r-lg:16px;
+  --font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono","Cascadia Code",Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 var(--font);-webkit-font-smoothing:antialiased}
+a{color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.bp{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+.bp-nav{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--side);border-right:1px solid var(--line);padding:20px 12px}
+.bp-nav h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);margin:0 8px 10px}
+.bp-nav a{display:flex;gap:8px;align-items:center;padding:7px 8px;border-radius:var(--r-sm);color:var(--mute);text-decoration:none}
+.bp-nav a:hover,.bp-nav a[aria-current="true"]{background:var(--acc-soft);color:var(--ink)}
+.bp-nav .n{font-variant-numeric:tabular-nums;color:var(--faint);width:18px}
+.bp-nav .tag{margin-left:auto;font-size:10.5px;color:var(--warn);white-space:nowrap}
+main{max-width:860px;padding:32px 40px 80px}
+header h1{font-size:28px;letter-spacing:-.02em;margin:0 0 6px}
+header p{color:var(--mute);margin:0}
+section{padding-top:28px;margin-top:28px;border-top:1px solid var(--line)}
+section h2{font-size:20px;letter-spacing:-.015em;margin:0 0 10px}
+section h3{font-size:15px;margin:22px 0 8px}
+p{margin:0 0 10px}
+ul,ol{margin:0 0 12px;padding-left:22px}
+li{margin:4px 0}
+code{font-family:var(--mono);font-size:12.5px;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+.lead{font-size:15px;color:var(--ink)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 20px;margin:14px 0}
+.note{border-left:3px solid var(--acc);background:var(--acc-soft);border-radius:var(--r-sm);padding:10px 14px;margin:12px 0}
+.warn{border-left:3px solid var(--warn);background:var(--warn-soft);border-radius:var(--r-sm);padding:10px 14px;margin:12px 0}
+.err{border-left:3px solid var(--err);background:var(--err-soft);border-radius:var(--r-sm);padding:10px 14px;margin:12px 0}
+.pending{border:1px dashed var(--warn);background:var(--warn-soft);border-radius:var(--r);padding:14px 18px;margin:12px 0}
+.pending b{color:var(--warn)}
+.welcome{background:linear-gradient(135deg,rgba(102,85,242,.22),rgba(138,85,232,.12));border:1px solid var(--acc-line);border-radius:var(--r-lg);padding:20px 22px;margin:0 0 24px}
+.welcome[hidden]{display:none}
+.welcome h2{margin:0 0 6px;font-size:18px}
+.gold{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0}
+.gold div{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.gold b{display:block;margin-bottom:4px}
+.gold span{color:var(--mute);font-size:13px}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--faint);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+td code{white-space:nowrap}
+.steps{counter-reset:s;list-style:none;padding:0}
+.steps>li{counter-increment:s;position:relative;padding:14px 16px 14px 56px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);margin:10px 0}
+.steps>li::before{content:counter(s);position:absolute;left:16px;top:14px;width:26px;height:26px;border-radius:50%;background:var(--acc-soft);border:1px solid var(--acc-line);color:var(--acc);display:grid;place-items:center;font-weight:600;font-size:13px}
+.steps>li b{display:block;margin-bottom:4px}
+.steps ul{margin-top:6px;color:var(--mute)}
+.check{list-style:none;padding:0}
+.check li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)}
+.check input{margin-top:4px;accent-color:var(--acc-strong)}
+.check-actions{display:flex;gap:10px;align-items:center;margin-top:10px;color:var(--faint);font-size:12.5px}
+button{font:inherit;color:var(--ink);background:var(--panel-2);border:1px solid var(--line-2);border-radius:var(--r-sm);padding:6px 12px;cursor:pointer}
+button.pri{background:var(--acc-strong);border-color:var(--acc-strong);color:#fff}
+dl{display:grid;grid-template-columns:150px 1fr;gap:6px 16px;margin:12px 0}
+dt{font-weight:600}
+dd{margin:0;color:var(--mute)}
+@media (max-width:820px){.bp{grid-template-columns:1fr}.bp-nav{position:static;height:auto}main{padding:24px 18px 60px}dl{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="bp">
+<nav class="bp-nav" aria-label="Seções das boas práticas">
+  <h2>Boas práticas</h2>
+  <a href="#introducao"><span class="n">1</span>Introdução</a>
+  <a href="#regras-de-ouro"><span class="n">2</span>Regras de ouro</a>
+  <a href="#mentalidade"><span class="n">3</span>Como pensar a ripagem<span class="tag">a definir</span></a>
+  <a href="#passo-a-passo"><span class="n">4</span>Passo a passo</a>
+  <a href="#nomenclatura"><span class="n">5</span>Nomenclatura</a>
+  <a href="#otimizacao"><span class="n">6</span>Otimização e trechos de cuidado</a>
+  <a href="#revisao"><span class="n">7</span>Revisão</a>
+  <a href="#quadros"><span class="n">8</span>Quadros do Squad<span class="tag">a definir</span></a>
+  <a href="#casos-isolados"><span class="n">9</span>Casos isolados</a>
+  <a href="#glossario"><span class="n">10</span>Glossário</a>
+</nav>
+
+<main>
+<div class="welcome" id="boas-vindas" hidden>
+  <h2>Bem-vindo ao Squad de Ripagem</h2>
+  <p>Antes da primeira ripagem, leia as regras de ouro e o passo a passo. O resto é consulta: volte aqui pelo menu <b>Boas práticas</b> sempre que tiver dúvida.</p>
+  <button class="pri" id="boas-vindas-ok">Entendi, vamos começar</button>
+</div>
+
+<header>
+  <h1>Boas práticas de ripagem</h1>
+  <p>Ripagem Maker 3.16 · Squad de Ripagem · versão do guia: dezembro de 2026</p>
+</header>
+
+<section id="introducao">
+  <h2>1. Introdução</h2>
+  <p class="lead">Uma ripagem transforma uma VSL já validada em uma versão para o nosso produto. Trocamos nome, preços, kits, takes de produto e as falas afetadas, e mantemos o resto da VSL intacto.</p>
+  <p>O Ripagem Maker faz o trabalho pesado: transcreve, encontra as menções, gera as falas novas com voz clonada, sugere takes e monta o XML para o Premiere. O editor decide, confere e entrega.</p>
+  <p>Este guia cobre o processo do card ao arquivo entregue, os padrões de nome, os pontos de atenção e as exceções conhecidas.</p>
+</section>
+
+<section id="regras-de-ouro">
+  <h2>2. Regras de ouro</h2>
+  <p>Se você só ler uma parte deste guia, leia esta.</p>
+  <div class="gold">
+    <div><b>Nunca pule a conferência</b><span>Aprovar texto ou navegar entre etapas não substitui ouvir e conferir. O app bloqueia a entrega com pendências por um motivo.</span></div>
+    <div><b>Ouça cada fala antes de aprovar</b><span>Confira pronúncia do produto, preço, entonação e se a fala cabe no espaço.</span></div>
+    <div><b>Nome só pelo gerador</b><span>Use a Nomenclatura VTurb do app. Nome digitado à mão gera erro de pitch, editor ou copy.</span></div>
+    <div><b>Salve uma cópia antes de rodar JSX</b><span>Faça "Salvar como" no Premiere antes de qualquer script que corta ou troca. Cmd/Ctrl+Z desfaz, mas não sempre.</span></div>
+    <div><b>Timeline editada pede alinhamento</b><span>Os tempos do app são da VSL original. Se a sequência tem cortes, alinhe pelo SRT antes de aplicar.</span></div>
+    <div><b>"Nenhuma menção" não é garantia</b><span>A transcrição erra nomes e números. Confira também o visual: textos na tela, rótulos e potes.</span></div>
+  </div>
+  <div class="pending"><b>A confirmar com o Squad:</b> essas seis regras saíram do funcionamento do app. Falta a lista de erros que mais voltam na revisão para completar.</div>
+</section>
+
+<section id="mentalidade">
+  <h2>3. Como pensar a ripagem</h2>
+  <div class="pending">
+    <b>A definir com o Squad.</b> Perguntas em aberto:
+    <ul>
+      <li>Quando o editor recebe a VSL, o que ele deve assistir e entender antes de abrir o app?</li>
+      <li>O que define uma ripagem "boa" para o Squad (fidelidade ao original, naturalidade da voz, tempo de entrega)?</li>
+      <li>O que o editor nunca deve mudar na VSL original, e o que ele tem liberdade de ajustar?</li>
+    </ul>
+  </div>
+</section>
+
+<section id="passo-a-passo">
+  <h2>4. Passo a passo</h2>
+  <p>Dentro do app, a ripagem segue sete etapas na <b>Troca de potes</b>. O app só libera a etapa seguinte quando a anterior está pronta.</p>
+  <div class="pending"><b>A definir com o Squad:</b> o que acontece antes do app (recebimento do card, briefing, download da VSL) e depois da entrega (upload, mudança de status, aviso ao copy).</div>
+  <ol class="steps">
+    <li><b>Arquivo</b>Abra a VSL base: arquivo do computador, biblioteca ou link. Escolha o trecho a transcrever: <b>Segunda metade</b> (padrão) ou <b>Vídeo inteiro</b>.
+      <ul><li>Se o produto aparece também na primeira metade, escolha o vídeo inteiro.</li></ul></li>
+    <li><b>Transcrição</b>Confira o produto original detectado (o nome que mais se repete, somando as grafias erradas) e as variações. Informe o produto novo.
+      <ul><li>Se a detecção errar, digite o produto original para forçar.</li><li>Trabalhos salvos reabrem sem pagar outra transcrição.</li></ul></li>
+    <li><b>Falas</b>Revise a lista de frases com o produto e os valores: texto novo, speaker e aprovação. Gere os áudios (ElevenLabs ou MiniMax, com voz clonada) ou importe gravações.
+      <ul><li>Mudar texto ou speaker invalida o áudio anterior.</li><li>A velocidade só ajusta até 10%. Áudio abaixo de 75% do espaço é sinalizado para revisar ou regenerar.</li><li>Resolva frases sobrepostas antes de montar.</li></ul></li>
+    <li><b>Takes</b>Prepare os takes de produto e os B-rolls. Resolva os kits e os intervalos pendentes.
+      <ul><li>As sugestões de B-roll começam na primeira menção ao produto e entram na faixa V3 do XML.</li></ul></li>
+    <li><b>Prévia</b>Assista às falas e aos takes juntos, com contexto. É aqui que se pegam cortes secos, voz destoando e take errado.</li>
+    <li><b>Validação e entrega</b>O app mistura o áudio final e procura menções antigas com Whisper local. Confira o pitch e a nomenclatura, e gere o XML.
+      <ul><li>No Premiere, importe o XML (Arquivo → Importar) e abra a sequência <code>DR Trocas aprovadas</code>.</li></ul></li>
+    <li><b>Legendas</b>Envie o SRT final exportado do Premiere. O app troca só o nome do produto e mantém blocos, timecodes e quebras de linha.
+      <ul><li>Se o SRT vem de uma timeline com cortes, marque a opção de alinhar antes de corrigir.</li></ul></li>
+  </ol>
+  <h3>Como o XML chega no Premiere</h3>
+  <table>
+    <thead><tr><th>Faixa</th><th>O que tem</th></tr></thead>
+    <tbody>
+      <tr><td>V1</td><td>Vídeo original contínuo</td></tr>
+      <tr><td>V3</td><td>B-rolls e takes escolhidos</td></tr>
+      <tr><td>A1</td><td>Áudio original, sem os trechos trocados</td></tr>
+      <tr><td>A2</td><td>Trechos originais separados e desativados (para comparar)</td></tr>
+      <tr><td>A3</td><td>Falas novas aprovadas, já no lugar de cada trecho</td></tr>
+    </tbody>
+  </table>
+  <div class="warn">Se A1 mistura fala e música, o trecho inteiro é desativado durante a troca. O app não separa a música: confira esses pontos no ouvido.</div>
+</section>
+
+<section id="nomenclatura">
+  <h2>5. Nomenclatura</h2>
+  <p class="lead">Todo entregável sai com o nome do gerador <b>Nomenclatura VTurb</b> do app. Não digite o nome à mão.</p>
+  <table>
+    <thead><tr><th>Tipo</th><th>Padrão</th></tr></thead>
+    <tbody>
+      <tr><td>Ripagem MOD</td><td><code>PRODUTO VSL 01 - MOD - C20 - EV8 - PITCH 12:34</code></td></tr>
+      <tr><td>Ripagem MOD + ML</td><td><code>PRODUTO VSL 01 - MOD - C20 - EV8 - ML 2 - PITCH 12:34</code></td></tr>
+      <tr><td>VSL</td><td><code>PRODUTO VSL 01 - LEAD 01 - V1 - [ALTERAÇÃO] - C20 - EV8 - PITCH 12:34</code></td></tr>
+      <tr><td>Microlead</td><td><code>PRODUTO VSL 01 - LEAD 01 - V1 - [ALTERAÇÃO] - ML2 - C20 - EV8 - PITCH 12:34</code></td></tr>
+      <tr><td>Upsell</td><td><code>PRODUTO - UPSELL 01 - V1 - CONTROLE - C20 - EV8 - [FLUXO 01]</code></td></tr>
+      <tr><td>Novos closes</td><td>Nome original + <code> - 1/3/6</code></td></tr>
+    </tbody>
+  </table>
+  <h3>Como preencher cada parte</h3>
+  <dl>
+    <dt>Produto</dt><dd>Nome do produto novo, em maiúsculas.</dd>
+    <dt>VSL, Lead, Upsell</dt><dd>Número com dois dígitos: 01, 02…</dd>
+    <dt>Versão</dt><dd>Sem zero à esquerda: V1, V2…</dd>
+    <dt>Alteração</dt><dd>Opcional. Descreve o que muda na versão. No upsell, vazio vira <code>CONTROLE</code>.</dd>
+    <dt>Copy</dt><dd>Código do copywriter (C20, C21…). Lista completa no seletor do app.</dd>
+    <dt>Editor</dt><dd>Seu código de editor (EV1 a EV17). O app preenche pelo seu perfil.</dd>
+    <dt>Pitch</dt><dd>Minuto e segundo (mm:ss) da primeira menção a um valor da oferta no vídeo final. Enquanto não é encontrado, o nome fica com <code>A IDENTIFICAR</code>.</dd>
+  </dl>
+  <div class="note">O nome guarda o pitch com dois-pontos e os closes como 1/3/6. No nome do arquivo, esses caracteres viram hífens. Cada exportação de XML ganha V01, V02… e nunca sobrescreve a anterior.</div>
+  <div class="pending">
+    <b>A confirmar com o Squad:</b>
+    <ul>
+      <li>O XML da Troca de potes nomeia a sequência como <code>FUNIL VSL 01 MOD - PRODUTO - COPY - EDITOR - PITCH 12:34</code>, diferente do gerador VTurb (<code>PRODUTO VSL 01 - MOD - …</code>). Qual dos dois é o oficial?</li>
+      <li>Microlead sai como <code>ML2</code> e MOD + ML como <code>ML 2</code>, com espaço. É intencional?</li>
+      <li>Pitch: é a primeira menção a qualquer valor ou ao preço da oferta de 6 potes?</li>
+    </ul>
+  </div>
+</section>
+
+<section id="otimizacao">
+  <h2>6. Otimização e trechos de cuidado</h2>
+  <p class="lead">Otimização é uma rodada só de valores: parte da VSL já finalizada e troca preços e quantidades dos kits, sem mexer no nome do produto.</p>
+  <h3>Onde trocar</h3>
+  <ul>
+    <li>Nome do produto em todas as grafias que a transcrição gerou (ex.: Ritromax, Retromax, Raytramax).</li>
+    <li>Preços e quantidades dos kits: preencha só o que muda; campo em branco mantém o original.</li>
+    <li>Takes e B-rolls onde o produto antigo aparece na tela.</li>
+  </ul>
+  <h3>Trechos que pedem cuidado</h3>
+  <ul>
+    <li><b>Números soltos:</b> frases como "pay for 3" aparecem com ⚠. Decida à mão se é quantidade do kit.</li>
+    <li><b>Kits com a mesma quantidade:</b> o app avisa. Corrija antes de gerar as falas.</li>
+    <li><b>Valores que não são preço:</b> idade, prazo, custo e bônus ficam em "Outros valores citados". Não troque sem motivo.</li>
+    <li><b>Fala sobre música:</b> o trecho todo é desativado no A1. Confira se a trilha não some.</li>
+    <li><b>Grafias parecidas:</b> o app só marca para revisão. A decisão é do editor.</li>
+    <li><b>Primeira metade não transcrita:</b> a janela de troca começa na primeira menção encontrada. Não prova que não há menção antes.</li>
+  </ul>
+  <div class="pending"><b>A definir com o Squad:</b> outros trechos que já deram problema (ex.: depoimentos, close, garantia, textos na tela) e quando vale regravar em vez de gerar voz.</div>
+</section>
+
+<section id="revisao">
+  <h2>7. Revisão</h2>
+  <p class="lead">Marque cada item antes de entregar. A lista fica salva neste computador.</p>
+  <ul class="check" id="checklist">
+    <li><input type="checkbox" id="c1"><label for="c1">Todas as falas novas foram ouvidas e aprovadas uma a uma.</label></li>
+    <li><input type="checkbox" id="c2"><label for="c2">A conferência final não encontrou menção ao produto antigo; grafias parecidas foram verificadas no ouvido.</label></li>
+    <li><input type="checkbox" id="c3"><label for="c3">Preços e quantidades batem com a oferta nova em todas as menções.</label></li>
+    <li><input type="checkbox" id="c4"><label for="c4">Nenhum take ou texto na tela mostra o produto antigo.</label></li>
+    <li><input type="checkbox" id="c5"><label for="c5">Cortes entre fala original e fala nova sem salto de volume, respiração cortada ou silêncio estranho.</label></li>
+    <li><input type="checkbox" id="c6"><label for="c6">Pitch conferido no vídeo final e igual ao do nome.</label></li>
+    <li><input type="checkbox" id="c7"><label for="c7">Nome gerado pela Nomenclatura VTurb, com copy e editor certos.</label></li>
+    <li><input type="checkbox" id="c8"><label for="c8">Legenda corrigida na etapa 7 e conferida no Premiere.</label></li>
+  </ul>
+  <div class="check-actions"><button id="check-limpar">Limpar lista</button><span id="check-status"></span></div>
+  <div class="pending"><b>A definir com o Squad:</b> quem revisa (o próprio editor, um par, o líder), em que momento, e o que acontece quando a revisão reprova.</div>
+</section>
+
+<section id="quadros">
+  <h2>8. Quadros do Squad de Ripagem</h2>
+  <div class="pending">
+    <b>A definir com o Squad.</b> Perguntas em aberto:
+    <ul>
+      <li>Qual ferramenta usamos (ClickUp, Trello, Notion, Monday…) e quais são as colunas do quadro, na ordem?</li>
+      <li>Quem cria o card, quem puxa, e quem move para cada coluna?</li>
+      <li>Quais campos o card precisa ter para o editor começar (link da VSL, produto, preços, copy, prazo…)?</li>
+      <li>Qual o prazo esperado por tipo de entrega (MOD, MOD + ML, otimização)?</li>
+    </ul>
+  </div>
+</section>
+
+<section id="casos-isolados">
+  <h2>9. Casos isolados</h2>
+  <table>
+    <thead><tr><th>Situação</th><th>O que fazer</th></tr></thead>
+    <tbody>
+      <tr><td>Produto não encontrado na transcrição</td><td>Confira a grafia e as variações, ou transcreva o vídeo inteiro.</td></tr>
+      <tr><td>Sequência já editada no Premiere</td><td>Não aplique os tempos originais. Use o alinhamento por SRT ou a sequência nova do XML.</td></tr>
+      <tr><td>Link da VSL com login, player ou playlist HLS/DASH</td><td>O app não baixa. Baixe o arquivo e envie pelo computador.</td></tr>
+      <tr><td>Fala nova não cabe no espaço</td><td>Use "Abrir espaço para falas maiores" na etapa Falas antes de regenerar e gastar créditos.</td></tr>
+      <tr><td>Speaker com amostra curta para clonar</td><td>MiniMax exige ao menos 10 segundos de amostra; o app prepara até 60 s por speaker.</td></tr>
+    </tbody>
+  </table>
+  <div class="pending"><b>A definir com o Squad:</b> os casos que já aconteceram de verdade (VSL com mais de um produto, narrador e depoimentos com a mesma voz, preço falado em outra moeda, VSL em espanhol…) e como cada um foi resolvido.</div>
+</section>
+
+<section id="glossario">
+  <h2>10. Glossário</h2>
+  <dl>
+    <dt>VSL</dt><dd>Video Sales Letter: o vídeo de vendas.</dd>
+    <dt>Ripagem</dt><dd>Adaptar uma VSL validada para o nosso produto.</dd>
+    <dt>MOD</dt><dd>VSL modelada a partir de outra (ripagem).</dd>
+    <dt>Lead / Body</dt><dd>Abertura da VSL / corpo que vem depois da lead.</dd>
+    <dt>ML (Microlead)</dt><dd>Lead curta trocada no início da VSL para testar variações.</dd>
+    <dt>Pitch</dt><dd>Momento em que a oferta com preço aparece; vai no nome em mm:ss.</dd>
+    <dt>Kit / potes</dt><dd>Opções de compra da oferta (ex.: 1, 3 e 6 potes).</dd>
+    <dt>Close</dt><dd>Fechamento da oferta; novos closes recebem o sufixo 1/3/6.</dd>
+    <dt>Upsell</dt><dd>Oferta mostrada depois da compra.</dd>
+    <dt>Take</dt><dd>Imagem do produto usada no lugar da imagem antiga.</dd>
+    <dt>B-roll</dt><dd>Imagem de apoio que cobre a fala.</dd>
+    <dt>Speaker</dt><dd>Cada voz da VSL (narrador, médico, depoimento).</dd>
+    <dt>Copy (C20…)</dt><dd>Código do copywriter responsável.</dd>
+    <dt>Editor (EV8…)</dt><dd>Código do editor que entrega.</dd>
+  </dl>
+  <div class="pending"><b>A confirmar com o Squad:</b> definições de MOD, ML e close conforme o uso do time.</div>
+</section>
+</main>
+</div>
+
+<script>
+(() => {
+  // Primeiro acesso: abra com ?primeiro-acesso=1 para mostrar as boas-vindas uma única vez.
+  const KEY_SEEN = 'ripagem.boasPraticas.vista';
+  const welcome = document.getElementById('boas-vindas');
+  const first = new URLSearchParams(location.search).has('primeiro-acesso');
+  if (first && !localStorage.getItem(KEY_SEEN)) welcome.hidden = false;
+  document.getElementById('boas-vindas-ok').onclick = () => {
+    localStorage.setItem(KEY_SEEN, new Date().toISOString());
+    welcome.hidden = true;
+    document.getElementById('regras-de-ouro').scrollIntoView();
+  };
+
+  // Checklist de revisão salvo neste computador.
+  const KEY_CHECK = 'ripagem.boasPraticas.checklist';
+  const boxes = [...document.querySelectorAll('#checklist input')];
+  const status = document.getElementById('check-status');
+  const saved = JSON.parse(localStorage.getItem(KEY_CHECK) || '{}');
+  const update = () => {
+    const done = boxes.filter(b => b.checked).length;
+    status.textContent = `${done} de ${boxes.length} itens conferidos`;
+    localStorage.setItem(KEY_CHECK, JSON.stringify(Object.fromEntries(boxes.map(b => [b.id, b.checked]))));
+  };
+  boxes.forEach(b => { b.checked = !!saved[b.id]; b.onchange = update; });
+  document.getElementById('check-limpar').onclick = () => { boxes.forEach(b => b.checked = false); update(); };
+  update();
+
+  // Destaca a seção visível no índice.
+  const links = [...document.querySelectorAll('.bp-nav a')];
+  const spy = new IntersectionObserver(entries => entries.forEach(e => {
+    if (e.isIntersecting) links.forEach(a => a.setAttribute('aria-current', a.hash === '#' + e.target.id));
+  }), {rootMargin: '-20% 0px -70% 0px'});
+  document.querySelectorAll('main section').forEach(s => spy.observe(s));
+})();
+</script>
+</body>
+</html>
