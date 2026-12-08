@@ -129,6 +129,110 @@ class KitMapTests(unittest.TestCase):
         self.assertTrue(any(r['valor'] == '49' for r in result['revisar']))
 
 
+class ReviewRegressionTests(unittest.TestCase):
+    """Casos que a revisão adversarial encontrou: valores que não são do kit não podem virar preço do kit."""
+    TASK = '1/3/6 → [79-59-35]'
+
+    def texts(self, sentences, task=None):
+        result = adapt([(s, 'A') for s in sentences], task or self.TASK)
+        return [b['novo'] for b in result['blocos']], result
+
+    def test_shipping_and_daily_cost_are_not_inherited_by_the_kit(self):
+        for line in ('Shipping is just $9.95.', "That's only $1.63 a day."):
+            texts, result = self.texts(['A single bottle is $79.', 'The 6-bottle kit is the best deal.', line,
+                                        'And it is only $49 per bottle.'])
+            self.assertIn('And it is only $35 per bottle.', texts)
+            self.assertFalse(any(line[:10] in t for t in texts), texts)
+            self.assertEqual(result['mapa_precos'], {'49': '35', '294': '210'})
+
+    def test_bonus_price_before_kit_total_is_kept(self):
+        texts, _ = self.texts(['A single bottle is $79.', 'With the 6-bottle kit you get the $97 audio course too, all for $294.'])
+        self.assertIn('With the 6-bottle kit you get the $97 audio course too, all for $210.', texts)
+
+    def test_savings_per_bottle_is_not_the_unit_price(self):
+        texts, _ = self.texts(['The 3-bottle kit is $69 per bottle.', 'The 6-bottle kit is $49 per bottle, saving you $20 per bottle.'])
+        self.assertIn('The 6-bottle kit is $35 per bottle, saving you $20 per bottle.', texts)
+
+    def test_get_before_the_offer_is_still_an_offer(self):
+        texts, result = self.texts(['A single bottle is $79.', 'Get six bottles for just $294, only $49 per bottle.'])
+        self.assertIn('Get six bottles for just $210, only $35 per bottle.', texts)
+        self.assertEqual(result['novas_ofertas'], [3])
+        texts, _ = self.texts(['You can get a single bottle for $79, three bottles for $59 each, or six bottles for $49 each.'],
+                              '1/3/6 → [89-55-35]')
+        self.assertEqual(texts, ['You can get a single bottle for $89, three bottles for $55 each, or six bottles for $35 each.'])
+
+    def test_offer_words_between_kit_and_price_keep_the_price(self):
+        for line in ('The 6-bottle kit ships free, and it is only $49 per bottle.',
+                     'The 6-bottle kit is our best value at just $49 per bottle.',
+                     'The 6-bottle kit covers a six-month supply at $49 per bottle.'):
+            texts, result = self.texts(['A single bottle is $79.', line])
+            self.assertIn(line.replace('$49', '$35'), texts)
+            self.assertEqual(result['novas_ofertas'], [3])
+
+    def test_normally_price_is_kept_and_today_price_changes(self):
+        texts, _ = self.texts(['The 6-bottle kit is normally $99 per bottle, today $49 per bottle.'], '1/6 → [79-35]')
+        self.assertTrue(texts[0].endswith('The 6-bottle kit is normally $99 per bottle, today $35 per bottle.'), texts)
+
+    def test_price_before_its_kit_belongs_to_the_following_kit(self):
+        texts, result = self.texts(['Most people choose the 6-bottle kit because it is $49 per bottle, compared to $79 for a single bottle.'],
+                                   '1/3/6 → [89-59-35]')
+        self.assertIn('it is $35 per bottle, compared to $89 for a single bottle.', texts[0])
+        self.assertNotIn('single bottle for $89', texts[0])
+        self.assertEqual(result['novas_ofertas'], [3])
+
+    def test_several_missing_kits_keep_their_order(self):
+        texts, _ = self.texts(['A single bottle is $79 at retail, but the 6-bottle kit drops to $49 per bottle.'], '1/3/6/12 → [79-59-35-29]')
+        text = texts[0]
+        self.assertLess(text.index('3-bottle kit'), text.index('But the 6-bottle kit'))
+        self.assertLess(text.index('But the 6-bottle kit'), text.index('12-bottle kit'))
+
+    def test_unclear_kit_price_goes_to_review_without_a_duplicate_kit(self):
+        texts, result = self.texts(['A single bottle is $79.', 'The 6-bottle kit comes with the $97 course and the $67 guide.'], '1/6 → [79-35]')
+        self.assertEqual(texts, [])
+        self.assertTrue(any('kit de 6' in n['motivo'] for n in result['revisar']))
+        self.assertTrue(next(o for o in result['ofertas'] if o['quantidade'] == 6)['incerto'])
+
+
+class TaskParsingRegressionTests(unittest.TestCase):
+    def kits(self, text):
+        return [(k['quantidade'], k['unitario'], k['total']) for k in K.parse_task(text)['kits']]
+
+    def test_kit_change_line_and_dates_are_not_the_values_line(self):
+        expected = [(1, '79', '79'), (3, '59', '177'), (6, '35', '210')]
+        self.assertEqual(self.kits('GLYCORESET 06 - OTIMIZAÇÃO\nKits: 2/3/6 → 1/3/6\nValores: 1/3/6 → [79-59-35]'), expected)
+        self.assertEqual(self.kits('Prazo: de 08/12 para 10/12\nValores: 1/3/6 → [79-59-35]'), expected)
+        self.assertFalse(K.is_task('Prazo: de 08/12 para 10/12'))
+        self.assertFalse(K.is_task('Entrega 15/12 -> 20/12'))
+
+    def test_conflicting_values_lines_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'mais de uma linha'):
+            K.parse_task('Valores: 1/3/6 → [79-59-35]\nValores: 1/3/6 → [89-59-35]')
+
+    def test_tables_in_common_formats(self):
+        expected = [(1, '79', '79'), (3, '59', '177'), (6, '35', '210')]
+        for text in ('QTD\tVALOR DO POTE\n1 pote\t$79\n3 potes\t$59\n6 potes\t$35',
+                     '1 pote - $79\n3 potes - $59/pote\n6 potes - $35/pote',
+                     '1 pote por $79\n3 potes por $59 cada\n6 potes por $35 cada',
+                     '1 pote (30 dias) - $79/pote - $79\n3 potes (90 dias) - $59/pote - $177\n6 potes (180 dias) - $35/pote - $210'):
+            self.assertTrue(K.is_task(text), text)
+            self.assertEqual(self.kits(text), expected, text)
+        self.assertEqual(self.kits('1 pote - $79 por pote\n3 potes - $59 por pote (desconto 25%)'), expected[:2])
+        self.assertEqual(self.kits('QTD\tVALOR DO POTE\tVALOR TOTAL\n1 pote\tvalor R$ 79\tR$ 79\n3 potes\tvalor R$ 59\tR$ 177'), expected[:2])
+
+    def test_capsule_counts_are_not_prices(self):
+        self.assertFalse(K.is_task('Troca de potes: produto novo\n2 potes de 30 cápsulas\n6 potes de 60 cápsulas'))
+
+    def test_old_format_with_any_arrow_stays_with_offer_config(self):
+        for text in ('2/3/6 to 1/3/6 (59/39/29 - 59/117/174)', '2/3/6 => 1/3/6 (59/39/29 - 59/117/174)',
+                     '2/3/6 para 1/3/6: 59/39/29 - 59/117/174'):
+            self.assertFalse(K.is_task(text), text)
+
+    def test_product_name_from_markdown_and_product_line(self):
+        self.assertEqual(K.product('**GLYCORESET 06 - OTIMIZAÇÃO**'), 'Glycoreset')
+        self.assertEqual(K.product('## GLYCORESET 06 - OTIMIZAÇÃO'), 'Glycoreset')
+        self.assertEqual(K.product('VSL 06 - OTIMIZAÇÃO DE OFERTA\nProduto: GlycoReset'), 'GlycoReset')
+
+
 class TaskPreviewApplyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

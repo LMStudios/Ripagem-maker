@@ -141,9 +141,9 @@ def prepare_offer_mentions(out, rows):
 
     def kit(row):
         kits = row.get('ofertas_incluidas', [])
-        inserted = row.get('kits_inseridos', [])
-        # Fala com o kit novo inserido entre outros: o take mostra o kit que passa a ser falado.
-        return kits[0] if len(kits) == 1 else inserted[0] if len(inserted) == 1 else None
+        # Fala com mais de um kit (inclusive um kit inserido pela otimização): um único take mostraria
+        # a quantidade errada durante parte da fala, então os takes são associados no editor.
+        return kits[0] if len(kits) == 1 else None
     if any(kit(row) is None for row in rows):
         raise ValueError('Uma fala reúne vários kits ou usa troca avulsa. Associe os takes aos kits em Takes para evitar mostrar uma quantidade errada.')
     if not T.load(out).get('somente_valores') and VIS.first_product_mention(out) is None:

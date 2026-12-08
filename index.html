@@ -270,7 +270,7 @@ const fail=m=>{wizardBusy=false;updateWizard();wizardStep(2);$("step").className
 async function checkTranscriptionUpload(source){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
   let response;
-  try{response=await fetch('/upload/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bytes:source.size}),signal:controller.signal});}
+  try{response=await fetch('/upload/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bytes:source.linkedSource?1:source.size}),signal:controller.signal});}
   catch(error){throw Error(OFF);}
   finally{clearTimeout(timer);}
   let data;try{data=await response.json();}catch(error){throw Error('O app enviou uma resposta inválida ao conferir o arquivo. Feche e abra a versão atual do aplicativo.');}
@@ -632,6 +632,6 @@ initWizard();
 <script src="/static/shell.js?v=4.0.1"></script>
 <script src="/static/studio-layout.js?v=3.16.0"></script>
 <link rel="stylesheet" href="/static/otimizacao-simples.css?v=1">
-<script src="/static/otimizacao-simples.js?v=1"></script>
+<script src="/static/otimizacao-simples.js?v=3"></script>
 </body>
 </html>

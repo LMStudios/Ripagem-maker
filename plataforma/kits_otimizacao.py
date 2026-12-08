@@ -9,7 +9,7 @@ outros números não são tocados; coincidências sem contexto ficam para revis�
 import re
 from decimal import Decimal
 
-from .valores import (INPUT_AMOUNT_PATTERN, ONES, RX_PRICE, TENS, currency, format_amount,
+from .valores import (INPUT_AMOUNT_PATTERN, INPUT_AMOUNT_VALUE, ONES, RX_PRICE, TENS, currency, format_amount,
                       input_amount, price_key)
 
 PT_NUM = dict(zip('um uma dois duas três tres quatro cinco seis sete oito nove dez doze'.split(),
@@ -31,15 +31,35 @@ STRONG = re.compile(
 # Hífen ("6-bottle") é âncora forte; "6 bottles" solto só vale colado ao preço ("3 bottles for $207").
 HYPHEN = re.compile(r'\d{1,2}-|' + NUM + r'-', re.I)
 WEAK = re.compile(r'\b(?P<n>' + NUM + r')\s+' + NOUN + r'\s+(?:for|at|is|are|costs?|por|sai(?:em)? por|cuestan?)\s*(?=\S)', re.I)
-NOT_OFFER = re.compile(r'(?:pay\s+for\s+(?:only\s+|just\s+)?|the\s+other\s+|get\s+|cover\s+(?:the\s+)?|free\s+|paga\s+(?:só\s+|apenas\s+)?|ganha\s+|take\s+|tome\s+|toma\s+)$', re.I)
+NOT_OFFER = re.compile(r'(?:pay\s+for\s+(?:only\s+|just\s+)?|the\s+other\s+|cover\s+(?:the\s+)?|free\s+|paga\s+(?:só\s+|apenas\s+)?|'
+                       r'(?:get|take|receive|ganha|recebe|leva|tome|toma)\s+(?:another\s+|more\s+|an?\s+extra\s+|mais\s+|outros?\s+))$', re.I)
+# "get 3 bottles free", "ganha 3 frascos grátis": unidades de brinde, não a oferta.
+GIFT_BEFORE = re.compile(r'(?:get|take|receive|ganha|recebe|leva|tome|toma)\s+$', re.I)
+FREE_AFTER = re.compile(r'^\s*(?:\w+\s+){0,2}?(?:free|for free|on us|gr[áa]tis|de gra[çc]a|de brinde|gratis)\b', re.I)
 UNIT_AFTER = re.compile(r'^\s*(?:(?:dollars?|bucks|reais|d[óo]lares)\s+)?(?:per|a|each|for each|/|por|cada|el|la)\s*'
                         r'(?:single\s+)?(?:bottle|jar|pouch|unit|frasco|pote|unidade|unidad|botella)\b'
                         r'|^\s*(?:(?:dollars?|bucks|reais)\s+)?(?:each|cada)\b', re.I)
-TOTAL_BEFORE = re.compile(r'(?:total(?:ing|izando|izan)?|in all|altogether|ao todo|no total|en total)\s*(?:(?:is|of|de|é|es|comes to|just|only|apenas|só|solo)\s+)*$', re.I)
+TOTAL_BEFORE = re.compile(r'(?:total(?:ing|izando|izan)?|in all|altogether|ao todo|no total|en total|all for|tudo por|todo por)\s*(?:(?:is|of|de|é|es|comes to|just|only|apenas|só|solo)\s+)*$', re.I)
 TOTAL_AFTER = re.compile(r'^\s*(?:(?:dollars?|bucks|reais)\s+)?(?:in total|total|ao todo|no total|en total|altogether)\b', re.I)
 # Preço de bônus/ancoragem: não pertence a nenhum kit.
 NOT_KIT = re.compile(r'\b(?:bonus|bônus|free|gr[áa]tis|gratuit[oa]|value[ds]?|worth|normally|usually|regularly|retail value|valor real|'
-                     r'cookbook|guide|e-?book|coach|dietitian|session|consult|month(?:ly)?|a month|por m[êe]s|injection|clinic)\b', re.I)
+                     r'cookbook|guide|e-?book|coach|dietitian|session|consult|month(?:ly)?|a month|por m[êe]s|injection|clinic|'
+                     r'shipping|handling|s&h|frete|env[íi]o|fees?|tax(?:es)?|taxa|imposto|'
+                     r'save[sd]?|saving|savings|economi\w*|ahorr\w*|discount\s+of|desconto\s+de)\b', re.I)
+# Expressões que contêm palavras de NOT_KIT mas descrevem a própria oferta.
+KIT_PHRASES = re.compile(r'\b(?:best|great|better|incredible|amazing|biggest|melhor)\s+(?:value|valor)\b'
+                         r'|\b(?:ships?|shipped|shipping\s+is|comes?\s+with|with|plus|and|includes?)\s+(?:for\s+)?free(?:\s+shipping)?\b'
+                         r'|\bfree\s+shipping\b|\bfrete\s+gr[áa]tis\b|\benv[íi]o\s+gratis\b'
+                         r'|\b(?:' + NUM + r'[ -])?months?[ -]supply\b|\bsuprimento\s+de\s+\w+\s+meses\b', re.I)
+# Logo depois do preço: valor de bônus, economia, frete ou custo diário.
+TAIL_NOT_KIT = re.compile(r'\s*(?:in value|value|worth|free|yours free|off\b|discount|in savings|savings?|back\b|a day|per day|daily|each day|'
+                          r'a month|per month|monthly|por dia|ao dia|al d[íi]a|por m[êe]s|al mes|for shipping|shipping|s&h|de frete|in shipping)\b', re.I)
+CLAUSE_EDGE = re.compile(r'[,;:()]|\s[—–-]\s|[.!?]\s')
+# Preço citado antes da âncora, ligado a ela: "$79 for a single bottle".
+JOINED_AFTER = re.compile(r'^\s*(?:for|on|in|with|per|para|por|com|con|en)\s+(?:a\s+|an\s+|the\s+|one\s+|o\s+|um\s+|uma\s+|el\s+|la\s+)?$', re.I)
+# Preço sem âncora que herda o kit da frase anterior precisa de um verbo de preço explícito.
+INHERIT_LEAD = re.compile(r'\b(?:costs?|priced at|price is|price drops to|comes? to|works out to|drops? to|for (?:just|only)|all for|'
+                          r'custa|sai por|cuesta|fica por)\s*$', re.I)
 PRICE_LEAD = re.compile(r'\b(?:costs?|priced at|price is|for|works out to|comes? to|drops? to|just|only|at|por|custa|sai por|cuesta)\s*$', re.I)
 CLAUSE = re.compile(r'(?:,|;|\s[—–-])\s+(?=(?:but|and|or|while|so|yet|now|plus|mas|e|porém|ou|pero|y|o)\b)', re.I)
 
@@ -57,34 +77,73 @@ def _int(token):
 
 # ── Task ──────────────────────────────────────────────────────────────────
 
-ARROW = r'\s*(?:→|->|=>|:|para|to|>)\s*'
-COMPACT = re.compile(r'(?P<q>\d{1,2}(?:\s*/\s*\d{1,2}){1,5})' + ARROW + r'\[?\s*(?P<p>' + INPUT_AMOUNT_PATTERN +
-                     r'(?:\s*[-/|;]\s*' + INPUT_AMOUNT_PATTERN + r'){1,5})\s*\]?', re.I)
-TABLE_ROW = re.compile(r'(?:^|\n)\s*\|?\s*(?P<q>\d{1,2})\s*(?:potes?|frascos?|bottles?|unidades?|kits?)\b[^\n$R\d]*?'
-                       r'(?P<u>' + INPUT_AMOUNT_PATTERN + r')\s*(?:/\s*(?:pote|frasco|bottle|un\w*)|(?:por|per|cada)\s*\w*)?'
-                       r'[^\n\d$R]*(?P<t>' + INPUT_AMOUNT_PATTERN + r')?', re.I)
-OLD_FORMAT = re.compile(r'\d{1,2}\s*/\s*\d{1,2}\s*/\s*\d{1,2}\s*(?:para|→|->)\s*\d{1,2}\s*/\s*\d{1,2}\s*/\s*\d{1,2}\s*\(', re.I)
+ARROW = r'[ \t]*(?:→|->|=>|:|para|to|>)[ \t]*'
+QLIST = r'(?<![\d/.,])\d{1,2}(?:[ \t]*/[ \t]*\d{1,2}){1,5}(?![\d/])'
+COMPACT = re.compile(r'(?P<q>' + QLIST + r')' + ARROW + r'(?P<br>\[)?[ \t]*(?P<p>' + INPUT_AMOUNT_PATTERN +
+                     r'(?:[ \t]*[-/|;][ \t]*' + INPUT_AMOUNT_PATTERN + r'){1,5})[ \t]*\]?', re.I)
+VALUES_LABEL = re.compile(r'\b(?:valores?|pre[çc]os?|prices?|values?)\b', re.I)
+# Formato antigo: kits originais → kits novos seguidos dos preços e totais (fica com ofertas.config).
+OLD_FORMAT = re.compile(QLIST + r'[ \t]*(?:→|->|=>|para|to|>)[ \t]*' + QLIST + r'[ \t]*[(:\-–][ \t]*\$?\d', re.I)
+TABLE_LINE = re.compile(r'^[ \t]*(?:[|*•\-–][ \t]*)?(?P<q>\d{1,2})[ \t]*(?:potes?|frascos?|bottles?|unidades?|kits?)\b(?P<rest>[^\n]*)$', re.I | re.M)
+ROW_AMOUNT = re.compile(r'(?<![\w.,])(?P<a>(?:(?:US\$|R\$|\$)[ \t]*)?(?:' + INPUT_AMOUNT_VALUE + r'))(?![\w.,]*\d)', re.I)
+# Números da linha que não são preço: dias de tratamento, cápsulas, porcentagem de desconto.
+NOT_AMOUNT = re.compile(r'^[ \t]*(?:%|dias?\b|days?\b|c[áa]ps|capsules?\b|meses\b|m[êe]s\b|months?\b|mg\b|ml\b|g\b|x\b|un\w*\s+de\b)', re.I)
+
+
+def compact_lines(text):
+    """Linhas "quantidades → preços" válidas; datas e listas de quantidades ("2/3/6 → 1/3/6") ficam de fora."""
+    found = []
+    for m in COMPACT.finditer(text):
+        line_start = text.rfind('\n', 0, m.start()) + 1
+        quantities = re.split(r'[ \t]*/[ \t]*', m['q'])
+        prices = [v.strip() for v in re.split(r'[ \t]*[-/|;][ \t]*', m['p'].strip()) if v.strip()]
+        separators = re.findall(r'[ \t]*([-/|;])[ \t]*(?=\$|R\$|US\$|\d)', m['p'])
+        marked = bool(m['br']) or '$' in m['p']
+        labelled = bool(VALUES_LABEL.search(text[line_start:m.start()]))
+        if any(len(q) > 1 and q.startswith('0') for q in quantities):
+            continue  # data ("08/12 para 10/12")
+        if not marked and not labelled and set(separators) <= {'/'}:
+            continue  # outra lista de quantidades ou data, não preços
+        found.append({'q': [int(q) for q in quantities], 'p': prices, 'forte': marked or labelled})
+    strong = [c for c in found if c['forte']]
+    return strong or found
+
+
+def _table(text):
+    rows = []
+    for m in TABLE_LINE.finditer(text):
+        amounts = [a for a in ROW_AMOUNT.finditer(m['rest']) if not NOT_AMOUNT.match(m['rest'][a.end():])]
+        marked = [a for a in amounts if '$' in a['a']]
+        amounts = marked or amounts
+        if amounts:
+            rows.append((int(m['q']), amounts[0]['a'], amounts[1]['a'] if len(amounts) > 1 else None))
+    return rows
 
 
 def is_task(text):
     """Formato da task do squad (novos kits + preço por frasco); o formato antigo com kits originais fica com ofertas.config."""
     text = str(text or '')
-    return not OLD_FORMAT.search(text) and bool(COMPACT.search(text) or len(TABLE_ROW.findall(text)) >= 2)
+    if OLD_FORMAT.search(text):
+        return False
+    return bool(compact_lines(text) or len(_table(text)) >= 2)
 
 
 def parse_task(text):
     text = str(text or '').strip()
     if not text:
         raise ValueError('Cole a task com os kits e os preços, por exemplo: 1/3/6 → [79-59-35].')
+    if OLD_FORMAT.search(text):
+        raise ValueError('Esta task está no formato antigo (2/3/6 para 1/3/6 com preços e totais). Use a troca de ofertas completa.')
     rows, symbols = [], set()
-    match = COMPACT.search(text)
-    if match:
-        quantities = [int(v) for v in re.split(r'\s*/\s*', match['q'])]
-        prices = [v.strip() for v in re.split(r'\s*[-/|;]\s*', match['p'].strip()) if v.strip()]
+    candidates = compact_lines(text)
+    if len({(tuple(c['q']), tuple(c['p'])) for c in candidates}) > 1:
+        raise ValueError('A task tem mais de uma linha de valores diferente. Deixe só a linha dos kits novos, como 1/3/6 → [79-59-35].')
+    if candidates:
+        quantities, prices = candidates[0]['q'], candidates[0]['p']
         if len(prices) != len(quantities):
             raise ValueError(f'A task tem {len(quantities)} kits e {len(prices)} preços. Use um preço por frasco para cada kit, como 1/3/6 → [79-59-35].')
         rows = [(q, p, None) for q, p in zip(quantities, prices)]
-    table = [(int(m['q']), m['u'], m['t']) for m in TABLE_ROW.finditer(text)]
+    table = _table(text)
     if len(table) >= 2:
         if rows and [r[:1] for r in rows] != [r[:1] for r in table]:
             raise ValueError('Os kits da linha de valores e da tabela não são os mesmos. Confira a task.')
@@ -92,10 +151,10 @@ def parse_task(text):
             rows = table
         else:
             # A tabela confere os totais da linha compacta.
-            rows = [(q, p, t) for (q, p, _), (_, _, t) in zip(rows, table)]
             for (q, p, _), (_, u, _) in zip(rows, table):
                 if Decimal(input_amount(p)[0]) != Decimal(input_amount(u)[0]):
                     raise ValueError(f'Kit de {q}: o preço por frasco da linha de valores ({p}) é diferente do da tabela ({u}).')
+            rows = [(q, p, t) for (q, p, _), (_, _, t) in zip(rows, table)]
     if not rows:
         raise ValueError('Não encontrei os kits na task. Use: 1/3/6 → [79-59-35] (quantidades → preço por frasco).')
     kits = []
@@ -122,12 +181,17 @@ def parse_task(text):
 
 # ── Transcrição ───────────────────────────────────────────────────────────
 
+def _not_offer(text, m):
+    before = text[:m.start()]
+    return bool(NOT_OFFER.search(before) or GIFT_BEFORE.search(before) and FREE_AFTER.match(text[m.end():m.end() + 25]))
+
+
 def _anchors(text):
     found = []
     for m in STRONG.finditer(text):
         token = next(v for v in m.groupdict().values() if v)
         value = _int(token)
-        if value is None or NOT_OFFER.search(text[:m.start()]):
+        if value is None or _not_offer(text, m):
             continue
         single = m.group('d') is not None
         if not single and m.group('a') is not None and not HYPHEN.match(text[m.start():m.end()]) \
@@ -136,7 +200,7 @@ def _anchors(text):
         found.append({'q': value, 'start': m.start(), 'end': m.end(), 'single': single})
     for m in WEAK.finditer(text):
         value = _int(m['n'])
-        if value and not NOT_OFFER.search(text[:m.start()]) and not any(a['start'] <= m.start() < a['end'] for a in found):
+        if value and not _not_offer(text, m) and not any(a['start'] <= m.start() < a['end'] for a in found):
             found.append({'q': value, 'start': m.start(), 'end': m.end(), 'single': False, 'weak': True})
     return sorted(found, key=lambda a: a['start'])
 
@@ -149,33 +213,49 @@ def _role(text, m, quantity):
     return 'unidade' if quantity == 1 else 'indefinido'
 
 
+def _not_kit(text):
+    return bool(NOT_KIT.search(KIT_PHRASES.sub(' ', text)))
+
+
+def _clause_start(text, end, floor=0):
+    """Início da oração em que está o preço: depois da última vírgula, ponto ou preço anterior."""
+    edges = [e.end() for e in CLAUSE_EDGE.finditer(text, floor, end)]
+    return max([floor, *edges])
+
+
 def scan(sentences):
     """Cada preço da fala com o kit a que pertence (ou None), papel e contexto."""
     rows = []
     for index, sentence in enumerate(sentences):
         text = sentence['text']
         anchors = _anchors(text)
-        prices = []
+        prices, last_end = [], 0
         for m in RX_PRICE.finditer(text):
             before = [a for a in anchors if a['end'] <= m.start()]
             after = [a for a in anchors if a['start'] >= m.end() and a['start'] - m.end() <= 30]
-            anchor = before[-1] if before else (after[0] if after and not before else None)
-            between = text[anchor['end']:m.start()] if anchor and anchor['end'] <= m.start() else ''
+            anchor = before[-1] if before else (after[0] if after else None)
+            if after and JOINED_AFTER.match(text[m.end():after[0]['start']]):
+                anchor = after[0]  # "$79 for a single bottle"
+            # Só a oração do preço decide se ele é bônus/frete/economia ("ships free, and it is only $49").
+            floor = max(last_end, anchor['end'] if anchor and anchor['end'] <= m.start() else 0)
+            clause = text[_clause_start(text, m.start(), floor):m.start()]
             tail = text[m.end():m.end() + 30]
-            if anchor and (NOT_KIT.search(between) or re.match(r'\s*(?:in value|value|worth|free|yours free)\b', tail, re.I)):
+            not_kit = _not_kit(clause) or bool(TAIL_NOT_KIT.match(tail))
+            if not_kit:
                 anchor = None
             quantity = anchor['q'] if anchor else None
-            prices.append({'match': m, 'kit': quantity, 'ancorado': anchor is not None,
+            prices.append({'match': m, 'kit': quantity, 'ancorado': anchor is not None, 'nao_kit': not_kit,
                            'valor': price_key(m), 'moeda': currency(m), 'papel': _role(text, m, quantity),
                            'anchor': anchor})
+            last_end = m.end()
         rows.append({**sentence, 'index': index, 'anchors': anchors, 'prices': prices})
     # Preço logo depois de uma oferta sem valor: "Choose the 6-bottle kit. That costs $49 a bottle."
     for i, row in enumerate(rows):
         for p in row['prices']:
-            if p['kit'] is not None or row['anchors'] or NOT_KIT.search(row['text']):
+            if p['kit'] is not None or p['nao_kit'] or row['anchors'] or _not_kit(row['text']):
                 continue
             lead = row['text'][max(0, p['match'].start() - 30):p['match'].start()]
-            if p['papel'] == 'indefinido' and not PRICE_LEAD.search(lead):
+            if p['papel'] == 'indefinido' and not INHERIT_LEAD.search(lead):
                 continue
             for back in range(i - 1, max(-1, i - 4), -1):
                 prev = rows[back]
@@ -187,9 +267,14 @@ def scan(sentences):
                     p['papel'] = _role(row['text'], p['match'], p['kit'])
                     p['herdado'] = True
                     break
-                if any(x['kit'] is not None for x in prev['prices']):
+                # Outro kit com preço no meio interrompe a herança; preço herdado sem papel definido não.
+                if any(x['kit'] is not None and not (x.get('herdado') and x['papel'] == 'indefinido') for x in prev['prices']):
                     break
     return rows
+
+
+def _cents(value):
+    return value == value.quantize(Decimal('0.01'))
 
 
 def _old_prices(rows):
@@ -199,23 +284,42 @@ def _old_prices(rows):
             if p['kit'] is None:
                 continue
             target = units if p['papel'] == 'unidade' else totals if p['papel'] == 'total' else unclear
-            target.setdefault(p['kit'], []).append(Decimal(p['valor']))
+            target.setdefault(p['kit'], []).append((Decimal(p['valor']), p, row))
     old = {}
     for kit in set(units) | set(totals) | set(unclear):
-        unit = min(units[kit]) if kit in units else None
-        total = min(totals[kit]) if kit in totals else None
-        for value in unclear.get(kit, []):
+        unit = min(v for v, *_ in units[kit]) if kit in units else None
+        total = min(v for v, *_ in totals[kit]) if kit in totals else None
+        rest = []
+        for value, p, row in unclear.get(kit, []):
             if unit is not None and value == unit * kit:
                 total = total or value
             elif total is not None and value * kit == total:
                 unit = unit or value
-            elif unit is None and total is None:
-                total = value  # "the 6-bottle kit for $294": sem "per bottle", é o total
+            else:
+                rest.append((value, p, row))
+        uncertain = []
+        if unit is None and total is None and rest:
+            # "the 6-bottle kit for $294": sem "per bottle", é o total — desde que divida em centavos pelo kit
+            # e venha depois de um verbo de preço; bônus e outros valores da frase ficam de fora.
+            fits = [(v, p, row) for v, p, row in rest if _cents(v / kit)]
+            led = [v for v, p, row in fits
+                   if PRICE_LEAD.search(row['text'][max(0, p['match'].start() - 30):p['match'].start()])]
+            values = {v for v, *_ in rest}
+            loose = {v for v, p, row in fits if not p.get('herdado')}
+            if led:
+                total = led[-1]
+            elif len(values) == 1 and not all(p.get('herdado') for _, p, _ in rest):
+                total = next(iter(values))
+            elif len(loose) == 1:
+                total = next(iter(loose))
+            else:
+                uncertain = list(dict.fromkeys(_norm(v) for v, *_ in rest))
         if unit is None and total is not None:
             unit = total / kit
         if total is None and unit is not None:
             total = unit * kit
-        old[kit] = {'unitario': unit, 'total': total, 'variantes': sorted({*units.get(kit, []), *totals.get(kit, [])} - {unit, total})}
+        old[kit] = {'unitario': unit, 'total': total, 'incerto': uncertain,
+                    'variantes': sorted({*(v for v, *_ in units.get(kit, [])), *(v for v, *_ in totals.get(kit, []))} - {unit, total})}
     return old
 
 
@@ -314,6 +418,19 @@ def bridge(kit, symbol, lang, first=False):
     return f"There's also the {q}-bottle kit, at {unit} per bottle, for a total of {total}."
 
 
+def _bridge_spot(row, item):
+    """Onde a ponte do kit ausente entra na frase do kit vizinho (início, oração seguinte ou fim)."""
+    text, q, price = row['text'], item['tier']['quantidade'], item['price']['match']
+    if item['apos'] > q:
+        return (0, 0)  # kit menor que todos: a ponte abre a frase do menor kit existente
+    nxt = [a for a in row['anchors'] if a['start'] > price.end() and a['q'] > q]
+    if nxt:
+        clauses = list(CLAUSE.finditer(text, price.end(), nxt[0]['start']))
+        if clauses:
+            return (clauses[-1].start(), clauses[-1].end())
+    return (len(text), len(text))
+
+
 def adapt(raw, task, sentences_fn):
     """Mapa de kits + textos adaptados. Retorna blocos no formato de ofertas.apply."""
     rows = scan(sentences_fn(raw.get('words') or []))
@@ -328,6 +445,12 @@ def adapt(raw, task, sentences_fn):
                          f'({"/".join(str(q) for q in tiers)}). Use o formato completo para trocar quantidades: '
                          '2/3/6 para 1/3/6 (59/39/29 - 59/117/174).')
     review = _resolve(rows, old)
+    for kit, info in sorted(old.items()):
+        if info['incerto']:
+            row = next(r for r in rows for p in r['prices'] if p['kit'] == kit)
+            review.append({'start': row['start'], 'text': row['text'], 'valor': info['incerto'][0],
+                           'motivo': f'Encontrei o kit de {kit}, mas não deu para saber qual destes valores é o preço dele: '
+                                     f'{", ".join(info["incerto"])}. Nada foi trocado nessa fala: ajuste no editor.'})
     currencies = {p['moeda'] for row in rows for p in row['prices'] if p['kit'] is not None}
     if len(currencies) > 1:
         raise ValueError('Encontrei reais e dólares nas ofertas. Confira os trechos e use as trocas avulsas para manter a moeda de cada fala.')
@@ -372,37 +495,26 @@ def adapt(raw, task, sentences_fn):
         text = row['text']
         edits = sorted(changed.get(index, {}).get('edits', []), key=lambda e: e[0].start())
         lang = language(' '.join(r['text'] for r in rows[max(0, index - 3):index + 4]))
-        cut = None
         group = sorted(inserts.get(index, []), key=lambda i: i['tier']['quantidade'])
-        if group:
-            # Dentro da mesma frase, a ponte entra antes da oração do próximo kit maior:
-            # "single bottle is $79 at retail[. There's also the 3-bottle kit…] But… the 6-bottle kit…"
-            price = group[0]['price']['match']
-            smallest = group[0]['tier']['quantidade']
-            nxt = [a for a in row['anchors'] if a['start'] > price.end() and a['q'] > smallest]
-            if group[0]['apos'] < smallest and nxt:
-                clauses = list(CLAUSE.finditer(text, price.end(), nxt[0]['start']))
-                if clauses:
-                    cut = (clauses[-1].start(), clauses[-1].end())
-            if cut is None and group[0]['apos'] > smallest:
-                cut = (0, 0)  # kit menor que todos: a ponte abre a frase do menor kit existente
+        spots = {}
+        for item in group:
+            spots.setdefault(_bridge_spot(row, item), []).append(item)
         pieces = [(m.start(), m.end(), _fmt(m, value)) for m, value in edits]
-        bridges = ' '.join(bridge(i['tier'], symbol, lang) for i in group)
-        if cut == (0, 0):
-            pieces.append((0, 0, bridges + ' '))
-        elif cut:
-            pieces.append((cut[0], cut[1], '. ' + bridges + ' '))
-        elif group:
-            pieces.append((len(text), len(text), ' ' + bridges))
+        for (start, end), items in spots.items():
+            bridges = ' '.join(bridge(i['tier'], symbol, lang) for i in items)
+            if (start, end) == (0, 0):
+                pieces.append((0, 0, bridges + ' '))
+            elif start == len(text):
+                pieces.append((start, start, ' ' + bridges))
+            else:
+                # Ponte antes da oração do próximo kit maior, com a primeira letra dela em maiúscula:
+                # "single bottle is $79 at retail[. There's also the 3-bottle kit…] But… the 6-bottle kit…"
+                pieces.append((start, end + 1, '. ' + bridges + ' ' + text[end].upper()))
         new, pos = '', 0
         for start, end, value in sorted(pieces, key=lambda x: (x[0], x[1])):
             new += text[pos:start] + value
             pos = end
         new += text[pos:]
-        if cut and cut != (0, 0):
-            # Primeira letra da oração seguinte em maiúscula ("but while…" → "But while…").
-            at = new.index(bridges) + len(bridges) + 1
-            new = new[:at] + new[at:at + 1].upper() + new[at + 1:]
         if new == text:
             continue
         added = [i['tier']['quantidade'] for i in group]
@@ -421,7 +533,7 @@ def adapt(raw, task, sentences_fn):
     for tier in task['kits']:
         q = tier['quantidade']
         info = old.get(q)
-        offers.append({**tier, 'identificada': info is not None,
+        offers.append({**tier, 'identificada': info is not None, 'incerto': bool(info and info['incerto']),
                        'unitario_original': _norm(info['unitario']) if info and info['unitario'] is not None else None,
                        'total_original': _norm(info['total']) if info and info['total'] is not None else None,
                        'inserido_apos': next((i['apos'] for v in inserts.values() for i in v if i['tier']['quantidade'] == q), None)})
@@ -430,19 +542,27 @@ def adapt(raw, task, sentences_fn):
     price_map = {}
     for kit, info in old.items():
         for key in ('unitario', 'total'):
-            if info[key] is not None and Decimal(tiers[kit][key]) != info[key]:
+            if info[key] is not None and _cents(info[key]) and Decimal(tiers[kit][key]) != info[key]:
                 price_map.setdefault(_norm(info[key]), _norm(tiers[kit][key]))
     return {'blocos': blocks, 'ofertas': offers, 'moeda': symbol, 'revisar': review, 'mapa_precos': price_map,
             'novas_ofertas': [t['quantidade'] for t in missing]}
 
 
 TITLE = re.compile(r'^\s*(?P<p>[^\n\d|]{2,60}?)\s*(?:VSL\s*)?\d{0,3}\s*[-–—:]\s*OTIMIZA', re.I | re.M)
+PRODUCT_LINE = re.compile(r'^\s*(?:produto|product|nome do produto)\s*[:\-–]\s*(?P<p>[^\n]{2,60})$', re.I | re.M)
+
+
+def _title_case(name):
+    name = re.sub(r'\s+', ' ', name).strip(' -–—:')
+    return name.title() if name.isupper() else name
 
 
 def product(text):
     """Produto pelo título da task ("GLYCORESET 06 - OTIMIZAÇÃO DE FORMATO" → "Glycoreset")."""
-    match = TITLE.search(str(text or ''))
-    if not match:
-        return ''
-    name = re.sub(r'\s+', ' ', match['p']).strip(' -–—:')
-    return name.title() if name.isupper() else name
+    text = re.sub(r'[#*_`\[\]>]+', ' ', str(text or ''))
+    labelled = PRODUCT_LINE.search(text)
+    match = TITLE.search(text)
+    name = _title_case(match['p']) if match else ''
+    if re.fullmatch(r'(?i)(?:vsl|v[íi]deo|task|tarefa|demanda)?', name):
+        name = ''
+    return name or (_title_case(labelled['p']) if labelled else '')

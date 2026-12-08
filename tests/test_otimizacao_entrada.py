@@ -47,6 +47,16 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(E.classify('OTIMIZAÇÃO\n1/3 → [79-59]\nVSL: https://user:pw@x.com/a.mp4')['vsl_url'], '')
 
 
+class ClassifyOrderTests(unittest.TestCase):
+    def test_microlead_with_dates_is_not_optimization(self):
+        text = ('Solicitação de TROCA DE LEAD\nDELAY: 58:40\n1. https://example.com/ml1 (pegar essa ML q está até 1:32)\n'
+                '**Prazo:** 08/12 para 10/12')
+        self.assertEqual(E.classify(text)['tipo'], 'microlead')
+
+    def test_capsule_table_with_product_change_is_full_ripagem(self):
+        self.assertEqual(E.classify('Troca de potes: produto novo\n2 potes de 30 cápsulas\n6 potes de 60 cápsulas')['tipo'], 'ripagem')
+
+
 class LinkTokenTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -95,6 +105,16 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual([k['quantidade'] for k in result['kits']], [1, 3, 6])
         self.assertEqual(result['produto'], 'Glycoreset')
         self.assertTrue(result['vsl_url'].startswith('https://drive.google.com/'))
+
+    def test_task_check_rejects_huge_body_with_a_clear_message(self):
+        with self.assertRaises(HTTPError) as error:
+            self.post('/otimizacao/tarefa', {'texto': 'x' * 500_000})
+        self.assertEqual(error.exception.code, 413)
+        self.assertIn('grande demais', json.load(error.exception)['erro'])
+
+    def test_long_task_within_limit_is_read(self):
+        result = self.post('/otimizacao/tarefa', {'texto': TASK + '\n' + 'é' * 15000})
+        self.assertEqual([k['quantidade'] for k in result['kits']], [1, 3, 6])
 
     def test_task_check_explains_errors(self):
         with self.assertRaises(HTTPError) as error:

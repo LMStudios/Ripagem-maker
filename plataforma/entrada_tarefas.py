@@ -35,24 +35,30 @@ def classify(text):
     reasons = []
     result = {'tipo': 'indefinido', 'motivos': reasons, 'titulo': title, 'produto': K.product(text),
               'vsl_url': _vsl_url(text), 'texto': text}
-    task = K.is_task(text)
-    if task:
+    named = bool(OPTIMIZATION.search(title) or OPTIMIZATION.search(text[:400]))
+    plan = D.parse(text)
+    microlead = bool(plan['variacoes'] or re.search(r'\b(?:plugar|DELAY\s*:|Link da VSL a ser rippada|pegar essa ML)\b', text, re.I))
+    compact = bool(K.compact_lines(text))
+    # Sem a palavra "otimização", uma ML ou uma troca de produto vence uma linha de números parecida com kits.
+    if not named and microlead:
+        result.update(tipo='microlead', motivos=['Links de ML com tempos para montar na VSL.'])
+        return result
+    if not named and not compact and RIPAGEM.search(text):
+        result.update(tipo='ripagem', motivos=['Troca de produto (ripagem completa).'])
+        return result
+    if K.is_task(text):
         reasons.append('Linha de valores dos kits (ex.: 1/3/6 → [79-59-35]).')
         try:
             parsed = K.parse_task(text)
             result.update(kits=parsed['kits'], moeda=parsed['moeda_informada'])
         except ValueError as error:
             result['erro_kits'] = str(error)
-    if OLD_OFFER.search(text):
+    if OLD_OFFER.search(text) or K.OLD_FORMAT.search(text):
         reasons.append('Troca de kits no formato 2/3/6 para 1/3/6 (preços - totais).')
-    if OPTIMIZATION.search(title) or OPTIMIZATION.search(text[:400]):
+    if named:
         reasons.append('A task fala em otimização.')
     if reasons:
         result['tipo'] = 'otimizacao'
-        return result
-    plan = D.parse(text)
-    if plan['variacoes'] or re.search(r'\b(?:plugar|DELAY\s*:|Link da VSL a ser rippada)\b', text, re.I):
-        result.update(tipo='microlead', motivos=['Links de ML com tempos para montar na VSL.'])
     elif RIPAGEM.search(text):
         result.update(tipo='ripagem', motivos=['Troca de produto (ripagem completa).'])
     return result

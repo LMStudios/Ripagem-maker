@@ -1357,7 +1357,11 @@ class H(BaseHTTPRequestHandler):
             # Confere a task colada antes de enviar a VSL: kits, preços, totais e produto do título.
             from plataforma import kits_otimizacao as KITS
             try:
-                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 20000)) or b"{}")
+                size = int(self.headers.get("Content-Length", 0))
+                if size > 400_000:
+                    self.rfile.read(size)
+                    return self.send(413, {"erro": "A task colada é grande demais. Cole só o título e a linha de valores dos kits."})
+                body = json.loads(self.rfile.read(size) or b"{}")
                 text = str(body.get("texto", ""))[:6000]
                 if not KITS.is_task(text):
                     return self.send(400, {"erro": "Não encontrei os kits. Use a linha de valores da task, como 1/3/6 → [79-59-35], ou a tabela de potes."})
