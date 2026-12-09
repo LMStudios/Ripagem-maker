@@ -60,6 +60,8 @@ def state(out, automatic_job=None):
             if not visual_plan.get('prepared') or visual_plan.get('issues'): raise ValueError('Takes pendentes.')
             VIS.valid_prepared(out)
         except ValueError: problems.append('Prepare os takes atuais na etapa 4.')
+    from . import avatares as AV
+    problems.extend(AV.problems(out, plan))
     # Não há verificação visual em projetos só de áudio ou de otimização de preços.
     visual = DV.view(out)
     if visual.get('tem_video') and visual.get('automatico', True) and not plan.get('somente_valores'):

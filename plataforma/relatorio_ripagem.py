@@ -18,6 +18,8 @@ STAGES = {
     'transcricao': 'transcricao', 'vozes': 'voz', 'deteccao_visual': 'busca_visual',
     'visual_preparo': 'takes', 'visual_fresta': 'takes', 'visual_automatico': 'takes',
     'entrega_rapida': 'exportacao', 'entrega_final': 'exportacao',
+    # Avatar HeyGen é parte da etapa de takes (o resumo remoto só aceita as etapas já conhecidas).
+    'avatar': 'takes', 'heygen': 'takes',
 }
 FEEDBACK_STAGES = set(STAGES.values()) | {'legenda', 'outro'}
 

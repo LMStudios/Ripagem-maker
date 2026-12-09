@@ -69,7 +69,10 @@ def parts(job,out,rows,visuals,info):
             cursor=stop
         if cursor<b:
             start=shift(cursor,changes);overlays.append({'path':path,'start':start,'end':start+b-cursor,'in':cursor-a})
-    return {'changes':changes,'video':video,'visuals':overlays,'frames':frames+offset,'extra_frames':offset}
+    # Avatar HeyGen aprovado: trilha de cima, na posição exata da fala nova (mesmos quadros de A3).
+    from . import avatares as AV
+    avatars=AV.layout(out,changes) if info['video'] else []
+    return {'changes':changes,'video':video,'visuals':overlays,'avatares':avatars,'frames':frames+offset,'extra_frames':offset}
 
 def audio_mix(job,out,rows,info,target):
     changes=edits(out,rows,info);pieces=[];cursor=0;removed=0;frames=round(info['duration']*info['fps']);fps=info['fps']
@@ -135,7 +138,7 @@ def preview(job,out,plan,rows,visuals,info):
                     cmd+=['-ss',str(source_in/fps),'-t',str((end-start)/fps),'-i',str(part['path'])];chain=f'[{next_input}:v]trim=end_frame={end-start}';next_input+=1
                 filters.append(chain+f',fps={fps:.8f},setpts=N/({fps:.8f}*TB)[{label}]')
             filters.append(''.join(vp)+f'concat=n={len(vp)}:v=1:a=0[vbase]');base='vbase'
-            for i,part in enumerate(layout['visuals']):
+            for i,part in enumerate(layout['visuals']+layout['avatares']):
                 start=max(a,part['start']);end=min(b+e['extra'],part['end'])
                 if start>=end:continue
                 source_in=part['in']+start-part['start'];cmd+=['-ss',str(source_in/fps),'-t',str((end-start)/fps),'-i',str(part['path'])]

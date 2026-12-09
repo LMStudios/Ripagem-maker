@@ -237,7 +237,12 @@ def _covered_mentions(out, state, plan, policy):
     first = 0 if prices else policy['primeira_mencao_ms']
     previous = 0
     original_texts = {r['id']: r['original'] for r in plan.get('itens', []) if 'original' in r}
+    from . import avatares as AV
+    # A fala com avatar HeyGen aprovado mostra o speaker: não recebe takes de produto por cima.
+    avatars = AV.approved_takes(out, plan)
     for rid,start,end in windows:
+        if rid in avatars:
+            previous=end;continue
         left=MT.mute_start(round(start/1000*info['fps']),round(previous/1000*info['fps']),info['fps'])/info['fps']*1000;previous=end
         # Adaptações anteriores à apresentação continuam apenas marcadas.
         if first is not None and end>first:
@@ -331,15 +336,21 @@ def coverage_policy(out, *, plan=None):
     from .mencoes import names, compact
     if plan is None:
         plan = T.load(out)
+    from . import avatares as AV
+    avatars = AV.signature(out)
     if plan.get('somente_valores'):
-        return {'versao':3,'escopo':'somente_valores','primeira_mencao_ms':None,
-                'margem_visual_ms':visual_margin_ms(),'margem_fala_ms':MT.margin_ms()}
+        policy = {'versao':3,'escopo':'somente_valores','primeira_mencao_ms':None,
+                  'margem_visual_ms':visual_margin_ms(),'margem_fala_ms':MT.margin_ms()}
+        if avatars:policy['avatares']=avatars
+        return policy
     aliases=str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases',''))
     policy={'versao':3,'primeira_mencao_ms':first_product_mention(out, plan=plan),'margem_visual_ms':visual_margin_ms(),'margem_fala_ms':MT.margin_ms(),
             'nomes':sorted(set(compact(n) for n in names(plan['produto'],aliases)))}
     # Só entra quando há aprovados: trabalhos sem detecção mantêm os takes já preparados.
     old=DV.coverage_signature(out)
     if old:policy.update(produto_antigo=old,margem_aparicoes_ms=policy['margem_visual_ms'])
+    # Só entra com avatar aprovado: projetos sem avatar mantêm os takes já preparados.
+    if avatars:policy['avatares']=avatars
     return policy
 
 def covered_mentions(out,state):

@@ -250,7 +250,8 @@ def references(out):
     """Arquivos que o projeto usa: os citados no plano e os citados nos XMLs exportados."""
     out = Path(out)
     used = set()
-    for json_file in [out / 'trocas/plano.json', out / 'trocas/visuais/plano.json', out / 'trocas/legendas/estado.json']:
+    for json_file in [out / 'trocas/plano.json', out / 'trocas/visuais/plano.json', out / 'trocas/legendas/estado.json',
+                      out / 'trocas/avatares/estado.json']:
         try:
             text = json_file.read_text(encoding='utf-8')
         except OSError:

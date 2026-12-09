@@ -11,6 +11,9 @@ from . import ml_core as M
 
 AUDIO = {'.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.opus', '.mp4', '.mov', '.webm'}
 MAX_UPLOAD = 2 * 1024 ** 3
+HEYGEN_FOTO = {'.jpg', '.jpeg', '.png', '.webp', '.heic'}
+HEYGEN_AUDIO = {'.mp3', '.wav', '.m4a', '.aac', '.mp4', '.mov'}
+HEYGEN_PASTA = 'Avatar HeyGen'
 
 TOOLS = [
     {'id': 'transcricao', 'nome': 'Transcrição de áudio e vídeo', 'recebe': 'Um vídeo ou áudio (MP4, MOV, WAV, MP3…).',
@@ -34,6 +37,8 @@ TOOLS = [
     {'id': 'broll', 'nome': 'Caçar B-rolls', 'recebe': 'Uma busca ou link de vídeo.',
      'entrega': 'Clipes para assistir e baixar, com avisos de texto na tela e marca-d’água.',
      'salva': 'Ferramentas/Caçar B-rolls.', 'avulsa': True, 'reaproveita': False, 'custo': 'Sem consumo de créditos do app.'},
+    {'id': 'heygen', 'nome': 'Avatar HeyGen', 'recebe': 'Foto de rosto + áudio', 'entrega': 'Vídeo MP4 com lip-sync',
+     'salva': 'Ferramentas/Avatar HeyGen.', 'avulsa': True, 'reaproveita': False, 'custo': 'Créditos da sua conta HeyGen'},
     {'id': 'takes', 'nome': 'Preparação dos takes', 'recebe': 'Um projeto com falas e a pasta de takes dos potes.',
      'entrega': 'Takes distribuídos em V2 cobrindo cada fala substituída.', 'salva': 'trocas/visuais no projeto (os takes originais não são copiados).',
      'etapa': 4, 'reaproveita': True, 'custo': 'Local, sem custo.'},
@@ -84,10 +89,10 @@ def catalog():
     return {'ferramentas': tools, 'projetos': P.listing(False)[:30]}
 
 
-def _upload(h, folder):
+def _upload(h, folder, allowed=AUDIO, refused='Envie um arquivo de áudio ou vídeo (WAV, MP3, M4A, MP4…).'):
     name = Path(unquote(h.headers.get('X-Filename', 'audio.wav'))).name
-    if Path(name).suffix.lower() not in AUDIO:
-        raise ValueError('Envie um arquivo de áudio ou vídeo (WAV, MP3, M4A, MP4…).')
+    if Path(name).suffix.lower() not in allowed:
+        raise ValueError(refused)
     size = int(h.headers.get('Content-Length', 0) or 0)
     if not 0 < size <= MAX_UPLOAD:
         raise ValueError('Arquivo vazio ou maior que 2 GB.')
@@ -117,7 +122,10 @@ def _tool_session(kind, token):
         index = _sessions()
         if token not in index:
             raise ValueError('Sessão expirada. Envie os arquivos novamente.')
-        return token, Path(index[token])
+        folder = Path(index[token])
+        if folder.parent.name != kind:
+            raise ValueError('Sessão inválida para esta ferramenta.')
+        return token, folder
     folder = S.tool_folder(kind)
     token = uuid.uuid4().hex[:12]
     index = _sessions()
@@ -127,6 +135,7 @@ def _tool_session(kind, token):
 
 
 SESSIONS = M.WS / 'ferramentas_sessoes.json'
+HEYGEN_LOCK = __import__('threading').RLock()
 
 
 def _sessions():
@@ -139,6 +148,237 @@ def _sessions():
 def _save_sessions(index):
     from . import projetos as P
     P._write_json(SESSIONS, dict(list(index.items())[-100:]))
+
+
+def _heygen_record(folder):
+    try:
+        data = json.loads((Path(folder) / 'heygen.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _heygen_save(folder, record):
+    from . import projetos as P
+    P._write_json(Path(folder) / 'heygen.json', record)
+
+
+def _heygen_update(folder, **values):
+    with HEYGEN_LOCK:
+        record = _heygen_record(folder)
+        record.update(values)
+        _heygen_save(folder, record)
+        return record
+
+
+def _heygen_failed(folder, error):
+    """Vídeo já criado e não baixado continua retomável (sem cobrar de novo); antes disso, nada foi cobrado."""
+    from . import heygen as H
+    record = _heygen_record(folder)
+    failed_remotely = isinstance(error, ValueError) and str(error).startswith(H.FAILED_PREFIX)
+    if record.get('video_id') and not failed_remotely:
+        state = 'gerando'
+    else:
+        state = 'cancelado' if error is None else 'erro'
+    _heygen_update(folder, status=state, erro=None if error is None else M.friendly_error(error))
+
+
+def _heygen_file(folder, name, what):
+    name = Path(str(name or '')).name
+    if not name or not (Path(folder) / name).is_file():
+        raise ValueError(f'Envie {what} antes de continuar.')
+    return Path(folder) / name
+
+
+def _heygen_seconds(path):
+    from . import trocas as T
+    try:
+        seconds = T.probe(path, require_audio=True)['duration']
+    except (ValueError, KeyError, OSError, RuntimeError):
+        raise ValueError('Não consegui ler a duração do áudio. Envie um MP3, WAV ou M4A válido.') from None
+    if not seconds or seconds <= 0:
+        raise ValueError('O áudio enviado está vazio.')
+    return float(seconds)
+
+
+def _heygen_engine(H, slot, motor):
+    found = {e['id']: e for e in H.engines(slot)}
+    motor = str(motor or H.DEFAULT_ENGINE)
+    if motor not in found:
+        raise ValueError('Motor de avatar inválido.')
+    return motor, found[motor]
+
+
+def _heygen_running(token):
+    key = 'heygen:' + token
+    return next((j for j in list(M.JOBS.values()) if j.kind == 'heygen' and j.status in ('na_fila', 'executando')
+                 and not j.cancel and getattr(j, 'dedupe_key', None) == key), None)
+
+
+def _heygen_dest(folder, foto):
+    stem = re.sub(r'[^\w.-]+', '_', Path(foto).stem)[:40].strip('._') or 'avatar'
+    target = Path(folder) / f'{stem}_AVATAR_HEYGEN.mp4'
+    n = 2
+    while target.exists():
+        target = Path(folder) / f'{stem}_AVATAR_HEYGEN_V{n:02d}.mp4'
+        n += 1
+    return target
+
+
+def _heygen_audio_from_video(target):
+    """Vídeo com fala: fica só o áudio (WAV), o vídeo enviado é descartado."""
+    out = target.with_name(target.stem + '_audio.wav')
+    n = 2
+    while out.exists():
+        out = target.with_name(f'{target.stem}_audio_{n}.wav')
+        n += 1
+    partial = out.with_name(out.stem + '.parcial.wav')
+    try:
+        from types import SimpleNamespace
+        job = SimpleNamespace(cancel=False, proc=None)
+        M.run_proc(job, [M.FFMPEG, '-v', 'error', '-y', '-i', str(target), '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '48000',
+                         '-c:a', 'pcm_s16le', str(partial)])
+        partial.replace(out)
+    except RuntimeError:
+        raise ValueError('O vídeo enviado não tem áudio que dê para usar. Envie um MP3, WAV ou M4A.') from None
+    finally:
+        partial.unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
+    return out
+
+
+def _heygen(h, method, path, q):
+    """Ferramenta avulsa Avatar HeyGen e a conta HeyGen do editor (token só no cofre e na memória)."""
+    from . import heygen as H
+    action = path[len('/api/ferramentas/heygen/'):]
+    profile = getattr(h, 'editor_profile', None)
+    slot = H.slot_for(profile)
+    if method == 'GET' and action == 'conta':
+        result = H.status(slot)
+        if q.get('saldo', [''])[0] == '1' and result['conectado']:
+            try:
+                result.update(H.account(slot))
+            except H.NotConnected as e:
+                result = H.status(slot) | {'erro': str(e)}
+            except ValueError as e:
+                result['erro'] = str(e)
+        return result
+    if method == 'GET' and action == 'motores':
+        return {'motores': H.engines(slot), 'termo': H.TERMO, 'termo_versao': H.TERMO_VERSAO, 'padrao': H.DEFAULT_ENGINE}
+    if method != 'POST':
+        raise ValueError('Ação do Avatar HeyGen inválida.')
+    if action == 'conectar':
+        return H.login_start(slot)
+    if action == 'sair':
+        H.logout(slot)
+        return {'ok': True} | H.status(slot)
+    if action == 'diagnostico':
+        return H.diagnose(slot)
+    if action == 'upload':
+        kind = q.get('tipo', [''])[0]
+        if kind not in ('foto', 'audio'):
+            raise ValueError('Tipo de arquivo inválido.')
+        allowed, refused = ((HEYGEN_FOTO, 'Envie uma foto (JPG, PNG, WEBP ou HEIC).') if kind == 'foto'
+                            else (HEYGEN_AUDIO, 'Envie um áudio (MP3, WAV, M4A, AAC) ou um vídeo com a fala (MP4, MOV).'))
+        name = Path(unquote(h.headers.get('X-Filename', ''))).name
+        if Path(name).suffix.lower() not in allowed:
+            raise ValueError(refused)
+        token, folder = _tool_session(HEYGEN_PASTA, h.headers.get('X-Sessao', ''))
+        target = _upload(h, folder, allowed, refused)
+        if kind == 'audio' and target.suffix.lower() in ('.mp4', '.mov'):
+            target = _heygen_audio_from_video(target)
+        return {'sessao': token, 'arquivo': target.name, 'tipo': kind, 'pasta': str(folder), 'relativo': S.tool_relative(folder)}
+    body = _body(h)
+    if not body.get('sessao'):
+        raise ValueError('Envie a foto e o áudio antes de continuar.')
+    token, folder = _tool_session(HEYGEN_PASTA, str(body['sessao']))
+    if action == 'estimar':
+        motor, _ = _heygen_engine(H, slot, body.get('motor'))
+        seconds = _heygen_seconds(_heygen_file(folder, body.get('audio'), 'o áudio'))
+        resolution = body.get('resolucao') or '1080p'
+        return {'segundos': round(seconds, 2), 'creditos': H.estimate(seconds, motor, resolution=resolution),
+                'creditos_por_minuto': H.rate(motor, resolution)}
+    if action == 'gerar':
+        running = _heygen_running(token)
+        if running:
+            return running.to_dict()
+        if body.get('autoriza_imagem') is not True:
+            raise ValueError('Confirme que a pessoa da foto autorizou, por contrato, o uso da imagem e da voz. Nada foi enviado ao HeyGen.')
+        foto = _heygen_file(folder, body.get('foto'), 'a foto')
+        audio = _heygen_file(folder, body.get('audio'), 'o áudio')
+        if foto.suffix.lower() not in HEYGEN_FOTO or audio.suffix.lower() not in HEYGEN_AUDIO:
+            raise ValueError('Envie uma foto e um áudio válidos antes de continuar.')
+        motor, engine = _heygen_engine(H, slot, body.get('motor'))
+        aspect = body.get('proporcao') or '16:9'
+        if aspect not in ('16:9', '9:16'):
+            raise ValueError('Proporção inválida: use 16:9 ou 9:16.')
+        resolution = body.get('resolucao') or '1080p'
+        if resolution not in engine['resolucoes']:
+            raise ValueError('Resolução inválida para este motor.')
+        less = body.get('menos_movimento') is True and engine['menos_movimento']
+        if not H.status(slot)['conectado']:
+            raise H.NotConnected()
+        expected = H.estimate(_heygen_seconds(audio), motor, resolution=resolution)
+        allowed = body.get('autoriza_creditos')
+        if isinstance(allowed, bool) or not isinstance(allowed, int) or allowed != expected:
+            raise ValueError('O custo mudou: confira a estimativa e autorize de novo.')
+        old = _heygen_record(folder)
+        if old.get('video_id') and old.get('status') in ('enviando', 'gerando'):
+            raise ValueError('Um vídeo desta sessão já foi criado no HeyGen e ainda não foi baixado. Use “Retomar” para não gastar créditos de novo.')
+        dest = _heygen_dest(folder, foto.name)
+        record = {'status': 'enviando', 'video_id': None, 'destino': dest.name, 'arquivo': None, 'erro': None,
+                  'foto': foto.name, 'audio': audio.name, 'motor': motor, 'proporcao': aspect, 'resolucao': resolution,
+                  'menos_movimento': bool(less), 'creditos_estimados': expected, 'creditos_usados': None,
+                  'autorizacao': {'autoriza_imagem': True, 'confirmado_em': H.now_iso(), 'editor': str((profile or {}).get('email') or ''),
+                                  'termo': H.TERMO_VERSAO},
+                  'criado_em': H.now_iso(), 'historico': (old.get('historico') or [])[-20:] + ([{k: old.get(k) for k in ('video_id', 'arquivo', 'status', 'criado_em')}] if old.get('status') else [])}
+        with HEYGEN_LOCK:
+            _heygen_save(folder, record)
+
+        def run(job, pasta):
+            def created(video_id):
+                _heygen_update(folder, video_id=video_id, status='gerando')
+            try:
+                result = H.generate(job, slot, foto, audio, dest, engine=motor, aspect=aspect, resolution=resolution,
+                                    less_motion=less, title=f'{foto.stem} + {audio.stem}', on_created=created)
+            except M.Cancelled:
+                _heygen_failed(folder, None)
+                raise
+            except Exception as e:  # noqa: BLE001
+                _heygen_failed(folder, e)
+                raise
+            _heygen_update(folder, status='pronto', arquivo=dest.name, erro=None, creditos_usados=result.get('creditos_usados'))
+            return {'pasta': str(folder), 'relativo': pasta, 'arquivo': dest.name, 'video_id': result['video_id'],
+                    'creditos_usados': result.get('creditos_usados'), 'creditos_depois': result.get('creditos_depois')}
+        return M.submit('heygen', 'Avatar HeyGen', run, 'avatar', dedupe_key='heygen:' + token, pasta=S.tool_relative(folder)).to_dict()
+    if action == 'retomar':
+        running = _heygen_running(token)
+        if running:
+            return running.to_dict()
+        record = _heygen_record(folder)
+        if not record.get('video_id'):
+            raise ValueError('Nenhum vídeo desta sessão foi criado no HeyGen. Gere o vídeo primeiro.')
+        if record.get('status') == 'pronto' and record.get('arquivo') and (folder / record['arquivo']).is_file():
+            raise ValueError('Este vídeo já foi baixado.')
+        dest = folder / Path(str(record.get('destino') or f'avatar_{record["video_id"]}.mp4')).name
+        video_id = record['video_id']
+
+        def resume(job, pasta):
+            try:
+                result = H.resume(job, slot, video_id, dest)
+            except M.Cancelled:
+                _heygen_failed(folder, None)
+                raise
+            except Exception as e:  # noqa: BLE001
+                _heygen_failed(folder, e)
+                raise
+            _heygen_update(folder, status='pronto', arquivo=dest.name, erro=None)
+            return {'pasta': str(folder), 'relativo': pasta, 'arquivo': dest.name, 'video_id': result['video_id'],
+                    'creditos_usados': None, 'creditos_depois': result.get('creditos_depois')}
+        return M.submit('heygen', 'Retomar Avatar HeyGen', resume, 'avatar', dedupe_key='heygen:' + token, pasta=S.tool_relative(folder)).to_dict()
+    if action == 'estado':
+        return {'sessao': token, 'relativo': S.tool_relative(folder), 'registro': _heygen_record(folder)}
+    raise ValueError('Ação do Avatar HeyGen inválida.')
 
 
 def separate_job(job, source, folder):
@@ -185,6 +425,8 @@ def handle(h, method, legacy_jobs):
             return True
         if method == 'GET' and path == '/api/ferramentas':
             result = catalog()
+        elif path.startswith('/api/ferramentas/heygen/'):
+            result = _heygen(h, method, path, q)
         elif method == 'POST' and path.startswith('/api/ferramentas/broll/'):
             from . import broll as BR
             action = path.rsplit('/', 1)[-1]

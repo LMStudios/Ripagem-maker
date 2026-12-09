@@ -499,6 +499,10 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             for i,b in enumerate(brolls):
                 a=MT.shift(round(b['inicio_ms']/1000*fps),layout['changes']);e=MT.shift(round(b['fim_ms']/1000*fps),layout['changes'])
                 e=min(e,a+max(1,math.floor(metadata(b['path'])['duration']*fps)));clip(v3,b['path'],a,max(a+1,e),0,'video','broll-'+str(i),video_only=True)
+        if layout.get('avatares'):
+            # Trilha de cima: avatar HeyGen aprovado, sem áudio, sobre a fala nova de A3 (criada depois de V2/V3).
+            top=ET.SubElement(video,'track')
+            for i,take in enumerate(layout['avatares']):clip(top,take['path'],take['start'],take['end'],0,'video','avatar-'+str(i),video_only=True)
     audio=ET.SubElement(media,'audio');original=ET.SubElement(audio,'track');cuts=ET.SubElement(audio,'track');replacement=ET.SubElement(audio,'track')
     review_intervals = {}
     if revisao_pendencias:
@@ -523,6 +527,8 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         a,b,row=e['start'],e['end'],e['row']
         clip(replacement,Path(out)/row['audio']['fit'],a,b,0,'audio','novo-'+str(i))
         marker=ET.SubElement(seq,'marker');val(marker,'name','TROCA '+str(i+1)+' · Speaker '+row['speaker']);val(marker,'comment',row['original']+' → '+row['novo']);val(marker,'in',a);val(marker,'out',b)
+    for take in layout.get('avatares',[]):
+        marker=ET.SubElement(seq,'marker');val(marker,'name','AVATAR HEYGEN · Speaker '+take['row']['speaker']);val(marker,'comment','Take com lip-sync aprovado: '+take['row']['novo']);val(marker,'in',take['start']);val(marker,'out',take['end'])
     if VIS.path(out).exists():
         visual_state=VIS.load(out)
         for i,row in enumerate(visual_state.get('coverage_markers',[])+visual_state.get('manual_markers',[])):
@@ -595,12 +601,12 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         review_info = {'revisao_pendencias': True, 'completa': False, 'pendencias': coverage['pendencias'],
                        'total_pendencias': len(coverage['pendencias'])}
     dst=write_xml(root,Path(out)/'trocas',label,'Takes visuais' if visual_only else 'Troca de potes',sequence_name=identity['nome_sequencia'])
-    manifest=dst.with_suffix('.json');write(manifest,{'nomenclatura':identity,'produto':plan['produto'],'produto_novo':plan['produto_novo'],'itens':rows,'visuais_v2':visuals,'broll_v3':[{k:b.get(k) for k in ('frase','arquivo','inicio_ms','fim_ms','texto','status','candidato')} for b in brolls],'ajustes_manuais_autorizados':VIS.load(out).get('manual_markers',[]) if VIS.path(out).exists() else [],'produto_antigo_na_imagem':[{k:r.get(k) for k in ('inicio_ms','fim_ms','motivo','antes_da_mencao','motivos','origem')} for r in old_product],'pendencias_visuais':[{'inicio_ms':m['start'],'fim_ms':m['end'],'premiere_inicio_s':m.get('premiere_inicio_s'),'premiere_fim_s':m.get('premiere_fim_s'),'aparicoes':m.get('aparicoes',[]),'marcador':'PENDÊNCIA VISUAL · produto antigo'} for m in visual_pending],'modo_duracao':plan.get('modo_duracao','fixo'),'margem_fala_ms':MT.margin_ms(),'trilha':music,'expansao_frames':layout['extra_frames'],'margens_removidas_frames':closed_frames,'deslocamentos':[{'inicio_original':e['a'],'fim_original':e['b'],'inicio_final':FC.position(e['start'],closures),'fim_final':FC.position(e['end'],closures),'acrescimo_frames':e['extra']} for e in layout['changes']],'referencia':'VSL preservada; quando a fala é maior, o restante é deslocado e a última imagem é mantida durante o espaço extra. A1 mantém o restante original; A2 contém os trechos originais substituídos, desativados; A3 contém as novas falas correspondentes.','arquivo':str(dst.relative_to(out))})
+    manifest=dst.with_suffix('.json');write(manifest,{'nomenclatura':identity,'produto':plan['produto'],'produto_novo':plan['produto_novo'],'itens':rows,'visuais_v2':visuals,'broll_v3':[{k:b.get(k) for k in ('frase','arquivo','inicio_ms','fim_ms','texto','status','candidato')} for b in brolls],'avatar_heygen':[{'fala':t['row']['id'],'speaker':t['row']['speaker'],'arquivo':Path(t['path']).relative_to(out).as_posix() if Path(t['path']).is_relative_to(out) else str(t['path']),'inicio_frame':t['start'],'fim_frame':t['end'],'inicio_final':FC.position(t['start'],closures),'fim_final':FC.position(t['end'],closures),'video_id':t.get('video_id'),'motor':t.get('motor'),'sincronia_ms':t.get('sincronia_ms'),'marcador':'AVATAR HEYGEN · Speaker '+t['row']['speaker']} for t in layout.get('avatares',[])],'ajustes_manuais_autorizados':VIS.load(out).get('manual_markers',[]) if VIS.path(out).exists() else [],'produto_antigo_na_imagem':[{k:r.get(k) for k in ('inicio_ms','fim_ms','motivo','antes_da_mencao','motivos','origem')} for r in old_product],'pendencias_visuais':[{'inicio_ms':m['start'],'fim_ms':m['end'],'premiere_inicio_s':m.get('premiere_inicio_s'),'premiere_fim_s':m.get('premiere_fim_s'),'aparicoes':m.get('aparicoes',[]),'marcador':'PENDÊNCIA VISUAL · produto antigo'} for m in visual_pending],'modo_duracao':plan.get('modo_duracao','fixo'),'margem_fala_ms':MT.margin_ms(),'trilha':music,'expansao_frames':layout['extra_frames'],'margens_removidas_frames':closed_frames,'deslocamentos':[{'inicio_original':e['a'],'fim_original':e['b'],'inicio_final':FC.position(e['start'],closures),'fim_final':FC.position(e['end'],closures),'acrescimo_frames':e['extra']} for e in layout['changes']],'referencia':'VSL preservada; quando a fala é maior, o restante é deslocado e a última imagem é mantida durante o espaço extra. A1 mantém o restante original; A2 contém os trechos originais substituídos, desativados; A3 contém as novas falas correspondentes.','arquivo':str(dst.relative_to(out))})
     if not visual_only:
         data=json.loads(manifest.read_text());data.update(conferencia_mencoes=coverage,**review_info);write(manifest,data)
     if not dst.is_file() or not dst.stat().st_size:raise ValueError('Não foi possível confirmar o XML no disco.')
     ET.parse(dst)
-    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'visuais':len(visuals),'broll':len(brolls),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
+    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'visuais':len(visuals),'broll':len(brolls),'avatares':len(layout.get('avatares',[])),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
 
 def rename_delivery(out):
     """Reemite só XML/relatório quando a mídia da entrega atual continua igual."""
@@ -665,7 +671,12 @@ def preview_signature(out):
     from .armazenamento import visual_margin_ms
     raw=Path(out)/'transcricao_bruta.json';decisions=Path(out)/'trocas/mencoes_descartadas.json'
     audit=['cobertura-mencoes-1',plan.get('produto'),plan.get('produto_aliases'),plan.get('editorial',{}).get('aliases'),*[source_identity(p) if p.exists() else None for p in (raw,decisions)]]
-    return digest(['fechar-margens-1',audit,MT.margin_ms(),visual_margin_ms() if s.get('incluir') else None,plan.get('modo_duracao','fixo'),core,plan.get('trilha',{}),path_text(src),src.stat().st_size,src.stat().st_mtime_ns,s.get('incluir'),s.get('prepared',{}).get('signature') if s.get('incluir') and s.get('prepared') else None])
+    parts=['fechar-margens-1',audit,MT.margin_ms(),visual_margin_ms() if s.get('incluir') else None,plan.get('modo_duracao','fixo'),core,plan.get('trilha',{}),path_text(src),src.stat().st_size,src.stat().st_mtime_ns,s.get('incluir'),s.get('prepared',{}).get('signature') if s.get('incluir') and s.get('prepared') else None]
+    from . import avatares as AV
+    avatars=AV.signature(out)
+    # Só entra com avatar aprovado: prévias e entregas sem avatar continuam válidas.
+    if avatars:parts.append(['avatares',avatars])
+    return digest(parts)
 
 def export_reviewed(out,expected,*,persist=True):
     with LOCK:
@@ -704,6 +715,8 @@ def preview_job(job,out):
         return MT.preview(job,out,plan,ready,visuals,info)
     dest=out/'trocas'/('previa_'+uuid.uuid4().hex[:8]);dest.mkdir(parents=True)
     clips=[]
+    # Avatar HeyGen aprovado por cima, como no XML (duração fixa: começa no quadro da fala original).
+    avatars=[(e['path'],e['start'],e['end']) for e in MT.parts(job,out,ready,[],info)['avatares']] if info['video'] else []
     for n,row in enumerate(ready,1):
         if job.cancel:raise M.Cancelled()
         start=max(0,row['inicio_ms']/1000-2);end=min(info['duration'],row['fim_ms']/1000+2);duration=end-start
@@ -712,10 +725,11 @@ def preview_job(job,out):
         fc=[f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0:enable='between(t,{a:.6f},{b:.6f})'[base]",f"[1:a]aresample=48000,aformat=channel_layouts=stereo,adelay={round(a*1000)}:all=1[new]",'[base][new]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[aout]']
         video='0:v:0'
         if info['video']:
-            active=[v for v in visuals if v['end_frame']/info['fps']>start and v['start_frame']/info['fps']<end]
-            for i,v in enumerate(active,2):
-                va=v['start_frame']/info['fps'];vb=v['end_frame']/info['fps'];offset=max(0,start-va)
-                cmd+=['-ss',str(offset),'-i',str(out/v['file'])]
+            layers=[(out/v['file'],v['start_frame'],v['end_frame']) for v in visuals]+avatars
+            active=[v for v in layers if v[2]/info['fps']>start and v[1]/info['fps']<end]
+            for i,(file,first,last) in enumerate(active,2):
+                va=first/info['fps'];vb=last/info['fps'];offset=max(0,start-va)
+                cmd+=['-ss',str(offset),'-i',str(file)]
                 fc.append(f'[{i}:v]setpts=PTS-STARTPTS+{max(0,va-start):.6f}/TB[ov{i}]')
                 base='[0:v]' if i==2 else f'[v{i-1}]'
                 fc.append(f"{base}[ov{i}]overlay=eof_action=pass:enable='between(t,{max(0,va-start):.6f},{vb-start:.6f})'[v{i}]")

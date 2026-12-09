@@ -69,6 +69,7 @@
   {name: 'Imagem e entrega', items: [
    ['takes', 'Preparar takes', 'Escolha os vídeos que cobrem as falas substituídas.', 'film'],
    ['broll', 'Caçar B-rolls', 'Busque, assista e baixe clipes para seus vídeos.', 'film'],
+   ['heygen', 'Avatar HeyGen', 'Foto e áudio viram um vídeo com lip-sync pela sua conta HeyGen.', 'avatar'],
    ['srt', 'Corrigir legendas SRT', 'Revise as referências ao produto nas legendas.', 'caption'],
    ['premiere', 'Exportar XML para o Premiere', 'Gere a sequência editável para importar.', 'export'],
   ]},
@@ -83,6 +84,7 @@
   film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
   caption: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 11h7m2 0h3M6 15h3m2 0h7"/>',
   export: '<path d="M12 15V3m-4 4 4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/>',
+  avatar: '<circle cx="12" cy="9" r="4"/><path d="M5 20a7 7 0 0 1 14 0M10 9.5h.01M14 9.5h.01M10.5 11.5q1.5 1 3 0"/>',
  };
  const toolIcon = name => `<span class="rm-catalog-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${toolIcons[name]}</svg></span>`;
  routes['/ferramentas'] = async () => {
@@ -119,7 +121,7 @@
    const needsProject = t.reaproveita && step;
    const unavailable = t.disponivel === false;
    const direct = t.id === 'transcricao' ? ['Transcrever um arquivo', deep('', 1, t.id)]
-    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : 'Escolher arquivo', '#/ferramenta/' + t.id]
+    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : t.id === 'heygen' ? 'Abrir Avatar HeyGen' : 'Escolher arquivo', '#/ferramenta/' + t.id]
     : null;
    const projectControl = needsProject ? d.projetos.length ? `
     <label class="f" for="rm-tool-project">${isTreatment ? 'Ou use os áudios de um projeto' : 'Escolher projeto'}

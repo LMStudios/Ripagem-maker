@@ -14,6 +14,28 @@ from . import editorial as E, automatico as AUTO
 _UPLOAD_GUARD=threading.Lock()
 _UPLOADS=set()
 
+def _avatar(h,out,action,body):
+    """Etapa Speaker em cena → avatar HeyGen. A conta é a do editor logado (perfil da equipe) ou a deste computador."""
+    from . import avatares as AV
+    H=AV._H()
+    profile=getattr(h,'editor_profile',None)
+    slot=H.slot_for(profile)
+    editor=str((profile or {}).get('email') or '') if isinstance(profile,dict) else ''
+    rid=str(body.get('id',''))
+    if action=='avatar-estado':return AV.state(out,slot)
+    if action=='avatar-quadros':return AV.frames(out,rid)
+    if action=='avatar-autorizar':AV.authorize(out,str(body.get('speaker','')),body.get('autorizado'),editor)
+    elif action=='avatar-marcar':AV.mark(out,rid,body.get('em_cena'),body.get('quadro_ms'))
+    elif action=='avatar-gerar':
+        ids=body.get('ids',body.get('linhas'))
+        return AV.submit_generate(out,ids,{k:body.get(k) for k in ('motor','resolucao','menos_movimento','autoriza_creditos')},slot,editor).to_dict()
+    elif action=='avatar-retomar':return AV.submit_resume(out,rid,slot).to_dict()
+    elif action=='avatar-aprovar':AV.approve(out,rid,str(body.get('assinatura','')))
+    elif action=='avatar-refazer':AV.redo(out,rid)
+    elif action=='avatar-descartar':AV.discard(out,rid)
+    else:raise ValueError('Ação do avatar desconhecida.')
+    return AV.state(out,slot)
+
 def handle(h,path,root):
     if not path.startswith('/fatiador/trocas/'):return False
     upload_lease=None
@@ -118,7 +140,7 @@ def handle(h,path,root):
                 from . import projetos as PR
                 if PR.moving(out) and not path.endswith(('-estado','/plano','/fluxo-estado','/perfis')):raise ValueError('Este projeto está sendo movido para outra pasta. Aguarde a conclusão para continuar editando.')
                 action=path.rsplit('/',1)[1]
-                read_only=action.endswith('-estado') or action in {'estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo'}
+                read_only=action.endswith('-estado') or action in {'estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo','avatar-quadros'}
                 read_only=read_only or action=='plano' and not body.get('rebuild') or action=='preferencias-voz' and body.get('salvar') is not True
                 read_only = read_only or action=='nomenclatura' and body.get('salvar') is not True
                 read_only = read_only or action=='otimizacao' and 'ativar' not in body
@@ -254,6 +276,8 @@ def handle(h,path,root):
                 elif path=='/fatiador/trocas/broll-escolher':
                     from . import broll as BR
                     result=BR.choose(out,str(body.get('frase','')),str(body.get('candidato') or ''))
+                elif path.startswith('/fatiador/trocas/avatar-'):
+                    result=_avatar(h,out,action,body)
                 elif path=='/fatiador/trocas/visual-conferencia':
                     from . import conferencia_visual as CV
                     result=CV.summary(out)

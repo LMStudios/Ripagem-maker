@@ -229,7 +229,7 @@ def handle(h, method):
         elif path == "/api/demanda/executar" and method == "POST":
             _send(h, 200, D.submit(_body(h)).to_dict())
         elif path == "/api/recursos" and method == "GET":
-            _send(h,200,{"forma_produto":True,"hls":True,"falas_leves":True,"gemini_formas":2,"via_uso":True,"versao_em_execucao":RUNTIME_VERSION})
+            _send(h,200,{"forma_produto":True,"hls":True,"falas_leves":True,"gemini_formas":2,"via_uso":True,"heygen":1,"versao_em_execucao":RUNTIME_VERSION})
         elif path == "/api/sistema":
             _send(h, 200, _system())
         elif path == "/api/ml/videos" and method == "GET":

@@ -184,6 +184,18 @@ routes['/ajustes']=async()=>{
  const note=document.createElement('p');note.className='small mute';note.textContent='Testar conexão consulta o serviço sem gerar áudio ou transcrição. Cada colega usa as próprias chaves. As chaves não acompanham os pacotes de atualização.';card.append(note);
 };
 
+// Conta HeyGen (Avatar HeyGen): cartão próprio, fora da lista de chaves de API — o acesso vem do login no HeyGen.
+const settingsBeforeHeygen=routes['/ajustes'];
+routes['/ajustes']=async()=>{
+ await settingsBeforeHeygen();
+ const header=document.querySelector('#view .page-h');
+ if(!header||!location.hash.startsWith('#/ajustes')||!window.RMHeygen||document.querySelector('#view > .hg-account'))return;
+ const {card}=window.RMHeygen.accountCard(document.createElement('div'),{title:'Conta HeyGen · Avatar'});
+ const note=document.createElement('p');note.className='small mute';note.innerHTML='Usada pela ferramenta <a href="#/ferramenta/heygen">Avatar HeyGen</a> e pela etapa de avatar dos projetos.';card.append(note);
+ const integrations=[...document.querySelectorAll('#view > section.card')].find(s=>/Integrações e APIs/.test(s.querySelector('h2')?.textContent||''));
+ (integrations||header).after(card);
+};
+
 const settingsBeforeVisualMargin=routes['/ajustes'];
 routes['/ajustes']=async()=>{
  await settingsBeforeVisualMargin();const d=await api('/api/ajustes');
