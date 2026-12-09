@@ -16,7 +16,7 @@
   if(advancedForm){advancedForm.hidden=stage!==1;const c=U.plan?.forma,rows=U.plan?.itens||[];document.getElementById('practical-form-summary').textContent=c?.ativo?c.origem+' → '+c.destino+' · '+rows.filter(r=>r.forma_detectada).length+' frases · '+rows.filter(r=>r.forma_pendente&&!r.forma_confirmada).length+' pendentes':'Sem adaptação de forma · configure para trocar patch, gotas, cápsulas ou pó.';}
   document.querySelectorAll('[data-swap-text]').forEach(e=>e.readOnly=stage===3);
   document.querySelectorAll('[data-swap-speaker],[data-swap-approve]').forEach(e=>e.disabled=U.busy||stage===3);
-  if(stage===2&&selected().some(r=>!r.audio?.fit)){$('voice-settings').open=true;$('voice-next').hidden=true;}
+  
   const buttons=['swap-all','swap-none'];buttons.forEach(id=>{const b=$(id);if(b){b.classList.add('ghost');b.hidden=stage!==1;}});
  }
  async function texts(){

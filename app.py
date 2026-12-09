@@ -852,7 +852,7 @@ def concat(files, dst):
     lst.unlink()
 
 
-def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=None, second_half=False, studio_started=None):
+def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=None, second_half=False, studio_started=None, demo_raw=None):
     started_studio = studio_started or time.time()
     notification_start = time.monotonic()
     notification_status = 'erro'
@@ -864,7 +864,12 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         hints = (prod or {})
         terms = [] if hints.get('otimizacao') else product_names(hints.get('product'), hints.get('aliases'))
         terms = list({t.casefold(): t for t in reversed(terms[:20]) if 3 <= len(t) <= 50}.values())
-        raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms) if terms else transcribe(jid, asr_src, lang, speakers)
+        if demo_raw is not None:
+            # Projeto de demonstração: a transcrição já vem pronta e nada é enviado ao serviço.
+            set_state(jid, step="Lendo a transcrição de demonstração…", pct=40)
+            raw = demo_raw
+        else:
+            raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms) if terms else transcribe(jid, asr_src, lang, speakers)
         d = RECORTE.restore_times(raw, selection)
         detectado = None
         if prod is not None and not prod.get("otimizacao") and not prod.get("product"):
@@ -885,6 +890,10 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
             out = out.with_name(out.name + '_' + uuid.uuid4().hex[:4])
         out.mkdir(parents=True)
         PROJ.create_meta(out, original_product, new_product)
+        if demo_raw is not None:
+            from plataforma import demonstracao as DEMO
+            set_state(jid, step="Preparando os takes de demonstração…", pct=63)
+            DEMO.mark(out, (prod or {}).get('demonstracao', 'sintetico'))
         if prod and prod.get("otimizacao"):
             from plataforma import otimizacao as OT
             OT.prepare(out,prod["product"])
@@ -1051,6 +1060,17 @@ class H(BaseHTTPRequestHandler):
             return self.send(200,credenciais.status())
         if p.path == "/api/ajustes":
             return self.send(200, STORAGE.status())
+        if p.path == "/api/demonstracao":
+            from plataforma import demonstracao as DEMO
+            from urllib.parse import parse_qs
+            name = (parse_qs(p.query).get('pasta') or [''])[0]
+            current = DEMO.existing()
+            result = {'demonstracao': False, 'existente': current.name if current else ''}
+            if name:
+                out = STORAGE.job_folder(name)
+                if STORAGE.is_job(out):
+                    result |= DEMO.info(out)
+            return self.send(200, result)
         if p.path.startswith('/fatiador/visual-media/'):
             try:
                 from plataforma import visuais as VIS
@@ -1218,6 +1238,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200,credenciais.save(body.get('chave')))
             except (ValueError,RuntimeError,OSError):
                 return self.send(400,{'erro':'Não foi possível salvar. Cole somente a chave do AssemblyAI e confira a permissão de gravação da pasta do app.'})
+        if p.path == "/api/ajustes/voz":
+            try:
+                data=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0) or 0)) or b'{}')
+                return self.send(200,STORAGE.save_voice_defaults(data))
+            except (ValueError,OSError) as e:return self.send(400,{'erro':str(e)})
         if p.path == "/api/ajustes":
             try:
                 with STORAGE.LOCK:
@@ -1228,6 +1253,35 @@ class H(BaseHTTPRequestHandler):
                     PLATAFORMA.M.OUT_DIR=STORAGE.current('montagens');PLATAFORMA.M.VID_DIR=STORAGE.current('videos')
                     return self.send(200,result)
             except (ValueError,OSError) as e:return self.send(400,{'erro':str(e)})
+        if p.path == "/api/demonstracao":
+            from plataforma import demonstracao as DEMO
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)) or b"{}")
+            except ValueError:
+                body = {}
+            current = DEMO.existing()
+            if current and not body.get('recomecar'):
+                return self.send(200, {'pasta': current.name})
+            for job in JOBS.values():
+                if job.get('demonstracao') and job.get('status') == 'running':
+                    return self.send(200, {'job': job['id']})
+            jid = uuid.uuid4().hex[:10]
+            prod = {'product': DEMO.PRODUTO, 'aliases': '', 'novo': DEMO.PRODUTO_NOVO, 'cut': True, 'auto_visual': True}
+
+            def prepare_demo():
+                try:
+                    set_state(jid, step="Criando a VSL de demonstração neste computador…", pct=5)
+                    upload, raw, kind, original = DEMO.prepare_upload()
+                except Exception as error:  # noqa: BLE001
+                    return set_state(jid, status="error", step="Não foi possível criar a demonstração: " + str(error), pct=100)
+                run_job(jid, upload, original, 'pt', '', 120, 300, 0, prod | {'demonstracao': kind}, False, time.time(), demo_raw=raw)
+
+            with STORAGE.LOCK:
+                if STORAGE.MAINTENANCE:
+                    return self.send(409, {'erro': 'Aguarde a limpeza terminar antes de abrir a demonstração.'})
+                JOBS[jid] = {"status": "running", "step": "Preparando a demonstração", "pct": 2, "name": "VSL de demonstração", "id": jid, "demonstracao": True}
+                threading.Thread(target=prepare_demo, daemon=True).start()
+            return self.send(200, {'job': jid})
         from plataforma import ferramentas_api as FERR
         if FERR.handle(self, "POST", lambda: list(JOBS.values())):return
         if p.path.startswith("/api/") and PLATAFORMA.handle(self, "POST"):

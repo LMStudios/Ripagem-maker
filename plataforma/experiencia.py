@@ -16,7 +16,7 @@ def sample_scope(out,plan,provider,voices):
 def preferences(out,body=None):
     from . import vozes as V,armazenamento as S
     with T.LOCK:
-        plan=T.load(out);saved=plan.get('preferencias_voz',{});defaults=S.read().get('preferencias_voz',{})
+        plan=T.load(out);saved=plan.get('preferencias_voz',{});vd=S.voice_defaults();defaults=dict(S.read().get('preferencias_voz',{}),provider=vd['provider'],model=vd['model'])
         if body is not None:
             provider=body.get('provider');model=body.get('model');voices=body.get('voices',{})
             if provider not in V.MODELS or model not in V.MODELS[provider]:raise ValueError('Serviço ou modelo de voz inválido.')
@@ -25,7 +25,8 @@ def preferences(out,body=None):
             saved.update(provider=provider,model=model,voices=voices,escopo=sample_scope(out,plan,provider,voices))
             plan['preferencias_voz']=saved;T.write(T.plan_path(out),plan)
             with S.LOCK:
-                cfg=S.read();cfg['preferencias_voz']={k:saved[k] for k in ('provider','model','excluir_clones','autofit')};S.CONFIG.parent.mkdir(parents=True,exist_ok=True)
+                # Serviço e modelo padrão são escolhidos em Ajustes; um projeto que usa outro serviço não muda o padrão.
+                cfg=S.read();cfg['preferencias_voz']=dict(cfg.get('preferencias_voz',{}),**{k:saved[k] for k in ('excluir_clones','autofit')});S.CONFIG.parent.mkdir(parents=True,exist_ok=True)
                 tmp=S.CONFIG.with_suffix('.tmp');tmp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2));tmp.replace(S.CONFIG)
         result=dict(defaults,**saved)
         if saved.get('escopo')!=sample_scope(out,plan,result.get('provider','elevenlabs'),result.get('voices',{})):

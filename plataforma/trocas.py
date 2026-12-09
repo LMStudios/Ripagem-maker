@@ -809,7 +809,7 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
     if any(not r['audio'].get('fit') for r in rows):raise ValueError('Há áudios sem preparo. Use Abrir espaço para falas maiores ou importe outros áudios.')
     state=VIS.load(out)
     if not state.get('sem_takes'):
-        job.step='Preparando takes para a entrega rápida';needs=True
+        job.step='Preparando takes para a entrega';needs=True
         if state.get('incluir') and state.get('cobrir_falas'):
             try:needs=not bool(VIS.valid_prepared(out))
             except ValueError:pass
@@ -838,4 +838,4 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
         if persist:
             plan['entrega'] = result | {'assinatura': expected, 'autorizacao': 'Lote autorizado sem assistir à prévia'}
             write(plan_path(out), plan)
-    job.pct=1;job.step='Entrega rápida pronta — XML com falas e takes autorizados';return result
+    job.pct=1;job.step='XML pronto — falas e takes aprovados';return result

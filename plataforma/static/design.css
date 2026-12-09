@@ -288,3 +288,8 @@ html body .sl-head .rm-head-search:hover{color:var(--ink);border-color:var(--lin
 /* títulos do estúdio com tracking mais calmo */
 html body .guide-landing h2,html body .studio h1{letter-spacing:-.035em}
 html body .rm-catalog-header p{margin-top:8px}
+
+/* Status do rodapé com a ação que resolve o problema. */
+html body .side .foot .sys-action{display:inline-block;margin-left:6px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--accent,#8b7cff);font:inherit;font-size:11px;cursor:pointer;text-decoration:none}
+html body .side .foot .sys-action:hover{border-color:var(--accent,#8b7cff)}
+html body .side .foot .sys-action:disabled{opacity:.6;cursor:default}
