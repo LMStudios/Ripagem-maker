@@ -103,3 +103,38 @@ body.sl-on .wizard-panel > h2,body.sl-on .wizard-panel h2[tabindex]{scroll-margi
   body.sl-on .ux-workspace > :first-child{max-height:40vh!important}
   .sl-tabs button{white-space:normal;text-align:left}
 }
+
+/* Caminho único de entrega: caixas de confirmação substituídas pelo próprio botão. */
+.final-hidden-check, .final-replaced { display: none !important; }
+.final-checklist { list-style: none; padding: 0; margin: 8px 0 16px; display: grid; gap: 6px; }
+.final-checklist li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.final-checklist li[data-ok="1"] > span { color: var(--ok, #34c759); }
+.final-checklist li[data-ok="0"] > span { color: var(--mute, #8a8f98); }
+.final-checklist a { margin-left: 4px; }
+.voice-attention { outline: 2px solid var(--accent, #7c6cff); outline-offset: 4px; border-radius: 6px; }
+#voice-other-service { margin: 8px 0; }
+
+.guide-autopilot { margin-top: 16px; }
+
+/* Navegação do app na lateral (mesma do Painel), com as etapas da troca aninhadas. */
+@media (min-width:981px){body.sl-on{--sl-rail:236px}}
+@media (max-width:980px){.sl-appnav{flex-direction:row!important;flex-wrap:wrap}.sl-appnav .sl-nav-h{display:none}.sl-appnav .sl-steps{flex-basis:100%;border-left:0;margin-left:0;padding-left:0}}
+.sl-appnav{display:flex;flex-direction:column;gap:2px}
+.sl-appnav > a{display:block;padding:7px 10px;border-radius:8px;color:var(--mute,#afb4c3);text-decoration:none;font-size:13.5px}
+.sl-appnav > a:hover{background:var(--panel2,#1f222a);color:var(--text,#eef0f5)}
+.sl-appnav > a.on{color:var(--text,#eef0f5);font-weight:600}
+.sl-appnav .sl-nav-h{margin:12px 10px 4px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim,#7d8394)}
+.sl-appnav .sl-steps{margin:2px 0 8px 10px;padding-left:8px;border-left:1px solid var(--line,#2c303b)}
+.sl-appnav .sl-steps .wizard-nav button{font-size:13px!important;padding-top:6px!important;padding-bottom:6px!important}
+.sl-appnav .sl-rail-note{margin:6px 0 0;font-size:11px}
+
+/* Projeto de demonstração */
+.demo-banner{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 16px!important;border-color:#4b3fb0!important;background:linear-gradient(90deg,rgba(109,93,252,.14),rgba(109,93,252,.04))!important}
+.demo-banner[hidden]{display:none!important}
+.demo-banner p{margin:4px 0 0}
+.demo-banner .links{flex:none;display:flex;gap:8px}
+.demo-dialog progress{width:100%;margin:8px 0}
+.guide-entry-actions #demo-entry{grid-column:1/-1}
+
+/* Guia do modo tutorial flutua sobre a área de trabalho, sem apertar a navegação lateral. */
+body.sl-on .graphite-tour{position:fixed!important;right:24px;bottom:calc(var(--sl-bar) + 16px);width:340px;max-width:calc(100vw - 48px);z-index:45;margin:0!important;box-shadow:0 18px 48px rgba(0,0,0,.45)}

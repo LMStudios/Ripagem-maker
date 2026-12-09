@@ -1,5 +1,6 @@
 /* Ripagem Maker 4 — casca de navegação: barra lateral recolhível e paleta de comandos (Ctrl/⌘ K).
-   Só navegação: não chama rotas de geração, takes ou XML. */
+   A paleta navega e, nas telas que registram ações (RMCommand.register), executa a ação da tela:
+   a casca não chama rotas de geração, takes ou XML por conta própria. */
 (() => {
  const doc = document, root = doc.documentElement;
  const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } }};
@@ -13,6 +14,7 @@
  const BASE = [
   ['Começar', 'Nova ripagem', 'Troca de potes do vídeo à entrega', '/fatiador?inicio=novo', 'swap', 'novo nova troca potes ripagem comecar'],
   ['Começar', 'Continuar projeto', 'Reabra um trabalho salvo', '/fatiador?inicio=continuar', 'folder', 'continuar retomar abrir'],
+  ['Começar', 'Projeto de demonstração', 'VSL de exemplo já transcrita · sem créditos', '/fatiador?demonstracao=1', 'spark', 'demo demonstracao exemplo tutorial guiado aprender'],
   ['Ir para', 'Painel', 'Visão geral e projetos recentes', '/#/', 'home', 'inicio home'],
   ['Ir para', 'Projetos', 'Todos os projetos e pastas', '/#/projetos', 'folder', 'pastas trabalhos'],
   ['Ir para', 'Troca de potes', 'Fluxo guiado completo', '/fatiador', 'swap', 'fatiador estudio'],
@@ -24,6 +26,9 @@
   ['Ir para', 'Experiência Studio', 'Orientações e estimativa de tempo', '/#/studio', 'spark', 'tempo economia guia'],
  ];
  let projects = null;
+ // Ações da tela atual: cada provedor devolve [grupo, título, detalhe, '', ícone, palavras, executar].
+ const providers = [];
+ const actions = () => providers.flatMap(f => { try { return (f() || []).filter(c => c && typeof c[6] === 'function'); } catch (e) { return []; } });
  const loadProjects = async () => {
   if (projects) return projects;
   try {
@@ -57,7 +62,7 @@
  }
  function draw() {
   const q = norm(input.value).trim().split(/\s+/).filter(Boolean);
-  const all = BASE.concat(projects || []);
+  const all = actions().concat(BASE, projects || []);
   items = all.filter(c => { const hay = norm(c[1] + ' ' + c[2] + ' ' + c[5]); return q.every(w => hay.includes(w)); });
   if (!q.length) items = items.filter(c => c[0] !== 'Projetos').concat((projects || []).slice(0, 5));
   if (!items.length) { list.innerHTML = `<li class="rm-cmd-empty">Nada encontrado para “${esc(input.value)}”.</li>`; return; }
@@ -75,6 +80,7 @@
  }
  function go(c) {
   if (!c) return; close(false);
+  if (typeof c[6] === 'function') { c[6](); return; }
   const url = new URL(c[3], location.origin);
   if (url.pathname === location.pathname && url.search === location.search && url.hash) location.hash = url.hash;
   else location.href = c[3];
@@ -89,7 +95,7 @@
   if (!box) return; box.classList.remove('on');
   if (restore && lastFocus && lastFocus.focus) lastFocus.focus();
  }
- window.RMCommand = {open, close};
+ window.RMCommand = {open, close, register: f => { if (typeof f === 'function') providers.push(f); }};
 
  doc.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); box?.classList.contains('on') ? close() : open(); return; }

@@ -181,6 +181,16 @@ routes['/ajustes']=async()=>{
   }
   row.querySelector('[data-api-save]').onclick=()=>action('salvar');row.querySelector('[data-api-test]').onclick=()=>action('testar');row.querySelector('[data-api-remove]').onclick=()=>action('remover');
  }
+ // Serviço e modelo padrão: a etapa Falas só mostra um resumo e permite trocar para um projeto específico.
+ const voice=document.createElement('div');voice.className='card';voice.id='voice-defaults';
+ const MODELS={elevenlabs:[['eleven_multilingual_v2','Multilingual v2'],['eleven_turbo_v2_5','Turbo v2.5'],['eleven_v3','Eleven v3']],minimax:[['speech-2.8-hd','Speech 2.8 HD'],['speech-2.8-turbo','Speech 2.8 Turbo']]};
+ voice.innerHTML='<h3>Voz padrão dos novos projetos</h3><p class="small mute">A etapa Falas usa este serviço e este modelo. Em um projeto específico você ainda pode escolher outro.</p><div class="row"><label class="f">Serviço<select data-voice-provider><option value="elevenlabs">ElevenLabs</option><option value="minimax">MiniMax</option></select></label><label class="f">Modelo<select data-voice-model></select></label></div><div class="row"><label class="f">ElevenLabs · US$ por 1.000 caracteres<input type="number" min="0" max="100" step="0.01" inputmode="decimal" data-voice-price="elevenlabs" placeholder="Ex.: 0,30"></label><label class="f">MiniMax · US$ por 1.000 caracteres<input type="number" min="0" max="100" step="0.01" inputmode="decimal" data-voice-price="minimax" placeholder="Opcional"></label></div><p class="small mute">Use o valor do seu plano. Com o preço preenchido, o botão de gerar falas mostra uma estimativa antes do envio. Regenerações e clonagem podem custar mais.</p><button class="btn pri" data-voice-save>Salvar voz padrão</button><p role="status" data-voice-message></p>';
+ card.append(voice);
+ const vp=voice.querySelector('[data-voice-provider]'),vm=voice.querySelector('[data-voice-model]');
+ const fillModels=()=>{vm.innerHTML=MODELS[vp.value].map(([id,n])=>`<option value="${id}">${n}</option>`).join('');};
+ try{const d=(await api('/api/ajustes')).voz_padrao||{};vp.value=d.provider||'elevenlabs';fillModels();if(d.model)vm.value=d.model;for(const [k,v] of Object.entries(d.custo_1k||{})){const i=voice.querySelector(`[data-voice-price="${k}"]`);if(i)i.value=v;}}catch(e){fillModels();}
+ vp.onchange=fillModels;
+ voice.querySelector('[data-voice-save]').onclick=async()=>{const b=voice.querySelector('[data-voice-save]'),m=voice.querySelector('[data-voice-message]');b.disabled=true;try{const custo_1k={};voice.querySelectorAll('[data-voice-price]').forEach(i=>{if(i.value.trim()!=='')custo_1k[i.dataset.voicePrice]=Number(i.value);});await post('/api/ajustes/voz',{provider:vp.value,model:vm.value,custo_1k});m.textContent='Voz padrão salva. Vale para os projetos que ainda não escolheram outro serviço.';}catch(e){m.textContent=e.message;}finally{b.disabled=false;}};
  const note=document.createElement('p');note.className='small mute';note.textContent='Testar conexão consulta o serviço sem gerar áudio ou transcrição. Cada colega usa as próprias chaves. As chaves não acompanham os pacotes de atualização.';card.append(note);
 };
 
@@ -241,17 +251,4 @@ routes['/ajustes'] = async () => {
   };
 };
 
-const settingsBeforeGuidedFlow = routes['/ajustes'];
-routes['/ajustes'] = async () => {
- await settingsBeforeGuidedFlow();
- const header = document.querySelector('#view .page-h');
- if (!header || !location.hash.startsWith('#/ajustes')) return;
- const card = document.createElement('section');
- card.className = 'card';
- card.innerHTML = '<h2>Fluxo de Troca de potes</h2><label class="f"><span><input type="checkbox"> Incluir prévia no fluxo</span></label><p class="small mute">Com a opção desligada, depois de Takes você pode gerar o XML diretamente; a legenda é opcional. Você pode abrir a prévia na entrega quando precisar.</p>';
- const input = card.querySelector('input');
- const key = 'ripagem.flow.preview';
- input.checked = localStorage.getItem(key) === '1';
- input.onchange = () => localStorage.setItem(key, input.checked ? '1' : '0');
- header.after(card);
-};
+// A prévia é uma etapa opcional sempre visível no fluxo; não há mais ajuste para ligá-la.

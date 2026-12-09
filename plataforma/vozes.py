@@ -105,6 +105,10 @@ def validate(out,options):
     return key
 
 def submit(out,options):
+    from . import demonstracao as DEMO
+    if DEMO.is_demo(out):
+        # Projeto de demonstração: falas locais, sem chave, envio ou créditos.
+        return DEMO.submit_voices(out,options)
     key=validate(out,options)
     rows=selected_rows(T.load(out),options,out)
     # O segredo é capturado pela função, não colocado nos parâmetros serializados.

@@ -9,7 +9,7 @@
  $('wizard-slot-4').prepend(music);
  document.addEventListener('ripagem:escolher-trilha',async()=>{
   try{
-   await wizardStep(5);
+   await wizardStep(4);
    if(music.closest('[hidden]'))return;
    music.open=true;
    $('editorial-music-mode').focus({preventScroll:true});

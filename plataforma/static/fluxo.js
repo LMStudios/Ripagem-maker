@@ -79,7 +79,7 @@
   $('flow-take-count').textContent=s?.sem_takes?'Takes: entrega sem sobreposições':`${s?.assets.length||0} materiais · ${chosen.length} menções · ${usable?s.prepared.segments.length+' takes prontos':(s?.issues?.length||chosen.length)+' menções por preparar'}`;
   const margin=(s?.margem_visual_atual_ms??1500)/1000;
   $('flow-visual-margin').textContent=U.plan?.somente_valores?`Cobertura dos preços e kits selecionados com ${margin.toLocaleString('pt-BR')} s de margem.`:`Margem de ${margin.toLocaleString('pt-BR')} s em cada lado das falas e das aparições aprovadas, dentro do intervalo de cobertura. Ajustável em Ajustes.`;
-  $('flow-takes-state').textContent=V.busy?'Preparando takes… acompanhe o progresso abaixo.':s?.cobertura_desatualizada?'O produto ou as falas mudaram. Clique em Preparar takes automaticamente para adaptar a cobertura atual.':usable?`Takes preparados: ${s.prepared.segments.length} takes em V2 e ${s.coverage_markers?.length||0} trechos só marcados para adaptação. Confira ou siga pela entrega rápida.`+(s.modo_takes==='inteiro'?' Vídeos completos referenciados no XML.':s.modo_takes==='encaixar'?' Vídeos originais ajustados às janelas na timeline.':''):'Escolha a pasta e clique em Preparar takes automaticamente.';
+  $('flow-takes-state').textContent=V.busy?'Preparando takes… acompanhe o progresso abaixo.':s?.cobertura_desatualizada?'O produto ou as falas mudaram. Clique em Preparar takes automaticamente para adaptar a cobertura atual.':usable?`Takes preparados: ${s.prepared.segments.length} takes em V2 e ${s.coverage_markers?.length||0} trechos só marcados para adaptação. Confira e continue para a Entrega.`+(s.modo_takes==='inteiro'?' Vídeos completos referenciados no XML.':s.modo_takes==='encaixar'?' Vídeos originais ajustados às janelas na timeline.':''):'Escolha a pasta e clique em Preparar takes automaticamente.';
   if(reviewStamp&&reviewStamp!==stamp())clearReviewDelivery();
   $('flow-quick-review-xml').disabled=quickStarting||U.busy||V.busy||!!quickJob||!!previewJob;
   $('flow-auto-takes').disabled=!speechReady()||U.busy||V.busy||!!quickJob||!!previewJob||!$('visual-root').value.trim();$('flow-no-takes').disabled=V.busy||!!quickJob||!!previewJob;const selected=U.plan?.itens.filter(r=>r.aprovado)||[];$('flow-quick-count').textContent=selected.length+' falas selecionadas · '+(s?.sem_takes?'sem takes':usable?s.prepared.segments.length+' takes preparados':'os takes serão preparados com a pasta e as regras atuais')+'.';$('flow-quick').disabled=quickStarting||!speechReady()||U.busy||V.busy||!!quickJob||!!previewJob||!selected.length;
@@ -187,7 +187,7 @@
    if(folder!==project)return;
    quickJob=j.id;sessionStorage.setItem('ripagem.quick',JSON.stringify({id:j.id,folder}));
    $('flow-quick-progress').hidden=false;$('flow-quick-cancel').hidden=false;
-   $('flow-quick-step').textContent=revisaoPendencias?'Marcando pendências de áudio no XML…':'Preparando entrega rápida…';
+   $('flow-quick-step').textContent=revisaoPendencias?'Marcando pendências de áudio no XML…':'Gerando o XML para o Premiere…';
    $('flow-quick-bar').removeAttribute('value');
    pollQuick();
   }catch(e){if(folder===project)showQuickError(e.message);}

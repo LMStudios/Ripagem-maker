@@ -1,5 +1,18 @@
 # Notas de versão
 
+## 3.17.0
+
+- Entrega em um caminho só: a etapa Entrega tem um botão, Gerar XML para o Premiere, com a lista do que está pronto (falas, takes, prévia, trilha e legenda). A Prévia é uma etapa opcional sempre visível e a Legenda vem depois da Entrega; confirmar a legenda gera o pacote XML + SRT.
+- Falas com um botão só: gera apenas as falas que faltam e mostra quantidade, caracteres e o custo estimado, como “Gerar 23 falas · 1.840 caracteres · ≈ US$ 0,55”. Clicar é a autorização de envio.
+- Ajustes → Integrações e APIs ganhou Voz padrão dos novos projetos (serviço, modelo e preço por 1.000 caracteres). Na etapa Falas, outro serviço só para o projeto fica em “Usar outro serviço só neste projeto”.
+- Produto novo e produto original são pedidos uma vez, nos campos da Nova ripagem.
+- Piloto automático visível na Nova ripagem, fora das configurações avançadas.
+- O status do rodapé do Painel diz o que falta e traz a ação: Configurar a chave de transcrição ou Verificar de novo o Whisper local.
+- Um app só: a Troca de potes usa a mesma navegação lateral do Painel, com as 7 etapas dentro de Troca de potes.
+- Ctrl/⌘ K também executa ações da troca aberta: gerar falas que faltam, aprovar todos os áudios, preparar takes, ver prévia, gerar o XML, abrir a pasta e ir para qualquer etapa.
+- Projeto de demonstração: uma VSL de exemplo já transcrita, criada neste computador. As falas novas são geradas localmente, sem chave e sem créditos. Abre pelo botão da tela inicial, por “Quero ser guiado”, por Experiência Studio ou pelo Ctrl/⌘ K, e pode ser recomeçada do zero.
+- Na etapa 3.3, Aprovar todos os áudios é a ação principal do rodapé; cada etapa nova abre no topo da página.
+
 ## 3.16.0
 
 - Nova aparência: paleta, tipografia, botões, campos, abas, avisos e diálogos seguem um único sistema visual no painel e na Troca de potes.
