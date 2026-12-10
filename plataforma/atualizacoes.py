@@ -11,7 +11,7 @@ def allowed(name):
  return name in TOP or (len(p.parts)==2 and p.parts[0]=='plataforma' and p.suffix=='.py') or (len(p.parts)>=3 and p.parts[:2]==('plataforma','static') and p.suffix in ('.html','.css','.js','.svg','.png','.ico'))
 def version(root=None):
  p=Path(root or ROOT)/'VERSION'
- return p.read_text().strip() if p.exists() else '2.1.0'
+ return p.read_text(encoding='utf-8').strip() if p.exists() else '0.0.0'
 def status(runtime=None):return {'versao':version(),'versao_em_execucao':runtime,'reinicio_necessario':PENDING or bool(runtime and runtime!=version()),'formato':'ripagem-update-v1'}
 def number(value):
  if not isinstance(value,str) or not re.fullmatch(r'\d+\.\d+\.\d+',value):raise ValueError('Versão do pacote inválida.')

@@ -60,9 +60,7 @@ def probe(path,require_audio=True):
     if abs(rotation)%180==90:width,height=height,width
     return {'duration':float(d['format']['duration']),'fps':fps,'width':width,'height':height,'video':bool(video),'has_audio':has_audio,'sample_rate':int(audio.get('sample_rate',48000)),'channels':int(audio.get('channels',1))}
 
-def premiere_file_uri(path_uri):
-    # Premiere for Windows can read an empty host as a network path when relinking a drive letter.
-    return 'file://localhost' + path_uri[len('file://'):] if re.match(r'^file:///[A-Za-z]:/', path_uri) else path_uri
+from .xmeml import premiere_file_uri  # noqa: E402,F401  (mantido para quem importa daqui)
 
 
 def plan_path(out):return Path(out)/'trocas'/'plano.json'

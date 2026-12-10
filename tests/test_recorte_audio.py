@@ -39,7 +39,7 @@ class RecorteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);out=root/'out';out.mkdir();src=root/'input.mp4';shutil.copy(fixture,src)
             jid='test-half';app.JOBS[jid]={'status':'running'}
-            def fake_transcribe(jid,path,*args,keyterms=()):
+            def fake_transcribe(jid,path,*args,keyterms=(),resume_key=None):
                 self.assertEqual(keyterms,['Golden Brain'])
                 self.assertEqual(path.suffix,'.mp3')
                 media=json.loads(subprocess.check_output([app.PLATAFORMA.M.FFPROBE,'-v','error','-show_format','-show_streams','-of','json',str(path)]))

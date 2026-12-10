@@ -77,12 +77,33 @@ def _metrics(out):
         start = operation.get('inicio_ms')
         if operation.get('retrabalho') and isinstance(start, int) and isinstance(elapsed, int) and elapsed >= 0:
             rework.append((start, start + elapsed))
+    return durations, failures, len(operations), _union(rework) if rework else None
+
+
+def _union(intervals):
+    """Duração coberta por intervalos que podem se sobrepor, sem contar o mesmo trecho duas vezes."""
     total = 0
     previous = 0
-    for a, b in sorted(rework):
+    for a, b in sorted(intervals):
         total += max(0, b - max(a, previous))
         previous = max(previous, b)
-    return durations, failures, len(operations), min(MAX_MS, total) if rework else None
+    return min(MAX_MS, total)
+
+
+def _waiting(out):
+    """Tempo em que alguma tarefa automática (transcrição, vozes, busca visual, exportação) estava rodando.
+
+    Tarefas paralelas contam uma vez só. Operações antigas, gravadas sem o instante de início,
+    ficam de fora; sem nenhuma medição, o valor continua desconhecido (None).
+    """
+    intervals = []
+    for operation in _read(out / 'trocas/metricas_ripagem.json', {}).values():
+        if not isinstance(operation, dict) or operation.get('etapa') not in STAGES.values():
+            continue
+        start, elapsed = operation.get('inicio_ms'), operation.get('duracao_ms')
+        if isinstance(start, int) and isinstance(elapsed, int) and 0 <= elapsed <= MAX_MS:
+            intervals.append((start, start + elapsed))
+    return _union(intervals) if intervals else None
 
 
 def _visuals(out):
@@ -123,7 +144,7 @@ def saved(out, profile, studio, applied):
         })
         stages, failures, attempts, rework = _metrics(out)
         visuals, gaps = _visuals(out)
-        summary.update(revisao=summary.get('revisao', 0) + 1, etapas_ms=stages, tentativas=attempts, retrabalho_ms=rework, falhas=sum(failures.values()),
+        summary.update(revisao=summary.get('revisao', 0) + 1, etapas_ms=stages, tentativas=attempts, retrabalho_ms=rework, espera_ms=_waiting(out), falhas=sum(failures.values()),
                        xml_revisao=studio.get('xml_de_revisao', False), pendencias_visuais=gaps, visuais=visuals)
         event = {'usuario': profile['id'], 'xml': Path(studio['xml_salvo']).name, 'quando': _timestamp()}
         old.update(resumo=summary, falhas_por_etapa=failures, codigo_aplicado=applied, ultimo_salvamento=event)

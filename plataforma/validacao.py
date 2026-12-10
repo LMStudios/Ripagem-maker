@@ -10,6 +10,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from . import ml_core as M
 from .progresso import phase
+from .xmeml import path_url
 
 
 def norm(value):
@@ -180,7 +181,7 @@ def export(report,path,info,tag):
         rate(clip)
         f=ET.SubElement(clip,'file',id='file-'+tag)
         if kind=='video':
-            value(f,'name',Path(path).name);value(f,'pathurl',Path(path).resolve().as_uri());rate(f);value(f,'duration',frames)
+            value(f,'name',Path(path).name);value(f,'pathurl',path_url(path));rate(f);value(f,'duration',frames)
             fm=ET.SubElement(f,'media'); vc=ET.SubElement(ET.SubElement(fm,'video'),'samplecharacteristics');rate(vc)
             value(vc,'width',info['largura']);value(vc,'height',info['altura']);value(vc,'pixelaspectratio','square')
             ac=ET.SubElement(ET.SubElement(fm,'audio'),'samplecharacteristics');value(ac,'samplerate',info.get('sample_rate') or 48000);value(ac,'depth',16)

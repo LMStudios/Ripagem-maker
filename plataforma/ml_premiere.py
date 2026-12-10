@@ -4,6 +4,7 @@ import re
 import uuid
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from .xmeml import path_url
 
 
 def export(spec,destination,name,library):
@@ -32,7 +33,7 @@ def export(spec,destination,name,library):
             track=vt if kind=='video' else at;c=ET.SubElement(track,'clipitem',id=f'ml-{kind}-{i}')
             for k,v in [('name',('ML · ' if i==0 else 'BODY · ')+src.name),('enabled','TRUE'),('duration',round(info['duracao']*sourcefps)),('start',offset),('end',offset+duration),('in',round(start*sourcefps)),('out',round(end*sourcefps))]:val(c,k,v)
             rate(c,sourcefps)
-            f=ET.SubElement(c,'file',id='source-'+str(i));val(f,'name',src.name);val(f,'pathurl',src.resolve().as_uri());val(f,'duration',round(info['duracao']*sourcefps));rate(f,sourcefps)
+            f=ET.SubElement(c,'file',id='source-'+str(i));val(f,'name',src.name);val(f,'pathurl',path_url(src));val(f,'duration',round(info['duracao']*sourcefps));rate(f,sourcefps)
             fm=ET.SubElement(f,'media');sc=ET.SubElement(ET.SubElement(fm,'video'),'samplecharacteristics');rate(sc,sourcefps)
             for k,v in [('width',info['largura']),('height',info['altura']),('pixelaspectratio','square')]:val(sc,k,v)
             if info['tem_audio']:

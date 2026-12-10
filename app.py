@@ -741,10 +741,57 @@ var FPS_TC = __FPS__;      // frame rate usado só para montar o timecode do cor
 
 
 # ---------------------------------------------------------------- pipeline
-def transcribe(jid, src, lang, speakers, keyterms=()):
+TRANSCRIPTION_MAX_WAIT_S = 3 * 3600
+
+
+def resume_transcript(h, resume_key):
+    """Devolve o ID de uma transcrição já enviada com o mesmo áudio e opções, se ainda servir."""
+    from plataforma import transcricoes_pendentes as PEND
+    tid = PEND.get(resume_key)
+    if not tid:
+        return None
+    try:
+        r = requests.get(f"{API}/transcript/{tid}", headers=h, timeout=60)
+        if r.status_code == 200 and r.json().get("status") in ("queued", "processing", "completed"):
+            return tid
+    except (requests.RequestException, ValueError):
+        # Sem rede agora: tenta de novo na consulta normal, sem perder o ID guardado.
+        return tid
+    PEND.forget(resume_key)
+    return None
+
+
+def transcribe(jid, src, lang, speakers, keyterms=(), resume_key=None):
+    from plataforma import transcricoes_pendentes as PEND
     key = api_key()
     h = {"authorization": key}
 
+    tid = resume_transcript(h, resume_key)
+    if tid:
+        set_state(jid, step="Retomando a transcrição já enviada ao AssemblyAI…", pct=10)
+    else:
+        tid = start_transcript(jid, h, src, lang, speakers, keyterms)
+        PEND.remember(resume_key, tid)
+
+    t0 = time.time()
+    while True:
+        r = requests.get(f"{API}/transcript/{tid}", headers=h, timeout=60)
+        r.raise_for_status()
+        d = r.json()
+        if d["status"] == "completed":
+            return d
+        if d["status"] == "error":
+            PEND.forget(resume_key)
+            raise RuntimeError(f"AssemblyAI: {d.get('error')}")
+        el = int(time.time() - t0)
+        if el > TRANSCRIPTION_MAX_WAIT_S:
+            raise RuntimeError("O AssemblyAI não terminou a transcrição em 3 horas. Envie o mesmo arquivo de novo para retomar sem pagar outra transcrição.")
+        set_state(jid, step=f"Transcrevendo e separando speakers… ({el}s)",
+                  pct=min(10 + el // 3, 60))
+        time.sleep(3)
+
+
+def start_transcript(jid, h, src, lang, speakers, keyterms=()):
     set_state(jid, step="Enviando arquivo para o AssemblyAI…", pct=5)
     with open(src, "rb") as f:
         r = requests.post(f"{API}/upload", headers=h, data=f, timeout=600)
@@ -767,21 +814,7 @@ def transcribe(jid, src, lang, speakers, keyterms=()):
     r = requests.post(f"{API}/transcript", headers={**h, "content-type": "application/json"},
                       json=payload, timeout=60)
     r.raise_for_status()
-    tid = r.json()["id"]
-
-    t0 = time.time()
-    while True:
-        r = requests.get(f"{API}/transcript/{tid}", headers=h, timeout=60)
-        r.raise_for_status()
-        d = r.json()
-        if d["status"] == "completed":
-            return d
-        if d["status"] == "error":
-            raise RuntimeError(f"AssemblyAI: {d.get('error')}")
-        el = int(time.time() - t0)
-        set_state(jid, step=f"Transcrevendo e separando speakers… ({el}s)",
-                  pct=min(10 + el // 3, 60))
-        time.sleep(3)
+    return r.json()["id"]
 
 
 def build_srt(utts, max_chars=84, max_ms=6000):
@@ -854,6 +887,7 @@ def concat(files, dst):
 
 def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=None, second_half=False, studio_started=None):
     started_studio = studio_started or time.time()
+    started_wall = time.time()
     notification_start = time.monotonic()
     notification_status = 'erro'
     try:
@@ -864,7 +898,13 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         hints = (prod or {})
         terms = [] if hints.get('otimizacao') else product_names(hints.get('product'), hints.get('aliases'))
         terms = list({t.casefold(): t for t in reversed(terms[:20]) if 3 <= len(t) <= 50}.values())
-        raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms) if terms else transcribe(jid, asr_src, lang, speakers)
+        resume_key = None
+        try:
+            from plataforma import transcricoes_pendentes as PEND
+            resume_key = PEND.fingerprint(src, {"lang": lang, "speakers": speakers, "segunda_metade": bool(second_half), "keyterms": terms})
+        except OSError:
+            pass
+        raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms, resume_key=resume_key) if terms else transcribe(jid, asr_src, lang, speakers, resume_key=resume_key)
         d = RECORTE.restore_times(raw, selection)
         detectado = None
         if prod is not None and not prod.get("otimizacao") and not prod.get("product"):
@@ -978,7 +1018,7 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         if (prod or {}).get('editor_profile'):
             try:
                 from plataforma import relatorio_ripagem
-                relatorio_ripagem.record_operation(out, jid, 'transcricao', notification_status, time.monotonic() - notification_start)
+                relatorio_ripagem.record_operation(out, jid, 'transcricao', notification_status, time.monotonic() - notification_start, inicio=started_wall)
             except OSError:
                 pass
     except Exception as e:  # noqa: BLE001

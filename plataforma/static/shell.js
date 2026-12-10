@@ -20,6 +20,7 @@
   ['Ir para', 'Ferramentas avulsas', 'Transcrição, áudio, takes e legendas', '/#/ferramentas', 'tools', 'transcrever audio legenda broll'],
   ['Ir para', 'Caçar B-rolls', 'Busque ou baixe trechos de vídeo', '/#/ferramenta/broll', 'tools', 'broll b-roll video'],
   ['Ir para', 'Nomenclatura VTurb', 'Padronize nomes de VSL e ofertas', '/#/nomes', 'type', 'nomes vturb nome'],
+  ['Ir para', 'Validar produto e pitch', 'Confira um vídeo pronto: menções antigas e pitch', '/#/validacao', 'check', 'validar validacao pitch conferir produto auditoria'],
   ['Ir para', 'Ajustes', 'Integrações, pastas, takes e atualizações', '/#/ajustes', 'gear', 'configuracoes preferencias chaves api'],
   ['Ir para', 'Experiência Studio', 'Orientações e estimativa de tempo', '/#/studio', 'spark', 'tempo economia guia'],
  ];

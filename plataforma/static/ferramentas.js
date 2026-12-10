@@ -36,7 +36,7 @@
    <a class="clean-tool-shortcut" href="#/ferramentas"><span class="clean-shortcut-icon" aria-hidden="true">▦</span><span><b>Precisa de uma tarefa avulsa?</b><small>Transcrição, áudio, takes e legendas.</small></span><span class="clean-shortcut-link">Ver ferramentas <span aria-hidden="true">→</span></span></a>
    <section id="home-jobs" class="card" ${active.length ? '' : 'hidden'}><h2>Em andamento</h2><div id="home-jobs-list"></div></section>
    <section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Projetos recentes</h2><a class="small" href="#/projetos">Ver todos →</a></div>${projectRows(data.projetos.slice(0, 6), true)}</section>
-   <nav class="clean-home-utilities" aria-label="Mais recursos"><a href="#/demanda">Microlead’s</a><a href="#/nomes">Nomenclatura VTurb</a><a href="#/ajustes">Ajustes</a></nav>`;
+   <nav class="clean-home-utilities" aria-label="Mais recursos"><a href="#/demanda">Microlead’s</a><a href="#/nomes">Nomenclatura VTurb</a><a href="#/validacao">Validar produto e pitch</a><a href="#/ajustes">Ajustes</a></nav>`;
   const list = $('#home-jobs-list');
   active.slice(0, 4).forEach(j => { const box = document.createElement('div'); list.append(box); R.watch(j.id, box, {onDone: () => ''}); });
  };
