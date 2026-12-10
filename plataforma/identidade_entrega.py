@@ -64,6 +64,10 @@ def identity(plan,out=None,config=None):
             origin='transcricao_primeiro_valor_aproximado' if candidate.get('confirmar') else 'transcricao_primeiro_valor_mapeado'
     product=re.sub(r'\s+',' ',str(plan.get('produto_novo') or '')).strip().upper() or 'PRODUTO A DEFINIR'
     name=f"FUNIL VSL {config['numero_vsl'] or 'XX'} MOD - {product} - {config['copy'] or 'COPY A DEFINIR'} - {config['editor'] or 'EDITOR A DEFINIR'} - PITCH {when}"
+    if out:
+        # Projeto aberto de uma task do squad: o nome segue a nomenclatura do squad (inclui lead/ML e os kits).
+        from .squad_fluxo import project_name
+        name=project_name(out,config,when) or name
     return {'config':config,'nome_sequencia':name,'pitch':when,'origem_pitch':origin}
 
 def save(out,data):

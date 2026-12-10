@@ -1,7 +1,7 @@
 {
   "name": "ripagem-maker-electron",
   "productName": "Ripagem Maker Electron",
-  "version": "4.0.0-beta.20",
+  "version": "3.18.0",
   "description": "Ripagem Maker para macOS e Windows",
   "author": "Ripagem Maker",
   "license": "UNLICENSED",
@@ -20,7 +20,7 @@
   },
   "build": {
     "appId": "local.ripagemmaker.electron",
-    "artifactName": "Ripagem-Maker-3.15.2-Mac-${arch}.${ext}",
+    "artifactName": "Ripagem-Maker-3.18.0-Mac-${arch}.${ext}",
     "directories": {
       "output": "../distribuicao/pacotes/Electron"
     },

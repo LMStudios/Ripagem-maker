@@ -60,9 +60,8 @@ def probe(path,require_audio=True):
     if abs(rotation)%180==90:width,height=height,width
     return {'duration':float(d['format']['duration']),'fps':fps,'width':width,'height':height,'video':bool(video),'has_audio':has_audio,'sample_rate':int(audio.get('sample_rate',48000)),'channels':int(audio.get('channels',1))}
 
-def premiere_file_uri(path_uri):
-    # Premiere for Windows can read an empty host as a network path when relinking a drive letter.
-    return 'file://localhost' + path_uri[len('file://'):] if re.match(r'^file:///[A-Za-z]:/', path_uri) else path_uri
+from .xmeml import premiere_file_uri  # noqa: E402,F401  (mantido para quem importa daqui)
+from . import xmeml as X  # noqa: E402
 
 
 def plan_path(out):return Path(out)/'trocas'/'plano.json'
@@ -455,38 +454,21 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         key=str(path)
         if key not in cache:cache[key]=probe(path,False)
         return cache[key]
-    seq=ET.SubElement(root,'sequence',id='dr-trocas-'+uuid.uuid4().hex[:8])
-    def val(p,k,v):ET.SubElement(p,k).text=str(v)
-    def rate(p,value=None):
-        f=fps if value is None else value;n=round(f)
-        r=ET.SubElement(p,'rate');val(r,'timebase',n);val(r,'ntsc','TRUE' if abs(f-n)>.01 else 'FALSE')
-    def file(parent,path,fileid,video=False,*,video_only=False):
-        f=ET.SubElement(parent,'file',id=fileid);val(f,'name',path.name);val(f,'pathurl',premiere_file_uri(path.resolve().as_uri()));meta=metadata(path);rate(f,meta['fps'] if video else fps)
-        val(f,'duration',round(meta['duration']*(meta['fps'] if video else fps)));media=ET.SubElement(f,'media')
-        if video:
-            sc=ET.SubElement(ET.SubElement(media,'video'),'samplecharacteristics');rate(sc,meta['fps']);val(sc,'width',meta['width']);val(sc,'height',meta['height']);val(sc,'pixelaspectratio','square')
-        if not video_only and meta.get('has_audio',True):
-            am=ET.SubElement(media,'audio');val(am,'channelcount',meta['channels'])
-            if meta['channels'] in (1,2):
-                layout_name='mono' if meta['channels']==1 else 'stereo'
-                val(am,'channeldescription',layout_name)
-                val(am,'layout',layout_name)
-            sc=ET.SubElement(am,'samplecharacteristics');val(sc,'depth',16);val(sc,'samplerate',meta['sample_rate'])
     def clip(track,path,start,end,ins,kind,cid,enabled=True,*,video_only=False):
-        c=ET.SubElement(track,'clipitem',id=cid);meta=metadata(path);sourcefps=meta['fps'] if kind=='video' else fps;sourcein=round(ins*sourcefps/fps);sourceout=round((ins+end-start)*sourcefps/fps)
-        for k,v in [('name',path.name),('enabled','TRUE' if enabled else 'FALSE'),('duration',round(meta['duration']*sourcefps)),('start',start),('end',end),('in',sourcein),('out',sourceout)]:val(c,k,v)
-        rate(c,sourcefps);file_id='file-'+digest(str(path))+('-video-only' if video_only else '')
-        file(c,path,file_id,kind=='video',video_only=video_only);st=ET.SubElement(c,'sourcetrack');val(st,'mediatype',kind);val(st,'trackindex',1)
-        if kind=='video' and (meta['width'],meta['height'])!=(info['width'],info['height']):
-            effect=ET.SubElement(ET.SubElement(c,'filter'),'effect')
-            for k,v in [('name','Basic Motion'),('effectid','basic'),('effectcategory','motion'),('effecttype','motion'),('mediatype','video')]:val(effect,k,v)
-            parameter=ET.SubElement(effect,'parameter');val(parameter,'parameterid','scale');val(parameter,'name','Scale');val(parameter,'valuemin',0);val(parameter,'valuemax',10000);val(parameter,'value',100*max(info['width']/meta['width'],info['height']/meta['height']))
+        meta=metadata(path);sourcefps=meta['fps'] if kind=='video' else fps;sourcein=round(ins*sourcefps/fps);sourceout=round((ins+end-start)*sourcefps/fps)
+        c=X.clipitem(track,cid,name=path.name,start=start,end=end,ins=sourcein,outs=sourceout,duration=round(meta['duration']*sourcefps),fps=sourcefps,enabled=enabled)
+        video=kind=='video';filefps=meta['fps'] if video else fps
+        X.media_file(c,'file-'+digest(str(path))+('-video-only' if video_only else ''),path,fps=filefps,duration=round(meta['duration']*filefps),
+                     video={'fps':meta['fps'],'width':meta['width'],'height':meta['height']} if video else None,
+                     audio={'channels':meta['channels'],'sample_rate':meta['sample_rate']} if not video_only and meta.get('has_audio',True) else None)
+        X.source_track(c,kind)
+        if video and (meta['width'],meta['height'])!=(info['width'],info['height']):
+            X.motion_scale(c,100*max(info['width']/meta['width'],info['height']/meta['height']))
         return c
-    val(seq,'name',('DR Visuais · ' if visual_only else 'DR Trocas aprovadas · ')+plan['produto_novo']);val(seq,'duration',frames);rate(seq)
+    seq=X.sequence(root,'dr-trocas-'+uuid.uuid4().hex[:8],fps,('DR Visuais · ' if visual_only else 'DR Trocas aprovadas · ')+plan['produto_novo'],frames)
     media=ET.SubElement(seq,'media')
     if info['video']:
-        video=ET.SubElement(media,'video');sc=ET.SubElement(ET.SubElement(video,'format'),'samplecharacteristics');rate(sc)
-        for k,v in [('width',info['width']),('height',info['height']),('pixelaspectratio','square'),('fielddominance','none')]:val(sc,k,v)
+        video=X.video_format(media,fps,info['width'],info['height'])
         v1=ET.SubElement(video,'track')
         for i,piece in enumerate(layout['video']):clip(v1,piece['path'],piece['start'],piece['end'],piece['in'],'video','original-video-'+str(i))
         if visuals or brolls:
@@ -521,11 +503,11 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     for i,e in enumerate(layout['changes']):
         a,b,row=e['start'],e['end'],e['row']
         clip(replacement,Path(out)/row['audio']['fit'],a,b,0,'audio','novo-'+str(i))
-        marker=ET.SubElement(seq,'marker');val(marker,'name','TROCA '+str(i+1)+' · Speaker '+row['speaker']);val(marker,'comment',row['original']+' → '+row['novo']);val(marker,'in',a);val(marker,'out',b)
+        X.marker(seq,'TROCA '+str(i+1)+' · Speaker '+row['speaker'],a,b,row['original']+' → '+row['novo'])
     if VIS.path(out).exists():
         visual_state=VIS.load(out)
         for i,row in enumerate(visual_state.get('coverage_markers',[])+visual_state.get('manual_markers',[])):
-            marker=ET.SubElement(seq,'marker');val(marker,'name','AJUSTAR TAKE MANUALMENTE · autorizado' if row.get('manual') else 'ADAPTAR MODO DE USO · sem potes');val(marker,'comment',row['text']+' · '+row['motivo']);val(marker,'in',MT.shift(round(row['start']/1000*fps),layout['changes']));val(marker,'out',MT.shift(round(row['end']/1000*fps),layout['changes']))
+            X.marker(seq,'AJUSTAR TAKE MANUALMENTE · autorizado' if row.get('manual') else 'ADAPTAR MODO DE USO · sem potes',MT.shift(round(row['start']/1000*fps),layout['changes']),MT.shift(round(row['end']/1000*fps),layout['changes']),row['text']+' · '+row['motivo'])
     from . import deteccao_visual as DV
     old_product=DV.approved_markers(out)
     visual_pending=[]
@@ -535,19 +517,16 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     for row in visual_pending:
         # Fresta que o editor escolheu resolver no Premiere: takes e falas aprovadas ficam como estão.
         a,b=MT.shift(round(row['start']/1000*fps),layout['changes']),MT.shift(round(row['end']/1000*fps),layout['changes'])
-        marker=ET.SubElement(seq,'marker');val(marker,'name','PENDÊNCIA VISUAL · produto antigo');val(marker,'comment',f'Produto antigo visível sem take em V2 ({row["start"]/1000:.2f}–{row["end"]/1000:.2f} s do original). Cubra este trecho no Premiere.');val(marker,'in',a);val(marker,'out',max(a+1,b))
+        X.marker(seq,'PENDÊNCIA VISUAL · produto antigo',a,max(a+1,b),f'Produto antigo visível sem take em V2 ({row["start"]/1000:.2f}–{row["end"]/1000:.2f} s do original). Cubra este trecho no Premiere.')
     for row in old_product:
         # Só marcação nesta etapa: a imagem e o áudio originais continuam intactos.
-        marker=ET.SubElement(seq,'marker');val(marker,'name','PRODUTO ANTIGO NA IMAGEM'+(' · só marcar (antes da 1ª menção)' if row.get('antes_da_mencao') else ''));val(marker,'comment',row['motivo']);val(marker,'in',MT.shift(round(row['inicio_ms']/1000*fps),layout['changes']));val(marker,'out',MT.shift(round(row['fim_ms']/1000*fps),layout['changes']))
+        X.marker(seq,'PRODUTO ANTIGO NA IMAGEM'+(' · só marcar (antes da 1ª menção)' if row.get('antes_da_mencao') else ''),MT.shift(round(row['inicio_ms']/1000*fps),layout['changes']),MT.shift(round(row['fim_ms']/1000*fps),layout['changes']),row['motivo'])
     music=plan.get('trilha',{})
     if music.get('modo')=='separada':
         music_path=Path(out)/music['arquivo'];length=max(1,math.floor(metadata(music_path)['duration']*fps));track=ET.SubElement(audio,'track');position=0;index=0
         while position<frames:
             stop=min(frames,position+length);c=clip(track,music_path,position,stop,0,'audio','trilha-'+str(index))
-            filt=ET.SubElement(c,'filter');effect=ET.SubElement(filt,'effect')
-            for k,v in [('name','Audio Levels'),('effectid','audiolevels'),('effectcategory','audio'),('effecttype','audio'),('mediatype','audio')]:val(effect,k,v)
-            param=ET.SubElement(effect,'parameter')
-            for k,v in [('parameterid','level'),('name','Level'),('valuemin',0),('valuemax',4),('value',10**(music.get('ganho_db',-18)/20))]:val(param,k,v)
+            X.audio_level(c,10**(music.get('ganho_db',-18)/20))
             position=stop;index+=1
             if not music.get('repetir'):break
     from . import fechamento as FC
@@ -569,13 +548,9 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             for item in items:
                 item.update(inicio_timeline_frame=mapped_start, fim_timeline_frame=mapped_end,
                             timecode_timeline=clock(mapped_start / fps))
-            marker = ET.SubElement(seq, 'marker')
-            val(marker, 'name', 'PENDÊNCIA DE ÁUDIO · tratar no Premiere')
             reasons = ' '.join(dict.fromkeys(item['motivo'] for item in items))
             phrases = ' '.join(dict.fromkeys(item['texto'] for item in items))
-            val(marker, 'comment', f'{reasons} Áudio original preservado. {phrases}')
-            val(marker, 'in', start)
-            val(marker, 'out', end)
+            X.marker(seq, 'PENDÊNCIA DE ÁUDIO · tratar no Premiere', start, end, f'{reasons} Áudio original preservado. {phrases}')
     FC.xml(seq,closures,fps);closed_frames=sum(b-a for a,b in closures)
     if info['video'] and any(v.get('timeline_fechada') for v in visuals):
         track=seq.findall('media/video/track')[1]

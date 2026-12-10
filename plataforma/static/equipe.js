@@ -177,7 +177,7 @@
           </table></div>
         </section>
         <section class="card">
-          <h2>Relatórios de ripagem</h2>
+          <h2>Produtividade e relatórios de ripagem</h2>
           <div class="row equipe-filtros">
             <label class="f">Editor<select data-report-editor><option value="">Todos</option></select></label>
             <label class="f">Versão<select data-report-version><option value="">Todas</option></select></label>
@@ -187,6 +187,7 @@
             <button type="button" class="btn" data-report-export disabled>Exportar CSV</button>
           </div>
           <p class="equipe-detalhe" data-report-status role="status"></p>
+          <div class="pp" data-report-panel></div>
           <div class="equipe-admin-table"><table class="t">
             <thead><tr><th>Editor</th><th>Data</th><th>Tempo</th><th>Espera</th><th>Retrabalho</th><th>Fora do app</th><th>Falhas e tentativas</th><th>Entrega</th></tr></thead>
             <tbody data-report-list></tbody>
@@ -327,11 +328,18 @@
           return row;
         }));
         find('[data-report-export]').disabled = !visibleReports.length;
+        window.RipagemPainel?.render(find('[data-report-panel]'), visibleReports, names);
       }
       async function loadReports() {
         status(reportStatus, 'Consultando relatórios…');
-        const result = await api('relatorios');
-        reports = result.relatorios || [];
+        // Lê todas as páginas (100 por vez) para o painel não mostrar só as ripagens mais recentes.
+        let offset = 0, all = [];
+        do {
+          const result = await api('relatorios' + (offset ? '?offset=' + offset : ''));
+          all = all.concat(result.relatorios || []);
+          offset = result.proximo_offset;
+        } while (offset && all.length < 5000);
+        reports = all;
         const versions = [...new Set(reports.map((report) => report.versao_app).filter(Boolean))].sort();
         options(find('[data-report-version]'), versions.map((version) => [version, version]));
         renderReports();

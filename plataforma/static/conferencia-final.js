@@ -52,6 +52,5 @@
     } catch (e) { $('final-check-error').textContent = e.message; }
   };
   document.querySelectorAll('[data-flow-step="6"]').forEach(b => b.addEventListener('click', () => setTimeout(refresh, 300)));
-  const previous = window.loadSwapPlan;
-  if (previous) window.loadSwapPlan = async (...args) => { await previous(...args); refresh(); };
+  RM.on('plano:carregado', () => { refresh(); });
 })();

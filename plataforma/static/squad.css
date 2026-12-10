@@ -1,0 +1,30 @@
+/* Tasks do squad */
+.sq-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.sq-scope{display:flex;gap:6px}
+.sq-grow{flex:1}
+.sq-task{margin-bottom:14px}
+.sq-task h2{margin:10px 0 4px}
+.sq-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sq-type{font-size:12px;font-weight:650;letter-spacing:.02em;padding:3px 9px;border-radius:999px;background:var(--panel-3);color:var(--ink)}
+.sq-type.sq-ml{background:var(--lead-soft);color:var(--lead-ink)}
+.sq-type.sq-otimizacao{background:var(--warn-soft);color:var(--warn)}
+.sq-type.sq-ripagem{background:var(--ok-soft);color:var(--body-ink)}
+.sq-name{font-family:var(--mono);font-size:12.5px;color:var(--mute);margin:0 0 10px;word-break:break-word}
+.sq-ml{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin:10px 0}
+.sq-ml>div{background:var(--panel-2);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.sq-ml span{font-family:var(--mono);color:var(--ink)}
+.sq-late{color:var(--err)}
+.sq-miss,.sq-warn{color:var(--warn)}
+.sq-obs{white-space:pre-wrap}
+.sq-opts{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;margin-top:10px}
+.sq-opts .f{min-width:220px;margin:0}
+.sq-check{display:flex;gap:8px;align-items:center;font-size:13px}
+.sq-actions{display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
+.sq-run:empty{display:none}
+.sq-run{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
+.sq-run progress{width:100%}
+.sq-login form{display:grid;gap:10px;max-width:380px}
+.sq-key{margin-top:16px}
+.sq-key summary{cursor:pointer;font-weight:600}
+.sq-top .sq-type{flex:0 0 auto;width:auto;display:inline-block}
+.nav a[data-r="/squad"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='16' height='16' rx='2'/%3E%3Cpath d='m8 9 1.5 1.5L12 8'/%3E%3Cpath d='M14 9h2'/%3E%3Cpath d='m8 15 1.5 1.5L12 14'/%3E%3Cpath d='M14 15h2'/%3E%3C/svg%3E")}

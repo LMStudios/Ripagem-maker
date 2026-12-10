@@ -41,7 +41,7 @@
   .hidden{display:none}
 [hidden]{display:none!important}.wizard-nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.wizard-nav [aria-current="step"]{background:var(--acc);color:white}.wizard-panel>h2{scroll-margin-top:20px}.wizard-panel>h2:focus{outline:none}.wizard-panel details{margin-top:12px}
 </style>
-<link rel="stylesheet" href="/static/fatiador-ux.css?v=3.10.17">
+<link rel="stylesheet" href="/static/fatiador-ux.css?v=3.17.0">
 <link rel="icon" type="image/png" href="/static/assets/app-icon.png">
 <link rel="stylesheet" href="/static/studio.css?v=3.7.1">
 <link rel="stylesheet" href="/static/fluxo-pratico.css?v=3.7.1">
@@ -184,6 +184,7 @@
     </div>
   </section>
 </main>
+<script src="/static/rm-core.js?v=3.17.0"></script>
 <script src="/static/audio-player.js?v=3.10.21"></script>
 <script>
 const COLORS=["#5b3df5","#e0663a","#1f8a4c","#c2185b","#0288d1","#8d6e00","#6d4c41","#00897b","#7b1fa2","#455a64"];
@@ -436,6 +437,10 @@ function warnDup(){
   return !bad;
 }
 async function applyPrices(){
+  await applyPricesNow();
+  await RM.emit('precos:aplicados');
+}
+async function applyPricesNow(){
   if(!warnDup())return;
   const {p,q}=maps();
   if(!Object.keys(p).length&&!Object.keys(q).length){$("pwarn").textContent="Preencha pelo menos um valor ou quantidade novo.";return}
@@ -467,7 +472,15 @@ function renderPR(d){
   $("preset")&&($("preset").onclick=()=>{PIGN=new Set();applyPrices()});
   $("pupd")&&($("pupd").onclick=()=>{document.querySelectorAll("[data-pi]").forEach(c=>{if(!c.checked)PIGN.add(+c.dataset.pi)});applyPrices()});
 }
-function show(s){
+// Mostra um projeto transcrito. Outros módulos ajustam os dados antes (projeto:antes-de-mostrar,
+// podendo cancelar) e reagem depois (projeto:mostrado), sem reescrever esta função.
+async function show(s){
+  s=await RM.pipe('projeto:antes-de-mostrar',s);
+  if(!s)return;
+  showProject(s);
+  await RM.emit('projeto:mostrado',s);
+}
+function showProject(s){
   folder=s.folder; colorOf={}; s.speakers.forEach((x,i)=>colorOf[x.speaker]=COLORS[i%COLORS.length]);
   const tag=k=>`<span class="tag" style="background:${colorOf[k]}">Speaker ${k}</span>`;
   $("dl").innerHTML=`<a href="#" onclick="fetch('/open/'+encodeURIComponent(folder));return false">Abrir pasta no Finder</a>
@@ -599,6 +612,7 @@ initWizard();
 <script src="/static/falas-simples.js?v=3.7.1"></script>
 <script src="/static/fatiador-fluxo-claro.js?v=3.15.3"></script>
 <script src="/static/regenerar-audio.js?v=3.10.17"></script>
+<script src="/static/comparador.js?v=3.17.0"></script>
 <script src="/static/native-files.js?v=3.10.23"></script>
 <script src="/static/editorial.js?v=3.10.16"></script>
 <script src="/static/studio.js?v=3.10.17"></script>
@@ -612,7 +626,7 @@ initWizard();
 <script src="/static/legendas.js?v=3.10.1"></script>
 <script src="/static/legendas-video.js?v=1"></script>
 <script src="/static/otimizacao.js?v=3.9.0"></script>
-<script src="/static/otimizacao-ofertas.js?v=3.8.3"></script>
+<script src="/static/otimizacao-ofertas.js?v=3.18.0"></script>
 <script src="/static/tarefas-ui.js?v=3.8.0"></script>
 <script src="/static/fatiador-projeto.js?v=3.10.16"></script>
 <script src="/static/graphite.js?v=3.10.23"></script>
@@ -624,10 +638,11 @@ initWizard();
 <script src="/static/conferencia-visual.js?v=3.11.0"></script>
 <script src="/static/relatorio-ripagem.js?v=3.11.1"></script>
 <script src="/static/conferencia-final.js?v=3.13.0"></script>
+<script src="/static/exportacoes.js?v=3.17.0"></script>
 <script src="/static/broll.js?v=3.15.0-r1"></script>
 <link rel="stylesheet" href="/static/studio-layout.css?v=3.15.0-r1">
 <link rel="stylesheet" href="/static/design.css?v=4.0.0">
-<script src="/static/shell.js?v=4.0.0"></script>
+<script src="/static/shell.js?v=4.0.1"></script>
 <script src="/static/studio-layout.js?v=3.14.0"></script>
 </body>
 </html>

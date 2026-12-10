@@ -37,6 +37,19 @@ class UXTests(unittest.TestCase):
             self.assertNotIn('SECRET',P.PATH.read_text());self.assertNotIn('autoriza_envio',row['dados']);self.assertEqual(row['dados']['vozes']['A'],'existing_voice')
             self.assertEqual(len(P.read()),1)
             with self.assertRaises(ValueError):P.save({'nome':' '})
+    def test_profile_months_update_delete_and_suggestion(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(P,'PATH',Path(tmp)/'profiles.json'):
+            row=P.save({'nome':'Glucovita EN','dados':{'produto':'Glucovita','aliases':'Glucovida, Gluco Vita','novo':'Vitalmax','meses':{'1':'1','3':'3','6':'6','12':''}}})
+            self.assertEqual(row['dados']['meses'],{'1':1,'3':3,'6':6})
+            with self.assertRaises(ValueError):P.save({'nome':'x','dados':{'meses':{'3':'três'}}})
+            P.save({'nome':'Outro','dados':{'produto':'SizeFix'}})
+            self.assertEqual([r['nome'] for r in P.suggest('GLUCOVITA')],['Glucovita EN'])
+            self.assertEqual([r['nome'] for r in P.suggest('Retromax','gluco-vita')],['Glucovita EN'])
+            self.assertEqual(P.suggest(''),[])
+            updated=P.save({'id':row['id'],'nome':'Glucovita EN','dados':{'produto':'Glucovita','novo':'Vitalmax 2'}})
+            self.assertEqual(len(P.read()),2);self.assertEqual(updated['dados']['novo'],'Vitalmax 2')
+            P.delete(row['id']);self.assertEqual([r['nome'] for r in P.read()],['Outro'])
+            with self.assertRaises(ValueError):P.delete(row['id'])
     def test_preview_includes_prepared_visuals(self):
         from plataforma import visuais as VIS
         self.add_audio();assets=Path(__file__).parent/'fixtures/MATERIAIS_POTES_TESTE'

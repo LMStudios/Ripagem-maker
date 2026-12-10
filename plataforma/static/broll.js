@@ -229,8 +229,7 @@
   }
   $('broll-more').onclick = () => { limit += 40; render(); };
   document.querySelectorAll('[data-flow-step="4"]').forEach(b => b.addEventListener('click', () => setTimeout(refresh, 300)));
-  const previous = window.loadSwapPlan;
-  if (previous) window.loadSwapPlan = async (...args) => { await previous(...args); refresh(); };
+  RM.on('plano:carregado', () => { refresh(); });
   window.BrollUX = {refresh, get state() { return data; }};
   render();
   }

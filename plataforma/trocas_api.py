@@ -109,6 +109,8 @@ def handle(h,path,root):
             elif path=='/fatiador/trocas/esquecer-chave':result=V.forget()
             elif path=='/fatiador/trocas/perfis':result=P.read()
             elif path=='/fatiador/trocas/perfil-salvar':result=P.save(body)
+            elif path=='/fatiador/trocas/perfil-excluir':result=P.delete(str(body.get('id','')))
+            elif path=='/fatiador/trocas/perfil-sugerido':result=P.suggest(body.get('produto',''),body.get('aliases',''))
             elif path=='/fatiador/trocas/chave-status':
                 from . import credenciais as C
                 result={'configurados':[p for p in V.MODELS if C.status(p)['configurada'] or p in V.KEYS]}
@@ -118,7 +120,7 @@ def handle(h,path,root):
                 from . import projetos as PR
                 if PR.moving(out) and not path.endswith(('-estado','/plano','/fluxo-estado','/perfis')):raise ValueError('Este projeto está sendo movido para outra pasta. Aguarde a conclusão para continuar editando.')
                 action=path.rsplit('/',1)[1]
-                read_only=action.endswith('-estado') or action in {'estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo'}
+                read_only=action.endswith('-estado') or action in {'comparar-troca','estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo'}
                 read_only=read_only or action=='plano' and not body.get('rebuild') or action=='preferencias-voz' and body.get('salvar') is not True
                 read_only = read_only or action=='nomenclatura' and body.get('salvar') is not True
                 read_only = read_only or action=='otimizacao' and 'ativar' not in body
@@ -229,6 +231,18 @@ def handle(h,path,root):
                 elif path=='/fatiador/trocas/visual-frestas-marcar':result=VIS.mark_gaps(out,[str(i) for i in body.get('ids',[])],body.get('autorizado'))
                 elif path=='/fatiador/trocas/visual-frestas-desmarcar':result=VIS.unmark_gaps(out,[str(i) for i in body.get('ids',[])])
                 elif path=='/fatiador/trocas/visual-frestas-repreparar':result=M.submit('visual_fresta','Refazer takes do intervalo',VIS.reprepare_gap_job,'render',dedupe_key=str(out),out=str(out),ids=[str(i) for i in body.get('ids',[])]).to_dict()
+                elif path=='/fatiador/trocas/exportacoes-estado':
+                    from . import exportacoes as EXP
+                    result=EXP.scan(out,paused=AUTO.active(out))
+                elif path=='/fatiador/trocas/exportacoes-ajustes':
+                    from . import exportacoes as EXP
+                    result=EXP.configure(out,body.get('automatico') is True)
+                elif path=='/fatiador/trocas/exportacoes-processar':
+                    from . import exportacoes as EXP
+                    result=EXP.process(out,str(body.get('arquivo','')))
+                elif path=='/fatiador/trocas/comparar-troca':
+                    from . import comparador as CMP
+                    result=CMP.compare(out,str(body.get('id','')))
                 elif path=='/fatiador/trocas/conferencia-final-estado':
                     from . import conferencia_final as CF
                     result=CF.view(out)
@@ -281,6 +295,10 @@ def handle(h,path,root):
                     if path.endswith('estado'):
                         file=Path(out)/'trocas/ofertas.json'
                         result=json.loads(file.read_text()) if file.exists() else {}
+                        if not result.get('config'):
+                            from .squad_fluxo import offer_suggestion
+                            suggestion=offer_suggestion(out)
+                            if suggestion:result['sugestao']=suggestion
                     else:
                         result=O.apply(out,O.preview(out,body,VAL.RX_PRICE,VAL.price_key))
                 elif path=='/fatiador/trocas/otimizacao':

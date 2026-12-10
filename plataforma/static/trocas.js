@@ -144,10 +144,13 @@
   }
   async function action(fn){el('swap-error').textContent='';el('swap-form-notice').hidden=true;try{await fn();}catch(e){el('swap-error').textContent=e.message;if(!currentJob){el('swap-status').classList.add('hidden');inlineProgress.classList.add('hidden');el('swap-form-message').textContent=e.message;el('swap-fix-duration').hidden=!durationPending();el('swap-form-notice').hidden=false;}else{el('swap-step').textContent=e.message;}}}
   window.loadSwapPlan=async(rebuild=false)=>{
-    if(!folder||!el('prod2').value.trim())return;
+    if(folder&&el('prod2').value.trim())await loadPlan(rebuild);
+    await RM.emit('plano:carregado',rebuild);
+  };
+  async function loadPlan(rebuild){
     if(scope!==folder){plan=null;voices={};scope=folder;}
     await action(async()=>{plan=await call('plano',{rebuild,precos:el('swap-prices').checked});el('swap-prices').checked=plan.incluir_precos;el('swap-prices').disabled=!!plan.somente_valores;await restoreVoicePreferences();render();const pending=JSON.parse(sessionStorage.getItem('dr.swap.job')||'null');if(pending?.folder===folder&&!currentJob)startJob({id:pending.id},pending.context||{});});
-  };
+  }
   function voiceOptions(){qa('[data-swap-voice]').forEach(i=>voices[i.dataset.swapVoice]=i.value.trim());voices=Object.fromEntries(Object.entries(voices).filter(([speaker])=>plan?.speakers.includes(speaker)));return {provider:el('swap-provider').value,model:el('swap-model').value,voices,autoriza_envio:el('swap-send').checked,autoriza_clonagem:el('swap-consent').checked,excluir_clones:el('swap-delete').checked,autofit:el('swap-autofit').checked};}
   async function restoreVoicePreferences(){const d=await call('preferencias-voz');if(d.provider){el('swap-provider').value=d.provider;providerChange();}if(d.model)el('swap-model').value=d.model;voices=d.voices||{};qa('[data-swap-voice]').forEach(i=>i.value=voices[i.dataset.swapVoice]||'');for(const [id,key] of [['swap-consent','autoriza_clonagem'],['swap-send','autoriza_envio'],['swap-delete','excluir_clones'],['swap-autofit','autofit']])if(key in d)el(id).checked=!!d[key];}
   function voiceFailureGroups(rows){

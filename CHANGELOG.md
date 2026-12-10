@@ -1,5 +1,31 @@
 # Notas de versão
 
+## 3.18.0
+
+- Tasks do squad: nova tela no painel que lê as tasks do Squad de Ripagem (login do próprio editor, sem alterar nada no squad) e começa cada uma no fluxo certo.
+  - ML: baixa a VSL do início e a do fim e monta a microlead com os dois trechos da task; o nome final sai no formato do squad e, sem pitch na task, o pitch é detectado no vídeo final.
+  - Otimização: baixa a VSL e abre a Troca de potes em otimização de preços e kits, com a tabela de preço da task já preenchida na adaptação das ofertas.
+  - Ripagem: baixa a VSL e abre a Troca de potes do produto antigo para o funil novo, com copy, editor, número da VSL e pitch da task.
+- Projetos abertos de uma task usam a nomenclatura do squad na entrega (inclui lead, ML e os kits da otimização).
+- Microlead's: a demanda aceita o início da ML (não só o fim) e um fim para o trecho da VSL de destino.
+- Nomes de arquivo deixam de usar caracteres proibidos no Windows.
+
+## 3.17.0
+
+- Transcrição AssemblyAI: o envio é lembrado por 7 dias; se o app fechar ou a conexão cair, reenviar o mesmo arquivo retoma a transcrição já paga em vez de cobrar de novo.
+- XML do Premiere: um gerador único monta todas as exportações (Troca de potes, ML + body, validação e cortes do Fatiador), com caminhos de mídia aceitos pelo Premiere no Windows.
+- Transcrição local: o Whisper fica carregado entre transcrições; da segunda em diante não há nova espera de carregamento. Sem uso por 10 minutos, a memória é liberada.
+- Vozes (ElevenLabs/MiniMax): falhas passageiras são repetidas automaticamente com espera crescente; erros de chave, créditos e conteúdo continuam parando na hora.
+- Pasta vigiada “Exportações do Premiere”: legendas exportadas são corrigidas e vídeos exportados entram na conferência final sozinhos.
+- Perfis de produto guardam também os meses por kit, podem ser atualizados e excluídos, e o app sugere o perfil certo ao abrir um projeto do mesmo produto.
+- Microlead's: botão para detectar o pitch na VSL base, com os candidatos encontrados para escolher.
+- Comparador antes e depois em cada frase da troca, no contexto, alternando A/B sem perder a posição.
+- Equipe: painel de produtividade com ripagens por semana, tempo mediano por editor e tempo por etapa; a lista lê todas as páginas de relatórios.
+- Relatório de ripagem registra o tempo de espera por tarefas automáticas.
+- “Validar produto e pitch” voltou ao menu (Utilitários) e à busca rápida.
+- Porta do app configurável pela variável PORT também nos arquivos nativos.
+- Interface: os módulos da Troca de potes se comunicam por eventos em vez de substituir funções uns dos outros; regras de CSS sem uso foram removidas.
+
 ## 3.16.0
 
 - Nova aparência: paleta, tipografia, botões, campos, abas, avisos e diálogos seguem um único sistema visual no painel e na Troca de potes.

@@ -57,11 +57,41 @@ async function showPlan(){
   (p.variacoes.length?p.variacoes:[{}]).forEach(addRow);$('#d-add').onclick=()=>{addRow();summary();};
   function summary(){const cut=$('#d-corte_original').value.trim(),base=$('#d-base_url').value.trim();$('#d-resumo-montagem').innerHTML=$$('[data-variacao]').map((row,i)=>{const end=$('[data-fim]',row).value.trim(),lead=$('[data-url]',row).value.trim();return `<p><b>Variação ${String(i+1).padStart(2,'0')}</b></p><p>1. Nova ML: <b>00:00 → ${esc(end||'definir fim')}</b><br><span class="small mono">${esc(lead||'definir vídeo de origem')}</span></p><p>2. Restante da VSL: <b>${esc(cut||'definir corte')} → final</b><br><span class="small mono">${esc(base||'definir VSL de destino')}</span></p>`;}).join('')||'Adicione uma variação para conferir a montagem.';}
   for(const id of ['d-corte_original','d-base_url'])$('#'+id).addEventListener('input',summary);summary();
+  // Pitch automático: transcreve a VSL base neste computador e procura o primeiro preço dos 6 potes depois do corte.
+  const pitchBox=document.createElement('div');pitchBox.className='pitch-detect';
+  pitchBox.innerHTML=`<div class="row"><button type="button" class="btn" id="d-pitch-detect">Detectar pitch na VSL base</button><span class="small mute">Baixa a VSL base, transcreve com Whisper local e procura o primeiro preço dos 6 potes depois do corte. O vídeo baixado é reaproveitado ao gerar as versões.</span></div><div id="d-pitch-progress"></div><div id="d-pitch-result" role="status"></div>`;
+  $('#d-ajustar').closest('label').before(pitchBox);
+  let pitchPoll=null;
+  const usePitch=value=>{$('#d-pitch').value=value;$('#d-ajustar').checked=true;$('#d-pitch').dispatchEvent(new Event('input',{bubbles:true}));};
+  function showPitch(r){
+   const box=$('#d-pitch-result');
+   const list=r.candidatos.length?`<details ${r.pitch?'':'open'}><summary>${r.candidatos.length} candidato(s) depois do corte</summary>${r.candidatos.map(c=>`<p><button type="button" class="btn sm" data-use-pitch="${esc(c.tempo)}">Usar ${esc(c.tempo)}</button> <b>${esc(c.valor)}</b> · ${c.com_contexto?'com contexto de 6 potes':'revisar contexto'}<br><span class="small mute">${esc(c.contexto)}</span></p>`).join('')}</details>`:'';
+   box.innerHTML=(r.pitch?`<p class="banner ok" style="display:block">Pitch encontrado em <b>${esc(r.pitch)}</b> e preenchido acima. Ouça o trecho antes de publicar.</p>`:`<p class="banner" style="display:block">${r.candidatos.length?'Pitch pendente: nenhum preço tinha contexto claro de 6 potes. Escolha um candidato.':'Nenhum preço dos 6 potes encontrado depois do corte. Informe o pitch à mão.'}</p>`)+list;
+   box.querySelectorAll('[data-use-pitch]').forEach(b=>b.onclick=()=>{usePitch(b.dataset.usePitch);toast('Pitch '+b.dataset.usePitch+' preenchido.');});
+   if(r.pitch)usePitch(r.pitch);
+  }
+  async function followPitch(id){
+   clearTimeout(pitchPoll);
+   try{
+    const j=await api('/api/ml/job/'+id);const running=['na_fila','executando'].includes(j.status);
+    $('#d-pitch-progress').innerHTML=running?progressHTML(j):'';
+    if(running){pitchPoll=setTimeout(()=>followPitch(id),1500);return;}
+    $('#d-pitch-detect').disabled=false;
+    if(j.status==='concluido'){demandaPlano.base_video=j.result.base_video;demandaPlano.base_video_url=j.result.base_url;showPitch(j.result);}
+    else $('#d-pitch-result').innerHTML=`<p class="banner" role="alert" style="display:block">${esc(j.error||'Detecção cancelada.')}</p>`;
+   }catch(e){$('#d-pitch-detect').disabled=false;$('#d-pitch-result').textContent=e.message;}
+  }
+  $('#d-pitch-detect').onclick=async()=>{
+   const base=$('#d-base_url').value.trim();if(!base){$('#d-pitch-result').textContent='Informe o link da VSL base.';return;}
+   $('#d-pitch-detect').disabled=true;$('#d-pitch-result').innerHTML='';
+   try{const j=await post('/api/demanda/pitch',{base_url:base,corte_original:$('#d-corte_original').value.trim(),motor:$('#d-a-motor').value,idioma:$('#d-a-idioma').value,base_video:demandaPlano.base_video_url===base?demandaPlano.base_video:null});followPitch(j.id);}
+   catch(e){$('#d-pitch-detect').disabled=false;$('#d-pitch-result').textContent=e.message;}
+  };
   $('#d-run').onclick=async()=>{
     const btn=$('#d-run');btn.disabled=true;
     try{
       const plan=Object.fromEntries(['base_url','corte_original','delay','pitch','titulo'].map(k=>[k,$(`#d-${k}`).value.trim()]));
-      plan.entrega=$('#d-entrega').value;plan.ajustar_pitch=$('#d-ajustar').checked && Boolean(plan.pitch);plan.nomenclatura=readName('dn');plan.validacao={ativo:$('#d-validar').checked,termos:$('#d-termos').value,motor:$('#d-a-motor').value,idioma:$('#d-a-idioma').value};
+      if(demandaPlano.base_video&&demandaPlano.base_video_url===plan.base_url){plan.base_video=demandaPlano.base_video;plan.base_video_url=plan.base_url;}plan.entrega=$('#d-entrega').value;plan.ajustar_pitch=$('#d-ajustar').checked && Boolean(plan.pitch);plan.nomenclatura=readName('dn');plan.validacao={ativo:$('#d-validar').checked,termos:$('#d-termos').value,motor:$('#d-a-motor').value,idioma:$('#d-a-idioma').value};
       plan.variacoes=$$('[data-variacao]').map(row=>Object.fromEntries(['url','fim','ml'].map(k=>[k,$(`[data-${k}]`,row).value.trim()])));
       await post('/api/demanda/executar',plan);demandaPlano=plan;$('#d-error').textContent='';toast('Demanda adicionada à fila.');await demandaJobs();
     }catch(e){$('#d-error').textContent=e.message;}finally{btn.disabled=false;}

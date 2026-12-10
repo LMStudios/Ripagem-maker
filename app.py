@@ -741,10 +741,57 @@ var FPS_TC = __FPS__;      // frame rate usado só para montar o timecode do cor
 
 
 # ---------------------------------------------------------------- pipeline
-def transcribe(jid, src, lang, speakers, keyterms=()):
+TRANSCRIPTION_MAX_WAIT_S = 3 * 3600
+
+
+def resume_transcript(h, resume_key):
+    """Devolve o ID de uma transcrição já enviada com o mesmo áudio e opções, se ainda servir."""
+    from plataforma import transcricoes_pendentes as PEND
+    tid = PEND.get(resume_key)
+    if not tid:
+        return None
+    try:
+        r = requests.get(f"{API}/transcript/{tid}", headers=h, timeout=60)
+        if r.status_code == 200 and r.json().get("status") in ("queued", "processing", "completed"):
+            return tid
+    except (requests.RequestException, ValueError):
+        # Sem rede agora: tenta de novo na consulta normal, sem perder o ID guardado.
+        return tid
+    PEND.forget(resume_key)
+    return None
+
+
+def transcribe(jid, src, lang, speakers, keyterms=(), resume_key=None):
+    from plataforma import transcricoes_pendentes as PEND
     key = api_key()
     h = {"authorization": key}
 
+    tid = resume_transcript(h, resume_key)
+    if tid:
+        set_state(jid, step="Retomando a transcrição já enviada ao AssemblyAI…", pct=10)
+    else:
+        tid = start_transcript(jid, h, src, lang, speakers, keyterms)
+        PEND.remember(resume_key, tid)
+
+    t0 = time.time()
+    while True:
+        r = requests.get(f"{API}/transcript/{tid}", headers=h, timeout=60)
+        r.raise_for_status()
+        d = r.json()
+        if d["status"] == "completed":
+            return d
+        if d["status"] == "error":
+            PEND.forget(resume_key)
+            raise RuntimeError(f"AssemblyAI: {d.get('error')}")
+        el = int(time.time() - t0)
+        if el > TRANSCRIPTION_MAX_WAIT_S:
+            raise RuntimeError("O AssemblyAI não terminou a transcrição em 3 horas. Envie o mesmo arquivo de novo para retomar sem pagar outra transcrição.")
+        set_state(jid, step=f"Transcrevendo e separando speakers… ({el}s)",
+                  pct=min(10 + el // 3, 60))
+        time.sleep(3)
+
+
+def start_transcript(jid, h, src, lang, speakers, keyterms=()):
     set_state(jid, step="Enviando arquivo para o AssemblyAI…", pct=5)
     with open(src, "rb") as f:
         r = requests.post(f"{API}/upload", headers=h, data=f, timeout=600)
@@ -767,21 +814,7 @@ def transcribe(jid, src, lang, speakers, keyterms=()):
     r = requests.post(f"{API}/transcript", headers={**h, "content-type": "application/json"},
                       json=payload, timeout=60)
     r.raise_for_status()
-    tid = r.json()["id"]
-
-    t0 = time.time()
-    while True:
-        r = requests.get(f"{API}/transcript/{tid}", headers=h, timeout=60)
-        r.raise_for_status()
-        d = r.json()
-        if d["status"] == "completed":
-            return d
-        if d["status"] == "error":
-            raise RuntimeError(f"AssemblyAI: {d.get('error')}")
-        el = int(time.time() - t0)
-        set_state(jid, step=f"Transcrevendo e separando speakers… ({el}s)",
-                  pct=min(10 + el // 3, 60))
-        time.sleep(3)
+    return r.json()["id"]
 
 
 def build_srt(utts, max_chars=84, max_ms=6000):
@@ -852,8 +885,25 @@ def concat(files, dst):
     lst.unlink()
 
 
+def start_project_file(src, name, prod):
+    """Mesma transcrição do envio manual (/upload), para um vídeo já no disco (VSL baixada da task do squad)."""
+    jid = uuid.uuid4().hex[:10]
+    with STORAGE.LOCK:
+        if STORAGE.MAINTENANCE:
+            Path(src).unlink(missing_ok=True)
+            raise ValueError('Aguarde a limpeza terminar antes de transcrever.')
+        JOBS[jid] = {"status": "running", "step": "VSL da task recebida", "pct": 2, "name": name}
+        threading.Thread(target=run_job, args=(jid, Path(src), name, "auto", "", 120, 300, 0, prod, False, time.time()), daemon=True).start()
+    return jid
+
+
+from plataforma import squad_fluxo as _SQUAD_FLUXO  # noqa: E402
+_SQUAD_FLUXO.PROJECT_STARTER, _SQUAD_FLUXO.UPLOADS = start_project_file, UPLOADS
+
+
 def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=None, second_half=False, studio_started=None):
     started_studio = studio_started or time.time()
+    started_wall = time.time()
     notification_start = time.monotonic()
     notification_status = 'erro'
     try:
@@ -864,7 +914,13 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         hints = (prod or {})
         terms = [] if hints.get('otimizacao') else product_names(hints.get('product'), hints.get('aliases'))
         terms = list({t.casefold(): t for t in reversed(terms[:20]) if 3 <= len(t) <= 50}.values())
-        raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms) if terms else transcribe(jid, asr_src, lang, speakers)
+        resume_key = None
+        try:
+            from plataforma import transcricoes_pendentes as PEND
+            resume_key = PEND.fingerprint(src, {"lang": lang, "speakers": speakers, "segunda_metade": bool(second_half), "keyterms": terms})
+        except OSError:
+            pass
+        raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms, resume_key=resume_key) if terms else transcribe(jid, asr_src, lang, speakers, resume_key=resume_key)
         d = RECORTE.restore_times(raw, selection)
         detectado = None
         if prod is not None and not prod.get("otimizacao") and not prod.get("product"):
@@ -885,6 +941,9 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
             out = out.with_name(out.name + '_' + uuid.uuid4().hex[:4])
         out.mkdir(parents=True)
         PROJ.create_meta(out, original_product, new_product)
+        if prod and prod.get('squad'):
+            from plataforma import squad_fluxo as SQUAD_FLUXO
+            SQUAD_FLUXO.save_task(out, prod['squad'])
         if prod and prod.get("otimizacao"):
             from plataforma import otimizacao as OT
             OT.prepare(out,prod["product"])
@@ -978,7 +1037,7 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         if (prod or {}).get('editor_profile'):
             try:
                 from plataforma import relatorio_ripagem
-                relatorio_ripagem.record_operation(out, jid, 'transcricao', notification_status, time.monotonic() - notification_start)
+                relatorio_ripagem.record_operation(out, jid, 'transcricao', notification_status, time.monotonic() - notification_start, inicio=started_wall)
             except OSError:
                 pass
     except Exception as e:  # noqa: BLE001
@@ -1241,23 +1300,9 @@ class H(BaseHTTPRequestHandler):
                 out = STORAGE.job_folder(body["folder"])
                 if not STORAGE.is_job(out):
                     return self.send(404, {"erro": "Trabalho não encontrado. Reabra a transcrição primeiro."})
-                text = body.get("srt", "")
-                if len(text) > 5_000_000:
-                    return self.send(400, {"erro": "SRT muito grande. Limite: 5 milhões de caracteres."})
-                SRT.parse(text)
-                product = body.get("product", "").strip()
-                corrected, report = SRT.product_only(text, product, body.get("novo", "").strip(), body.get("aliases", ""))
-                tag = uuid.uuid4().hex[:8]
-                stem = slug(Path(body.get("nome", "legendas.srt")).stem, 70)
-                filename = f"{stem}_corrigido_{tag}.srt"
-                reportname = f"{stem}_correcoes_{tag}.json"
-                (out / filename).write_bytes(corrected.encode("utf-8"))
-                (out / reportname).write_text(json.dumps(report, ensure_ascii=False, indent=2))
-                from plataforma import trocas as T
-                if T.plan_path(out).exists():
-                    with T.LOCK:
-                        plan=T.load(out);plan['validacao_srt']={'arquivo':filename,'relatorio':reportname,'produto':product,'novo':body.get('novo','').strip(),'resquicios':report['resquicios'],'alterados':report['alterados'],'montagem_assinatura':T.preview_signature(out)};T.write(T.plan_path(out),plan)
-                return self.send(200, report | {"arquivo": filename, "relatorio": reportname})
+                result = SRT.correct_project(out, body.get("srt", ""), body.get("product", ""), body.get("novo", ""),
+                                             body.get("aliases", ""), body.get("nome", "legendas.srt"))
+                return self.send(200, result)
             except (ValueError, KeyError) as e:
                 return self.send(400, {"erro": str(e)})
             except Exception as e:

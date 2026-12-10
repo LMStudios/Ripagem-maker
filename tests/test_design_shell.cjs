@@ -15,7 +15,7 @@ assert.strictEqual(last(fatiador), 'studio-layout.js');
 
 // Todos os destinos da navegação existem e têm ícone.
 const css = read('plataforma/static/design.css');
-for (const r of ['/', '/projetos', '/demanda', '/ferramentas', '/nomes', '/ajustes', '/studio', '/equipe']) {
+for (const r of ['/', '/projetos', '/demanda', '/ferramentas', '/nomes', '/validacao', '/ajustes', '/studio', '/equipe']) {
   assert.ok(css.includes(`.nav a[data-r="${r}"]{--i:`), 'sem ícone: ' + r);
   if (r !== '/equipe') assert.ok(panel.includes(`data-r="${r}"`), 'sem link na navegação: ' + r);
 }

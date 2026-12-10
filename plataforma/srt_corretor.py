@@ -169,3 +169,36 @@ def product_only(text,old,new,aliases=''):
         pattern=r'(?<!\w)'+r'\s+'.join(re.escape(w) for w in name.split())+r'(?!\w)'
         if re.search(pattern,flat,re.I):remaining.append(name)
     return output,{'blocos':len(cues),'alterados':len(changes),'timecodes_preservados':True,'alteracoes':list(reversed(changes)),'pendencias':pending,'produto_antigo':old,'grafia_final':new,'mencoes_antigas':oldhits,'resquicios':remaining}
+
+
+def _stem(name, limit=70):
+    text = re.sub(r"[^\w\s-]", "", str(name), flags=re.UNICODE).strip()
+    return re.sub(r"\s+", "_", text)[:limit].rstrip("_") or "legendas"
+
+
+def correct_project(out, text, product, new, aliases='', name='legendas.srt'):
+    """Corrige o nome do produto num SRT do projeto e grava o SRT e o relatório na pasta do trabalho.
+
+    Usado pelo envio manual da etapa de legenda e pela pasta vigiada de exportações.
+    """
+    import uuid
+    from . import trocas as T
+    if len(text) > 5_000_000:
+        raise ValueError('SRT muito grande. Limite: 5 milhões de caracteres.')
+    parse(text)
+    product, new = str(product or '').strip(), str(new or '').strip()
+    corrected, report = product_only(text, product, new, aliases or '')
+    tag = uuid.uuid4().hex[:8]
+    stem = _stem(Path(str(name or 'legendas.srt')).stem)
+    filename, reportname = f"{stem}_corrigido_{tag}.srt", f"{stem}_correcoes_{tag}.json"
+    out = Path(out)
+    (out / filename).write_bytes(corrected.encode('utf-8'))
+    (out / reportname).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    if T.plan_path(out).exists():
+        with T.LOCK:
+            plan = T.load(out)
+            plan['validacao_srt'] = {'arquivo': filename, 'relatorio': reportname, 'produto': product, 'novo': new,
+                                     'resquicios': report['resquicios'], 'alterados': report['alterados'],
+                                     'montagem_assinatura': T.preview_signature(out)}
+            T.write(T.plan_path(out), plan)
+    return report | {'arquivo': filename, 'relatorio': reportname}
