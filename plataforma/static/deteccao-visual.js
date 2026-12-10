@@ -131,7 +131,7 @@
     if(!folder||scope===folder&&state&&!force)return;const changed=scope!==folder;scope=folder;if(changed){state=null;running=null;clearTimeout(timer);$('op-progress').hidden=true;$('op-error').textContent='';$('op-filter').value=read('rm.op.filtro.'+scope)||'';}
     const work=scope;try{const auto=await post('automatico');if(work!==scope)return;state=auto.estado;render();if(auto.aviso&&!state.desatualizado)$('op-summary').insertAdjacentHTML('afterbegin','<b>'+esc(auto.aviso)+'</b><br>');const pending=JSON.parse(read('dr.op.job')||'null');if(running)return;if(auto.job)start(auto.job,false);else if(state.tarefa)start(state.tarefa,false);else if(pending?.folder===scope)start(pending,false);}catch(e){$('op-summary').textContent='';$('op-error').textContent=e.message;}
   }
-  const previous=window.loadSwapPlan;if(previous)window.loadSwapPlan=async(...args)=>{await previous(...args);await refresh();};
+  RM.on('plano:carregado',()=>refresh());
   window.OldProductUX={refresh,render,set,post,file,clock,parse,start,act,
     get scope(){return scope;},get state(){return state;},set state(v){state=v;},get busy(){return busy||!!running;},
     analyze:()=>analyze($('op-window').value),open(){panel.open=true;panel.scrollIntoView({block:'start',behavior:'smooth'});},

@@ -184,6 +184,7 @@
     </div>
   </section>
 </main>
+<script src="/static/rm-core.js?v=3.17.0"></script>
 <script src="/static/audio-player.js?v=3.10.21"></script>
 <script>
 const COLORS=["#5b3df5","#e0663a","#1f8a4c","#c2185b","#0288d1","#8d6e00","#6d4c41","#00897b","#7b1fa2","#455a64"];
@@ -436,6 +437,10 @@ function warnDup(){
   return !bad;
 }
 async function applyPrices(){
+  await applyPricesNow();
+  await RM.emit('precos:aplicados');
+}
+async function applyPricesNow(){
   if(!warnDup())return;
   const {p,q}=maps();
   if(!Object.keys(p).length&&!Object.keys(q).length){$("pwarn").textContent="Preencha pelo menos um valor ou quantidade novo.";return}
@@ -467,7 +472,15 @@ function renderPR(d){
   $("preset")&&($("preset").onclick=()=>{PIGN=new Set();applyPrices()});
   $("pupd")&&($("pupd").onclick=()=>{document.querySelectorAll("[data-pi]").forEach(c=>{if(!c.checked)PIGN.add(+c.dataset.pi)});applyPrices()});
 }
-function show(s){
+// Mostra um projeto transcrito. Outros módulos ajustam os dados antes (projeto:antes-de-mostrar,
+// podendo cancelar) e reagem depois (projeto:mostrado), sem reescrever esta função.
+async function show(s){
+  s=await RM.pipe('projeto:antes-de-mostrar',s);
+  if(!s)return;
+  showProject(s);
+  await RM.emit('projeto:mostrado',s);
+}
+function showProject(s){
   folder=s.folder; colorOf={}; s.speakers.forEach((x,i)=>colorOf[x.speaker]=COLORS[i%COLORS.length]);
   const tag=k=>`<span class="tag" style="background:${colorOf[k]}">Speaker ${k}</span>`;
   $("dl").innerHTML=`<a href="#" onclick="fetch('/open/'+encodeURIComponent(folder));return false">Abrir pasta no Finder</a>

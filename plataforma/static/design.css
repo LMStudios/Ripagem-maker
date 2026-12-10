@@ -133,7 +133,7 @@ html body .btn.sm,html body button.sm{min-height:30px;padding:4px 10px;font-size
 html body .btn.danger{color:var(--err)}
 html body .btn.pri,html body button.pri,
 html body .studio #go,html body .studio #flow-quick,html body .studio #swap-generate,html body .studio #swap-approve-all-audio,
-html body .studio #practical-generate-xml,html body .studio #final-prepare,html body .studio .guide-entry-actions [data-entry="new"],
+html body .studio #practical-generate-xml,html body .studio .guide-entry-actions [data-entry="new"],
 html body .sl-bar button.sl-primary,html body .sl-bar .sl-primary{background:var(--acc-strong)!important;background-image:none!important;border:1px solid var(--acc-strong)!important;color:#fff!important;box-shadow:0 1px 0 rgba(255,255,255,.12) inset,0 6px 18px rgba(102,85,242,.25)!important}
 html body .btn.pri:not([aria-disabled=true]):hover,html body button.pri:not(:disabled):hover,
 html body .studio #go:not(:disabled):hover,html body .studio #flow-quick:not(:disabled):hover,html body .sl-bar .sl-primary:not(:disabled):hover{background:var(--acc-hover)!important;border-color:var(--acc-hover)!important;filter:none}

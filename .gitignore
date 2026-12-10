@@ -45,6 +45,10 @@
 /tests/*
 !/tests/*.py
 !/tests/*.cjs
+!/tests/visual
+/tests/visual/*
+!/tests/visual/*.py
+!/tests/visual/*.cjs
 
 .env
 .env.*

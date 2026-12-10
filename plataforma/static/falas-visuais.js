@@ -149,10 +149,8 @@
   });
   document.addEventListener('visual:conferencia-atualizada', () => refresh());
   window.addEventListener('pagehide', releaseMedia);
-  const prev = window.loadSwapPlan;
-  window.loadSwapPlan = async (...args) => {
-    await prev(...args);
+  RM.on('plano:carregado', async () => {
     if (scope !== folder) {releaseMedia(); list.innerHTML = ''; editing = false; state = null; page = 0; scope = folder; workJob = null; report.textContent = '';}
     await refresh();
-  };
+  });
 })();
