@@ -120,7 +120,7 @@ def handle(h,path,root):
                 from . import projetos as PR
                 if PR.moving(out) and not path.endswith(('-estado','/plano','/fluxo-estado','/perfis')):raise ValueError('Este projeto está sendo movido para outra pasta. Aguarde a conclusão para continuar editando.')
                 action=path.rsplit('/',1)[1]
-                read_only=action.endswith('-estado') or action in {'estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo'}
+                read_only=action.endswith('-estado') or action in {'comparar-troca','estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo'}
                 read_only=read_only or action=='plano' and not body.get('rebuild') or action=='preferencias-voz' and body.get('salvar') is not True
                 read_only = read_only or action=='nomenclatura' and body.get('salvar') is not True
                 read_only = read_only or action=='otimizacao' and 'ativar' not in body
@@ -240,6 +240,9 @@ def handle(h,path,root):
                 elif path=='/fatiador/trocas/exportacoes-processar':
                     from . import exportacoes as EXP
                     result=EXP.process(out,str(body.get('arquivo','')))
+                elif path=='/fatiador/trocas/comparar-troca':
+                    from . import comparador as CMP
+                    result=CMP.compare(out,str(body.get('id','')))
                 elif path=='/fatiador/trocas/conferencia-final-estado':
                     from . import conferencia_final as CF
                     result=CF.view(out)
