@@ -290,3 +290,10 @@ html body .sl-head .rm-head-search:hover{color:var(--ink);border-color:var(--lin
 /* títulos do estúdio com tracking mais calmo */
 html body .guide-landing h2,html body .studio h1{letter-spacing:-.035em}
 html body .rm-catalog-header p{margin-top:8px}
+
+/* pasta vigiada do Premiere */
+.watch-files{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.watch-files li{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm)}
+.watch-files li .meta{margin:4px 0 0}
+.watch-files li .links{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+.watch-files li[data-state=erro]{border-color:color-mix(in srgb,var(--line) 50%,#f87171)}

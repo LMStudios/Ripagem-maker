@@ -1281,23 +1281,9 @@ class H(BaseHTTPRequestHandler):
                 out = STORAGE.job_folder(body["folder"])
                 if not STORAGE.is_job(out):
                     return self.send(404, {"erro": "Trabalho não encontrado. Reabra a transcrição primeiro."})
-                text = body.get("srt", "")
-                if len(text) > 5_000_000:
-                    return self.send(400, {"erro": "SRT muito grande. Limite: 5 milhões de caracteres."})
-                SRT.parse(text)
-                product = body.get("product", "").strip()
-                corrected, report = SRT.product_only(text, product, body.get("novo", "").strip(), body.get("aliases", ""))
-                tag = uuid.uuid4().hex[:8]
-                stem = slug(Path(body.get("nome", "legendas.srt")).stem, 70)
-                filename = f"{stem}_corrigido_{tag}.srt"
-                reportname = f"{stem}_correcoes_{tag}.json"
-                (out / filename).write_bytes(corrected.encode("utf-8"))
-                (out / reportname).write_text(json.dumps(report, ensure_ascii=False, indent=2))
-                from plataforma import trocas as T
-                if T.plan_path(out).exists():
-                    with T.LOCK:
-                        plan=T.load(out);plan['validacao_srt']={'arquivo':filename,'relatorio':reportname,'produto':product,'novo':body.get('novo','').strip(),'resquicios':report['resquicios'],'alterados':report['alterados'],'montagem_assinatura':T.preview_signature(out)};T.write(T.plan_path(out),plan)
-                return self.send(200, report | {"arquivo": filename, "relatorio": reportname})
+                result = SRT.correct_project(out, body.get("srt", ""), body.get("product", ""), body.get("novo", ""),
+                                             body.get("aliases", ""), body.get("nome", "legendas.srt"))
+                return self.send(200, result)
             except (ValueError, KeyError) as e:
                 return self.send(400, {"erro": str(e)})
             except Exception as e:

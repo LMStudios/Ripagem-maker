@@ -229,6 +229,15 @@ def handle(h,path,root):
                 elif path=='/fatiador/trocas/visual-frestas-marcar':result=VIS.mark_gaps(out,[str(i) for i in body.get('ids',[])],body.get('autorizado'))
                 elif path=='/fatiador/trocas/visual-frestas-desmarcar':result=VIS.unmark_gaps(out,[str(i) for i in body.get('ids',[])])
                 elif path=='/fatiador/trocas/visual-frestas-repreparar':result=M.submit('visual_fresta','Refazer takes do intervalo',VIS.reprepare_gap_job,'render',dedupe_key=str(out),out=str(out),ids=[str(i) for i in body.get('ids',[])]).to_dict()
+                elif path=='/fatiador/trocas/exportacoes-estado':
+                    from . import exportacoes as EXP
+                    result=EXP.scan(out,paused=AUTO.active(out))
+                elif path=='/fatiador/trocas/exportacoes-ajustes':
+                    from . import exportacoes as EXP
+                    result=EXP.configure(out,body.get('automatico') is True)
+                elif path=='/fatiador/trocas/exportacoes-processar':
+                    from . import exportacoes as EXP
+                    result=EXP.process(out,str(body.get('arquivo','')))
                 elif path=='/fatiador/trocas/conferencia-final-estado':
                     from . import conferencia_final as CF
                     result=CF.view(out)
