@@ -885,6 +885,22 @@ def concat(files, dst):
     lst.unlink()
 
 
+def start_project_file(src, name, prod):
+    """Mesma transcrição do envio manual (/upload), para um vídeo já no disco (VSL baixada da task do squad)."""
+    jid = uuid.uuid4().hex[:10]
+    with STORAGE.LOCK:
+        if STORAGE.MAINTENANCE:
+            Path(src).unlink(missing_ok=True)
+            raise ValueError('Aguarde a limpeza terminar antes de transcrever.')
+        JOBS[jid] = {"status": "running", "step": "VSL da task recebida", "pct": 2, "name": name}
+        threading.Thread(target=run_job, args=(jid, Path(src), name, "auto", "", 120, 300, 0, prod, False, time.time()), daemon=True).start()
+    return jid
+
+
+from plataforma import squad_fluxo as _SQUAD_FLUXO  # noqa: E402
+_SQUAD_FLUXO.PROJECT_STARTER, _SQUAD_FLUXO.UPLOADS = start_project_file, UPLOADS
+
+
 def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=None, second_half=False, studio_started=None):
     started_studio = studio_started or time.time()
     started_wall = time.time()
@@ -925,6 +941,9 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
             out = out.with_name(out.name + '_' + uuid.uuid4().hex[:4])
         out.mkdir(parents=True)
         PROJ.create_meta(out, original_product, new_product)
+        if prod and prod.get('squad'):
+            from plataforma import squad_fluxo as SQUAD_FLUXO
+            SQUAD_FLUXO.save_task(out, prod['squad'])
         if prod and prod.get("otimizacao"):
             from plataforma import otimizacao as OT
             OT.prepare(out,prod["product"])

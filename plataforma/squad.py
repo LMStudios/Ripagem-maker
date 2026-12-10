@@ -196,26 +196,17 @@ def status():
     return {'configurado': True, 'conectado': True, 'perfil': {k: profile.get(k) for k in ('name', 'role', 'code_number')}}
 
 
-def _seconds(value):
-    value = str(value or '').strip()
-    if not value:
-        return None
-    parts = value.split(':')
-    if not 2 <= len(parts) <= 3 or not all(p.isdigit() for p in parts):
-        raise SquadError(f'Tempo inválido na task: {value}. Use MM:SS ou HH:MM:SS.')
-    total = 0
-    for p in parts:
-        total = total * 60 + int(p)
-    return float(total)
+def task_pitch(task):
+    """Primeiro pitch da task (definido na etapa do VTURB), no formato do squad."""
+    pitches = task.get('pitches') or []
+    return (pitches[0].get('time') if pitches and isinstance(pitches[0], dict) else None) or task.get('pitch_time')
 
 
 def describe(task, people=None):
     """Resumo da task para a tela e o plano de cada tipo (o que o Ripagem Maker vai fazer)."""
     people = people or {}
-    editors = task.get('editor_ids') or ([task['editor_id']] if task.get('editor_id') else [])
-    pitches = task.get('pitches') or []
-    pitch = (pitches[0].get('time') if pitches and isinstance(pitches[0], dict) else None) or task.get('pitch_time')
-    naming = N.final_name(task, people.get(task.get('copy_id')), people.get(editors[0]) if editors else None, pitch)
+    pitch = task_pitch(task)
+    naming = N.final_name(task, people.get(task.get('copy_id')), people.get(first_editor(task)), pitch)
     kind = task.get('task_type')
     cut = task.get('ml_cut') or {}
     avisos = []
@@ -238,7 +229,7 @@ def describe(task, people=None):
         'vsl_link': task.get('vsl_link') or '', 'link_task': task.get('task_link') or '', 'obs': task.get('creation_obs') or '',
         'ml_cut': {k: {'link': (cut.get(k) or {}).get('link', ''), 'de': (cut.get(k) or {}).get('from', ''),
                        'ate': (cut.get(k) or {}).get('to', '')} for k in ('start', 'end')} if kind == 'ml' else None,
-        'tabela_preco': task.get('price_table'), 'pitch': N.pitch_short(pitch), 'pitches': pitches,
+        'tabela_preco': task.get('price_table'), 'pitch': N.pitch_short(pitch), 'pitches': task.get('pitches') or [],
         'nome_final': task.get('final_name') or (naming or {}).get('nome'), 'nome_faltando': (naming or {}).get('faltando', []),
         'funil': task.get('funnel'), 'transcricao': task.get('transcription_enabled'), 'avisos': avisos,
     }
@@ -266,7 +257,13 @@ def tasks(scope='minhas'):
             'tasks': [describe(r, people) for r in rows]}
 
 
-def task(task_id):
+def first_editor(row):
+    editors = row.get('editor_ids') or ([row['editor_id']] if row.get('editor_id') else [])
+    return editors[0] if editors else None
+
+
+def raw(task_id):
+    """A task como está no squad e os perfis de copy e editor (para os códigos C/EV)."""
     if not re.fullmatch(r'[0-9a-fA-F-]{36}', str(task_id or '')):
         raise SquadError('Task inválida.')
     with _LOCK:
@@ -275,11 +272,14 @@ def task(task_id):
     if not isinstance(rows, list) or not rows:
         raise SquadError('Task não encontrada no squad.', 404)
     row = rows[0]
-    editors = row.get('editor_ids') or ([row['editor_id']] if row.get('editor_id') else [])
-    ids = [x for x in (row.get('copy_id'), editors[0] if editors else None) if x]
+    ids = [x for x in (row.get('copy_id'), first_editor(row)) if x]
     people = {}
     if ids:
         found = _request('GET', '/rest/v1/profiles', token=session.access,
                          query={'select': 'id,role,code_number', 'id': 'in.(' + ','.join(ids) + ')'})
         people = {p['id']: p for p in found if isinstance(p, dict)} if isinstance(found, list) else {}
-    return describe(row, people)
+    return row, people
+
+
+def task(task_id):
+    return describe(*raw(task_id))

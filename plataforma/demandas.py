@@ -113,12 +113,47 @@ def name(data):
     elif kind != 'upsell': raise ValueError('Informe o pitch para gerar a nomenclatura completa.')
     return ' - '.join(parts)
 
+def file_name(value):
+    """Nome de arquivo aceito no Windows e no macOS (o nome do squad usa ':' no pitch e '?' no que falta)."""
+    return re.sub(r'[/\\:*?"<>|\x00-\x1f]', '-', value).strip(' .') or 'Microlead'
+
+def ml_range(item, duration=None):
+    """Trecho da ML na VSL de origem: de `inicio` (vazio = do começo) até `fim`.
+
+    Com `ate_o_fim` (task do squad sem o "até"), o trecho vai até o final do vídeo; antes do download
+    a duração ainda não é conhecida e o fim volta como None.
+    """
+    start = seconds(item['inicio']) if str(item.get('inicio') or '').strip() else 0.0
+    if item.get('ate_o_fim') and not str(item.get('fim') or '').strip():
+        if duration is None: return start, None
+        end = float(duration)
+    else:
+        end = seconds(item.get('fim',''))
+    if end - start < .5: raise ValueError('A microlead precisa ter pelo menos 0,5 segundo (confira o início e o fim do trecho).')
+    return start, end
+
+def body_end(plan, cut):
+    """Fim opcional da VSL de destino (vazio = até o final do vídeo)."""
+    if not str(plan.get('fim_original') or '').strip(): return None
+    end = seconds(plan['fim_original'])
+    if end - cut < .5: raise ValueError('O trecho usado da VSL de destino precisa terminar depois do corte.')
+    return end
+
+def squad_name(plan, pitch):
+    from . import squad_nomes as N
+    info = plan['squad']
+    result = N.final_name_codes(info.get('tarefa') or {}, info.get('copy'), info.get('editor'), pitch)
+    if not result: raise ValueError('A task do squad não tem o funil para montar o nome final.')
+    return result['nome']
+
 def validate(plan):
     if plan.get('entrega','video') not in ('video','xml','ambos'):raise ValueError('Tipo de entrega inválido.')
     if plan.get('entrega')=='xml' and plan.get('validacao',{}).get('ativo'):raise ValueError('A conferência do vídeo final exige entrega em vídeo ou ambos.')
     check_url(plan.get('base_url',''))
     cut = seconds(plan.get('corte_original',''))
-    if cut <= 0: raise ValueError('O corte original precisa ser maior que zero.')
+    # Na task do squad o encaixe pode ser no começo da VSL do fim ("a partir de" vazio).
+    if cut <= 0 and not plan.get('squad'): raise ValueError('O corte original precisa ser maior que zero.')
+    body_end(plan, cut)
     items = plan.get('variacoes',[])
     if not items: raise ValueError('Adicione ao menos uma microlead.')
     auto = plan.get('validacao',{}).get('ativo',False)
@@ -128,13 +163,15 @@ def validate(plan):
     names = []
     for i,item in enumerate(items):
         check_url(item.get('url',''))
-        end = seconds(item.get('fim',''))
-        if end < .5: raise ValueError('A microlead precisa ter pelo menos 0,5 segundo.')
+        start, end = ml_range(item)
         meta = dict(plan.get('nomenclatura',{}))
-        if meta.get('produto'):
+        if plan.get('squad'):
+            if auto and not plan.get('pitch'): names.append(squad_name(plan, None).replace('PITCH ?','PITCH PENDENTE'))
+            else: names.append(squad_name(plan, plan.get('pitch') or None))
+        elif meta.get('produto'):
             meta['ml'] = item.get('ml','')
             if auto: meta['pitch'] = '00:00'
-            elif plan.get('ajustar_pitch'): meta['pitch'] = clock(pitch-cut+end)
+            elif plan.get('ajustar_pitch'): meta['pitch'] = clock(pitch-cut+end-start)
             elif pitch is not None: meta['pitch'] = clock(pitch)
             generated = name(meta)
             names.append(generated.replace('PITCH 00:00','PITCH PENDENTE') if auto else generated)
@@ -256,16 +293,18 @@ def execute(job, plan):
     cut = seconds(plan['corte_original'])
     base_duration = M.read_meta(base)['probe']['duracao']
     if cut >= base_duration-.5: raise ValueError('Corte original está fora da duração da VSL.')
+    limit = body_end(plan, cut)
+    if limit is not None and limit > base_duration+.03: raise ValueError('O fim do trecho da VSL de destino ultrapassa a duração do vídeo.')
     results = []
     for i,item in enumerate(plan['variacoes']):
         if job.cancel: raise M.Cancelled()
         job.context=f'Variação {i+1} de {len(names)}'
         lead = get(item['url'],f'ML da variação {i+1} de {len(names)}')
-        end = seconds(item['fim'])
+        start, end = ml_range(item, M.read_meta(lead)['probe']['duracao'])
         if end > M.read_meta(lead)['probe']['duracao']+.03:
             raise ValueError(f'Variação {i+1}: o fim da ML ultrapassa a duração do vídeo.')
-        spec = {'lead':{'video':lead,'inicio':0,'fim':end},'body':{'video':base,'inicio':cut},
-                'opcoes':{'modo':'exato','nome':re.sub(r'[/\\:\x00-\x1f]','-',names[i]),'fade_ms':0,'entrega':plan.get('entrega','video')}}
+        spec = {'lead':{'video':lead,'inicio':start,'fim':end},'body':{'video':base,'inicio':cut,'fim':limit},
+                'opcoes':{'modo':'exato','nome':file_name(names[i]),'fade_ms':0,'entrega':plan.get('entrega','video')}}
         job.step = f'Montando variação {i+1}/{len(names)}'
         result = M.render_job(job,spec)
         entry = result | {'nomenclatura': names[i]}
@@ -284,7 +323,7 @@ def execute(job, plan):
                     if 'PITCH PENDENTE' in names[i]:
                         final_name = names[i].replace('PITCH PENDENTE', 'PITCH '+detected)
                         old = M.OUT_DIR/result['arquivo']
-                        new = M.OUT_DIR/(re.sub(r'[/\\:\x00-\x1f]', '-', final_name)+'_'+job.id+old.suffix)
+                        new = M.OUT_DIR/(file_name(final_name)+'_'+job.id+old.suffix)
                         # O relatório/XML referenciam a fonte; regenera após renomear.
                         old.rename(new)
                         audit = V.export(audit, new, M.probe(new), Path(audit['exports']['json']).stem.removeprefix('validacao_'))

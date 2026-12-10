@@ -38,6 +38,11 @@ def uses_lead_fields(task_type):
 
 def final_name(task, copy=None, editor=None, pitch=None):
     """Nome final e as peças faltando, ou None para tasks sem funil (anteriores à nomenclatura)."""
+    return final_name_codes(task, person_code(copy), person_code(editor), pitch)
+
+
+def final_name_codes(task, copy_code=None, editor_code=None, pitch=None):
+    """Igual a final_name, com os códigos já prontos (ex.: 'C59', 'EV11')."""
     if not task.get('funnel'):
         return None
     missing = []
@@ -48,7 +53,8 @@ def final_name(task, copy=None, editor=None, pitch=None):
             return prefix + '?'
         return prefix + (f'{int(value):02d}' if padded else str(int(value)))
 
-    copy_code, editor_code, pitch_text = person_code(copy), person_code(editor), pitch_short(pitch)
+    copy_code, editor_code = (str(copy_code or '').strip().upper() or None), (str(editor_code or '').strip().upper() or None)
+    pitch_text = pitch_short(pitch)
     groups = [[ 'FUNIL', num('VSL ', task.get('vsl_number'), 'vsl'), 'MOD'], [task['funnel']]]
     if uses_lead_fields(task.get('task_type')):
         groups += [[num('LEAD ', task.get('lead_number'), 'lead')], [num('V', task.get('lead_version'), 'version', False)],

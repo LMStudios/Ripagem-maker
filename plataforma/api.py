@@ -139,9 +139,51 @@ def _system():
             "tudo_local": True}
 
 
+def _squad(h, method, path, q):
+    """Tasks do Squad de Ripagem: só leitura no squad; começar uma task cria o trabalho aqui no app."""
+    from . import squad as SQ, squad_fluxo as SF
+
+    def payload():
+        data = _body(h)
+        if not isinstance(data, dict):
+            raise ValueError("Solicitação inválida.")
+        return data
+    try:
+        if path == "/api/squad/status" and method == "GET":
+            result = SQ.status()
+        elif path == "/api/squad/configurar" and method == "POST":
+            result = SQ.configure(payload().get("chave"))
+        elif path == "/api/squad/entrar" and method == "POST":
+            data = payload()
+            result = SQ.login(data.get("email"), data.get("senha"))
+        elif path == "/api/squad/sair" and method == "POST":
+            SQ.logout()
+            result = SQ.status()
+        elif path == "/api/squad/tasks" and method == "GET":
+            result = SQ.tasks("todas" if q.get("escopo", [""])[0] == "todas" else "minhas")
+        elif path == "/api/squad/task" and method == "GET":
+            result = SQ.task(q.get("id", [""])[0])
+        elif path == "/api/squad/iniciar" and method == "POST":
+            data = payload()
+            options = data.get("opcoes") if isinstance(data.get("opcoes"), dict) else {}
+            result = SF.start(data.get("id"), options, getattr(h, "editor_profile", None))
+        else:
+            return _send(h, 404, {"erro": "rota inválida"})
+        _send(h, 200, result)
+    except SQ.SquadError as e:
+        _send(h, e.status_code, {"erro": str(e), "estado": e.estado})
+    except ValueError as e:
+        _send(h, 400, {"erro": str(e)})
+    except Exception as e:  # noqa: BLE001
+        _send(h, 500, {"erro": M.friendly_error(e)})
+    return True
+
+
 def handle(h, method):
     p = urlparse(h.path)
     path, q = p.path, parse_qs(p.query)
+    if path.startswith("/api/squad/"):
+        return _squad(h, method, path, q)
     try:
         if path in ('/api/notificacoes', '/api/notificacoes/teste') and method in ('GET', 'POST'):
             from . import notificacoes

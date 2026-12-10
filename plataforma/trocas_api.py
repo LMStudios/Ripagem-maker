@@ -295,6 +295,10 @@ def handle(h,path,root):
                     if path.endswith('estado'):
                         file=Path(out)/'trocas/ofertas.json'
                         result=json.loads(file.read_text()) if file.exists() else {}
+                        if not result.get('config'):
+                            from .squad_fluxo import offer_suggestion
+                            suggestion=offer_suggestion(out)
+                            if suggestion:result['sugestao']=suggestion
                     else:
                         result=O.apply(out,O.preview(out,body,VAL.RX_PRICE,VAL.price_key))
                 elif path=='/fatiador/trocas/otimizacao':
