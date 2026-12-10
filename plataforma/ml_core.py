@@ -494,9 +494,9 @@ def analyze_job(job, vid):
         elif line.startswith("ERROR "):
             job.log.append(line)
     job.step = "Transcrevendo localmente (sem internet)"
-    run_proc(job, [PY, str(BASE / "asr_worker.py"), str(wav), str(out), "--engine", engine,
-                   "--lang", m.get("idioma", "auto"), "--cuts", ",".join(map(str, cuts))], on_line)
-    tr = json.loads(out.read_text())
+    from . import asr_servico
+    asr_servico.run(job, wav, out, engine, m.get("idioma", "auto"), cuts, on_line)
+    tr = json.loads(out.read_text(encoding="utf-8"))
     words = tr["words"]
     if not words:
         raise RuntimeError("A transcrição não encontrou fala neste vídeo.")

@@ -111,9 +111,10 @@ def transcribe(job,path,options):
         except RuntimeError:
             result=M.subprocess.check_output([M.FFPROBE,'-v','error','-show_entries','format=duration','-of','json',str(path)])
             duration=float(json.loads(result)['format']['duration'])
-        cuts=','.join(str(n) for n in range(240,int(duration)-30,240))
-        M.run_proc(job,[M.PY,str(M.BASE/'asr_worker.py'),str(wav),str(out),'--engine',options.get('motor','mlx'),'--lang',options.get('idioma','auto'),'--cuts',cuts],progress)
-        data=json.loads(out.read_text())
+        cuts=list(range(240,int(duration)-30,240))
+        from . import asr_servico
+        asr_servico.run(job,wav,out,options.get('motor','mlx'),options.get('idioma','auto'),cuts,progress)
+        data=json.loads(out.read_text(encoding='utf-8'))
         if not data.get('words'): raise ValueError('Não foi reconhecida fala. A validação não pôde ser concluída.')
         return data
 
