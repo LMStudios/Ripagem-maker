@@ -223,6 +223,8 @@ def handle(h, method):
             _send(h, 200, D.parse(_body(h).get("texto", "")))
         elif path == "/api/demanda/nome" and method == "POST":
             _send(h, 200, {"nome": D.name(_body(h))})
+        elif path == "/api/demanda/pitch" and method == "POST":
+            _send(h, 200, D.submit_pitch(_body(h)).to_dict())
         elif path == "/api/demanda/executar" and method == "POST":
             _send(h, 200, D.submit(_body(h)).to_dict())
         elif path == "/api/recursos" and method == "GET":

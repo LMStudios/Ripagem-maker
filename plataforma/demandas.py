@@ -152,6 +152,7 @@ def check_url(url):
 
 def download(job, url, label="Vídeo de origem"):
     check_url(url)
+    url_original = url
     vid = uuid.uuid4().hex[:10]
     directory = M.vdir(vid)
     directory.mkdir(parents=True)
@@ -168,7 +169,7 @@ def download(job, url, label="Vídeo de origem"):
         if p.path.lower().endswith('.m3u8'):
             download_hls(job,url,dest,label)
             info=M.probe(dest)
-            M.write_meta(vid,id=vid,nome=f'Download {vid}',arquivo=dest.name,criado=M.now(),status='importado',probe=info,confirmado={})
+            M.write_meta(vid,id=vid,nome=f'Download {vid}',arquivo=dest.name,criado=M.now(),status='importado',probe=info,confirmado={},origem_url=url_original)
             return vid
         with requests.Session() as session:
             response = session.get(url,stream=True,timeout=(20,60))
@@ -197,7 +198,7 @@ def download(job, url, label="Vídeo de origem"):
         phase(job,'analise','Análise do arquivo baixado')
         job.step='Conferindo o download de '+label
         info = M.probe(dest)
-        M.write_meta(vid,id=vid,nome=f'Download {vid}',arquivo=dest.name,criado=M.now(),status='importado',probe=info,confirmado={})
+        M.write_meta(vid,id=vid,nome=f'Download {vid}',arquivo=dest.name,criado=M.now(),status='importado',probe=info,confirmado={},origem_url=url_original)
         return vid
     except Exception:
         M.shutil.rmtree(directory,ignore_errors=True)
@@ -245,6 +246,8 @@ def download_hls(job,url,dest,label):
 def execute(job, plan):
     names = validate(plan)
     cache = {}
+    reused = downloaded(plan.get('base_video'), plan['base_url'])
+    if reused: cache[plan['base_url']] = reused
     # Cache pela URL original, inclusive quando o Drive muda o endereço de download.
     def get(url,label):
         if url not in cache: cache[url] = download(job,url,label)
@@ -303,3 +306,39 @@ def execute(job, plan):
 def submit(plan):
     validate(plan)
     return M.submit('demanda','Troca de microleads por demanda',execute,'render',plan=plan)
+
+
+def downloaded(vid, url):
+    """Vídeo da biblioteca baixado desta mesma URL (ex.: na detecção de pitch), se ainda estiver completo."""
+    if not vid or not re.fullmatch(r'[0-9a-f]{10}', str(vid)):
+        return None
+    meta = M.read_meta(vid)
+    if not meta or meta.get('origem_url') != url or not (M.vdir(vid)/meta.get('arquivo','')).is_file():
+        return None
+    return vid
+
+
+def detect_pitch_job(job, base_url, cut, options):
+    """Baixa a VSL base, transcreve localmente e localiza o primeiro preço dos 6 potes depois do corte."""
+    from . import validacao as V
+    vid = downloaded(options.get('base_video'), base_url) or download(job, base_url, 'VSL base')
+    meta = M.read_meta(vid)
+    path = M.vdir(vid)/meta['arquivo']
+    words = V.transcribe(job, path, options)['words']
+    job.step = 'Procurando o preço dos 6 potes'; job.pct = .95
+    report = V.analyze(words, '')
+    after = lambda c: c['tempo'] >= cut
+    candidates = [{'tempo': clock(c['tempo']), 'segundos': round(c['tempo'], 2), 'valor': c['valor'], 'contexto': c.get('contexto', ''),
+                   'com_contexto': c['status'] == 'contexto_6_potes'} for c in report['candidatos_pitch'] if after(c)][:12]
+    pitch = report['pitch'] if report['pitch'] and after(report['pitch']) else None
+    job.step = 'Pitch encontrado: ' + clock(pitch['tempo']) if pitch else 'Pitch pendente: escolha um dos candidatos' if candidates else 'Nenhum preço dos 6 potes encontrado depois do corte'
+    return {'pitch': clock(pitch['tempo']) if pitch else '', 'candidatos': candidates, 'base_video': vid, 'base_url': base_url}
+
+
+def submit_pitch(body):
+    base_url = str(body.get('base_url', '')).strip()
+    check_url(base_url)
+    cut = seconds(body.get('corte_original') or '0') if str(body.get('corte_original') or '').strip() else 0
+    options = {'motor': str(body.get('motor') or 'mlx'), 'idioma': str(body.get('idioma') or 'auto'), 'base_video': body.get('base_video')}
+    return M.submit('pitch_base', 'Detectar pitch na VSL base', detect_pitch_job, 'asr', dedupe_key='pitch:' + base_url,
+                    base_url=base_url, cut=cut, options=options)
