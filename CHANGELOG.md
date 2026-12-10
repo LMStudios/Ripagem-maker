@@ -1,5 +1,15 @@
 # Notas de versão
 
+## 3.18.0
+
+- Tasks do squad: nova tela no painel que lê as tasks do Squad de Ripagem (login do próprio editor, sem alterar nada no squad) e começa cada uma no fluxo certo.
+  - ML: baixa a VSL do início e a do fim e monta a microlead com os dois trechos da task; o nome final sai no formato do squad e, sem pitch na task, o pitch é detectado no vídeo final.
+  - Otimização: baixa a VSL e abre a Troca de potes em otimização de preços e kits, com a tabela de preço da task já preenchida na adaptação das ofertas.
+  - Ripagem: baixa a VSL e abre a Troca de potes do produto antigo para o funil novo, com copy, editor, número da VSL e pitch da task.
+- Projetos abertos de uma task usam a nomenclatura do squad na entrega (inclui lead, ML e os kits da otimização).
+- Microlead's: a demanda aceita o início da ML (não só o fim) e um fim para o trecho da VSL de destino.
+- Nomes de arquivo deixam de usar caracteres proibidos no Windows.
+
 ## 3.17.0
 
 - Transcrição AssemblyAI: o envio é lembrado por 7 dias; se o app fechar ou a conexão cair, reenviar o mesmo arquivo retoma a transcrição já paga em vez de cobrar de novo.

@@ -16,6 +16,7 @@
   ['Ir para', 'Painel', 'Visão geral e projetos recentes', '/#/', 'home', 'inicio home'],
   ['Ir para', 'Projetos', 'Todos os projetos e pastas', '/#/projetos', 'folder', 'pastas trabalhos'],
   ['Ir para', 'Troca de potes', 'Fluxo guiado completo', '/fatiador', 'swap', 'fatiador estudio'],
+  ['Ir para', 'Tasks do squad', 'Começar uma task de ML, otimização ou ripagem', '/#/squad', 'check', 'squad task tasks ml otimizacao ripagem'],
   ['Ir para', 'Microlead’s', 'Novas aberturas a partir de uma demanda', '/#/demanda', 'merge', 'microlead demanda ml vsl'],
   ['Ir para', 'Ferramentas avulsas', 'Transcrição, áudio, takes e legendas', '/#/ferramentas', 'tools', 'transcrever audio legenda broll'],
   ['Ir para', 'Caçar B-rolls', 'Busque ou baixe trechos de vídeo', '/#/ferramenta/broll', 'tools', 'broll b-roll video'],
