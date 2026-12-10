@@ -297,3 +297,8 @@ html body .rm-catalog-header p{margin-top:8px}
 .watch-files li .meta{margin:4px 0 0}
 .watch-files li .links{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
 .watch-files li[data-state=erro]{border-color:color-mix(in srgb,var(--line) 50%,#f87171)}
+
+/* sugestão de perfil do produto */
+.ux-profile-suggestion{margin:12px 0;padding:12px 14px;border:1px solid color-mix(in srgb,var(--acc) 45%,var(--line));border-radius:var(--r-sm);background:color-mix(in srgb,var(--acc) 8%,transparent)}
+.ux-profile-suggestion p{margin:0 0 8px}
+.ux-profile-suggestion .links{display:flex;gap:8px;flex-wrap:wrap}

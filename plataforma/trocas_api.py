@@ -109,6 +109,8 @@ def handle(h,path,root):
             elif path=='/fatiador/trocas/esquecer-chave':result=V.forget()
             elif path=='/fatiador/trocas/perfis':result=P.read()
             elif path=='/fatiador/trocas/perfil-salvar':result=P.save(body)
+            elif path=='/fatiador/trocas/perfil-excluir':result=P.delete(str(body.get('id','')))
+            elif path=='/fatiador/trocas/perfil-sugerido':result=P.suggest(body.get('produto',''),body.get('aliases',''))
             elif path=='/fatiador/trocas/chave-status':
                 from . import credenciais as C
                 result={'configurados':[p for p in V.MODELS if C.status(p)['configurada'] or p in V.KEYS]}
