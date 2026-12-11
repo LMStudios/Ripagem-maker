@@ -9,6 +9,7 @@
 - A lista de demandas não espera mais o início automático: conferir a sessão e procurar o vídeo rodam em segundo plano. A busca do vídeo na pasta de VSLs tem limite de profundidade, de itens e de tempo, para pastas do Drive ou da rede não travarem a tela.
 - Fechar o app não trava mais: no Mac, o app espera o motor por até 3 segundos e depois o encerra à força (exige o novo pacote de instalação do Mac); no Electron, o estúdio salvando uma alteração pergunta "Sair mesmo assim?" em vez de bloquear a saída em silêncio.
 - Windows: nenhum programa auxiliar (FFmpeg, ffprobe) abre janela de terminal.
+- Mac: se a janela do app for encerrada à força (Forçar Encerrar), o motor local se encerra sozinho em até 2 segundos. Antes ele ficava rodando escondido e a próxima abertura parava em "Feche a versão anterior do Ripagem Maker". Vem pela atualização normal, sem pacote novo.
 
 ## 3.17.3
 

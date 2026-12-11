@@ -1465,6 +1465,17 @@ if __name__ == "__main__":
     print(f"App rodando em {url}  (Ctrl+C para fechar)", flush=True)
     if not os.environ.get("DRSTUDIO_EMBED"):  # dentro do Ripagem Maker.app a janela é nativa
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    elif os.name != "nt":
+        # A janela do app foi encerrada à força (travou, Forçar Encerrar): o motor não fica órfão segurando a porta.
+        # Sem isto, a próxima abertura do app no Mac parava em "Feche a versão anterior do Ripagem Maker".
+        _parent = os.getppid()
+        def _follow_parent():
+            while True:
+                time.sleep(2)
+                if os.getppid() != _parent:
+                    print("A janela do app fechou; encerrando o motor local.", flush=True)
+                    os._exit(0)
+        threading.Thread(target=_follow_parent, name="segue-janela", daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
