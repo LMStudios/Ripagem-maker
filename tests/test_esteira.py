@@ -96,7 +96,7 @@ class FlowTests(unittest.TestCase):
         return jid
 
     def wait_prepare(self, did):
-        for _ in range(200):
+        for _ in range(600):
             state = E.view(did)
             if state['status'] not in ('preparando', 'baixando'):
                 return state
@@ -291,6 +291,46 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(E.preferences()['vozes'], {'A': 'voz_a'})
             with self.assertRaises(ValueError):
                 E.apply_review(out, 'vozes', {'vozes': {'A': 'id com espaço'}})
+
+    def test_product_without_folder_uses_the_single_ugc_folder(self):
+        takes = self.root / 'takes'
+        (takes / 'Outro produto').mkdir(parents=True)
+        (takes / 'Takes UGC').mkdir()
+        E.preferences({'pasta_takes': str(takes)})
+        self.assertEqual(E.find_takes({'produto_novo': 'Produto Novo'}), str((takes / 'Takes UGC').resolve()))
+        (takes / 'Genericos').mkdir()
+        self.assertEqual(E.find_takes({'produto_novo': 'Produto Novo'}), '')
+
+    def test_speaker_and_audio_review_one_excerpt_at_a_time(self):
+        out = self.root / 'projeto'
+        audio = {'fit': 'trocas/audio/r2.wav', 'aprovado': False, 'texto_hash': 'h2', 'analise': {'alertas': [{'texto': 'today today'}]}}
+        plan = {'speakers': ['A', 'B', 'A_CONFIRMAR'], 'samples': {'B': {'arquivo': 'trocas/amostras/b.mp3'}},
+                'itens': [{'id': 'r1', 'inicio_ms': 1000, 'fim_ms': 2000, 'original': 'Hi', 'novo': 'Hi', 'speaker': 'A_CONFIRMAR', 'aprovado': True},
+                          {'id': 'r2', 'inicio_ms': 3000, 'fim_ms': 4000, 'original': 'Go', 'novo': 'Go now', 'speaker': 'A', 'aprovado': True, 'audio': audio},
+                          {'id': 'r3', 'inicio_ms': 5000, 'fim_ms': 6000, 'original': 'Ok', 'novo': 'Ok', 'speaker': 'B', 'aprovado': True, 'speaker_pendente': True}]}
+        with patch.object(T, 'load', return_value=plan), patch.object(T, 'source', return_value=out / '_fonte.mp4'):
+            review = E.review_for(out, 'Há speaker a confirmar. Ouça o original e confirme a pessoa na etapa Falas.')
+            self.assertEqual(review['tipo'], 'speakers')
+            self.assertEqual([x['id'] for x in review['itens']], ['r1', 'r3'])
+            self.assertEqual([x['sugestao'] for x in review['itens']], ['', 'B'])
+            self.assertEqual([x['speaker'] for x in review['speakers']], ['A', 'B'])
+            audios = E.review_for(out, 'Um áudio tem alertas. Ouça e aprove em Falas antes de retomar.')
+            self.assertEqual(audios['tipo'], 'audios')
+            self.assertEqual(audios['itens'][0]['alertas'], ['today today'])
+            self.assertEqual(audios['itens'][0]['speaker'], 'A')
+        from plataforma import editorial as ED
+        with patch.object(T, 'load', return_value=plan), patch.object(ED, 'assign') as assign, patch.object(T, 'approve_audio') as approve, \
+                patch.object(A, 'submit') as submit:
+            E.apply_review(out, 'speakers', {'speakers': {'r1': 'A', 'r3': 'B'}})
+            self.assertEqual(sorted(c.args[1]['speaker'] for c in assign.call_args_list), ['A', 'B'])
+            assign.reset_mock()
+            E.apply_review(out, 'audios', {'aprovar': {'r2': 'h2'}, 'speaker': {'r9': 'B'}})
+            approve.assert_called_once_with(out, 'r2', 'h2')
+            assign.assert_called_once_with(out, {'speaker': 'B', 'ids': ['r9']})
+            self.assertEqual(submit.call_count, 2)
+            for body in ({'speakers': {'r1': 'Z'}}, {'speakers': {'r1': 'A_CONFIRMAR'}}, {}):
+                with self.assertRaises(ValueError):
+                    E.apply_review(out, 'speakers', body)
 
     def test_automatic_validation_accepts_missing_takes_folder_only_when_optional(self):
         with self.assertRaises(ValueError):

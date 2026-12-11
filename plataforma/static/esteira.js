@@ -58,7 +58,8 @@
    baixar: 'Baixa o pacote da entrega com o XML para o Premiere e a legenda.',
    mencoes: 'Grava o que você marcou em cada trecho e continua sozinho.',
    vozes: 'Usa estas vozes, gera as falas e continua sozinho.',
-   audios: 'Aprova os áudios marcados e continua sozinho.',
+   audios: 'Aprova os áudios marcados como certos, regera os que eram de outro speaker e continua sozinho.',
+   speakers: 'Grava quem fala em cada trecho, gera as falas com a voz certa e continua sozinho.',
    pausar: 'Para o processamento. Nada se perde; você continua depois.',
    'escolher-pasta': 'Abre a janela do computador para escolher a pasta.',
    ajustes: 'Abre Ajustes para mudar os limites de minutos de transcrição.',
@@ -192,19 +193,51 @@
   for (const w of words || []) if (w) html = html.replace(new RegExp('(' + esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi'), '<mark>$1</mark>');
   return html;
  };
+ const clipOf = (item, r, x) => x.audio ? files(item.pasta, x.audio) : r.fonte ? files(item.pasta, r.fonte) + '#t=' + (x.inicio_ms / 1000).toFixed(2) + ',' + (x.fim_ms / 1000).toFixed(2) : '';
+ const radio = (name, value, label, tip) => `<label data-ajuda="${esc(tip)}"><input type="radio" name="${esc(name)}" value="${esc(value)}"> ${label}</label>`;
+ // Revisão humana trecho a trecho: um trecho por vez, com Anterior / Próximo. Escolher uma opção já leva ao próximo.
+ function steps(kind, intro, cards) {
+  return `<div class="rm-vsl-review rm-steps" data-review="${kind}">
+   <p class="small mute">${intro}</p>
+   <div class="rm-step-bar"><span class="rm-step-count" aria-live="polite"></span><span class="rm-step-dots" aria-hidden="true">${cards.map(() => '<i></i>').join('')}</span></div>
+   ${cards.join('')}
+   ${cards.length > 1 ? `<div class="rm-step-nav"><button type="button" class="btn ghost" data-step="-1" data-ajuda="Volta para o trecho anterior. O que você já escolheu fica guardado.">← Anterior</button><button type="button" class="btn ghost" data-step="1" data-ajuda="Vai para o próximo trecho. Use também as setas ← e → do teclado.">Próximo →</button></div>` : ''}
+  </div>`;
+ }
  function reviewHTML(item) {
   const r = item.revisao;
   if (!r || !item.pasta) return '';
-  if (r.tipo === 'mencoes') return `<div class="rm-vsl-review" data-review="mencoes">
-    <p class="small mute">Ouça cada trecho e diga se a palavra marcada é o produto ${r.produto_antigo ? '<b>' + esc(r.produto_antigo) + '</b>' : 'antigo'}. Se for, ela vira ${r.produto_novo ? '<b>' + esc(r.produto_novo) + '</b>' : 'o produto novo'}.</p>
-    ${r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-ajuda="O app achou uma palavra parecida com o produto antigo neste trecho. Ouça e escolha uma das opções.">
+  const samples = (r.speakers || []).filter(x => x.amostra).map(x => `<span class="rm-rev-sample">Speaker ${esc(x.speaker)} <audio controls preload="none" src="${files(item.pasta, x.amostra)}" aria-label="Amostra do speaker ${esc(x.speaker)}"></audio></span>`).join('');
+  if (r.tipo === 'mencoes') return steps('mencoes', `Ouça cada trecho e diga se a palavra marcada é o produto ${r.produto_antigo ? '<b>' + esc(r.produto_antigo) + '</b>' : 'antigo'}.`,
+   r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-ajuda="O app achou uma palavra parecida com o produto antigo neste trecho. Ouça e escolha uma das opções.">
      <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span></div>
      <p>${marked(x.original, x.mencoes)}</p>
-     <audio controls preload="none" src="${x.audio ? files(item.pasta, x.audio) : r.fonte ? files(item.pasta, r.fonte) + '#t=' + (x.inicio_ms / 1000).toFixed(2) + ',' + (x.fim_ms / 1000).toFixed(2) : ''}" aria-label="Ouvir o trecho de ${clock(x.inicio_ms)}"></audio>
+     <p class="rm-rev-new"><span>Se trocar, fica:</span> ${esc(x.novo)}</p>
+     <audio controls preload="none" src="${clipOf(item, r, x)}" aria-label="Ouvir o trecho de ${clock(x.inicio_ms)}"></audio>
      <div class="rm-rev-choice" role="radiogroup" aria-label="Trecho de ${clock(x.inicio_ms)}">
-      <label data-ajuda="A palavra marcada é o produto antigo. O trecho será trocado por: ${esc(x.novo)}"><input type="radio" name="m-${esc(x.id)}" value="1"> É o produto · trocar</label>
-      <label data-ajuda="A palavra marcada não é o produto. O trecho fica como está."><input type="radio" name="m-${esc(x.id)}" value="0"> Não é · manter</label>
-     </div></div>`).join('')}</div>`;
+      ${radio('m-' + x.id, '1', 'É o produto · trocar', 'A palavra marcada é o produto antigo. O trecho será trocado pelo texto novo.')}
+      ${radio('m-' + x.id, '0', 'Não é · manter', 'A palavra marcada não é o produto. O trecho fica como está.')}
+     </div></div>`));
+  if (r.tipo === 'speakers') return steps('speakers', 'Ouça cada trecho e escolha quem está falando. A fala nova é gerada com a voz dessa pessoa.',
+   r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-ajuda="O app não teve certeza de quem fala neste trecho. Ouça e escolha a pessoa.">
+     <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span>${x.sugestao ? `<span class="rm-rev-hint">Palpite do app: speaker ${esc(x.sugestao)}</span>` : ''}</div>
+     <p>${esc(x.original)}</p>
+     <audio controls preload="none" src="${clipOf(item, r, x)}" aria-label="Ouvir o trecho de ${clock(x.inicio_ms)}"></audio>
+     <div class="rm-rev-choice" role="radiogroup" aria-label="Quem fala em ${clock(x.inicio_ms)}">
+      ${r.speakers.map(sp => radio('s-' + x.id, sp.speaker, 'Speaker ' + esc(sp.speaker), 'Quem fala neste trecho é o speaker ' + sp.speaker + '.')).join('')}
+     </div>
+     ${samples ? `<div class="rm-rev-samples" data-ajuda="Amostras de cada pessoa da VSL, para comparar com o trecho.">${samples}</div>` : ''}</div>`));
+  if (r.tipo === 'audios') return steps('audios', 'A conferência achou algo estranho nestas falas novas. Ouça e diga se está certo ou se a voz é de outra pessoa.',
+   r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-hash="${esc(x.hash)}">
+     <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span><span class="rm-rev-hint">Voz atual: speaker ${esc(x.speaker)}</span></div>
+     <p>${esc(x.novo)}</p>
+     ${x.alertas.length ? `<ul class="rm-rev-alerts">${x.alertas.map(a => `<li>Possível repetição: “${esc(a)}”</li>`).join('')}</ul>` : ''}
+     <audio controls preload="none" src="${files(item.pasta, x.audio)}" aria-label="Ouvir a fala nova"></audio>
+     <div class="rm-rev-choice" role="radiogroup" aria-label="Fala de ${clock(x.inicio_ms)}">
+      ${radio('a-' + x.id, 'ok', 'Está certo', 'A fala nova está certa. Ela é aprovada e entra na montagem.')}
+      ${(r.speakers || []).filter(sp => sp.speaker !== x.speaker).map(sp => radio('a-' + x.id, 'sp:' + sp.speaker, 'É o speaker ' + esc(sp.speaker), 'A voz deveria ser do speaker ' + sp.speaker + '. O app gera esta fala de novo com a voz certa.')).join('')}
+     </div>
+     ${samples ? `<div class="rm-rev-samples" data-ajuda="Amostras de cada pessoa da VSL, para comparar com a fala nova.">${samples}</div>` : ''}</div>`));
   if (r.tipo === 'vozes') return `<div class="rm-vsl-review" data-review="vozes">
     <p class="small mute">Ouça a amostra de quem fala e informe o ID da voz que vai gravar as falas novas.</p>
     ${r.speakers.map(x => `<div class="rm-rev" data-speaker="${esc(x.speaker)}">
@@ -212,14 +245,6 @@
      ${x.amostra ? `<audio controls preload="none" src="${files(item.pasta, x.amostra)}" aria-label="Amostra do speaker ${esc(x.speaker)}"></audio>` : ''}
      <label class="f" data-ajuda="O ID da voz no serviço de voz configurado em Ajustes → Integrações (por exemplo, o Voice ID do ElevenLabs).">ID da voz<input data-voice="${esc(x.speaker)}" autocomplete="off" maxlength="200" placeholder="Cole o ID da voz"></label>
      <label class="rm-auto-check" data-ajuda="Guarda esta voz em Ajustes. Nas próximas VSLs o speaker ${esc(x.speaker)} usa esta voz sem perguntar."><input type="checkbox" data-voice-default="${esc(x.speaker)}" checked> Usar nas próximas VSLs</label>
-    </div>`).join('')}</div>`;
-  if (r.tipo === 'audios') return `<div class="rm-vsl-review" data-review="audios">
-    <p class="small mute">A conferência automática achou algo estranho nestes áudios. Ouça e aprove os que estão certos.</p>
-    ${r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-hash="${esc(x.hash)}">
-     <p>${esc(x.novo)}</p>
-     ${x.alertas.length ? `<ul class="rm-rev-alerts">${x.alertas.map(a => `<li>Possível repetição: “${esc(a)}”</li>`).join('')}</ul>` : ''}
-     <audio controls preload="none" src="${files(item.pasta, x.audio)}" aria-label="Ouvir a fala nova"></audio>
-     <label class="rm-auto-check" data-ajuda="Marque se você ouviu e a fala está certa. Se estiver errada, ligue Mais ferramentas em Ajustes e corrija no estúdio."><input type="checkbox" data-audio-ok> Ouvi e está certo</label>
     </div>`).join('')}</div>`;
   return '';
  }
@@ -282,6 +307,7 @@
   let item = null, extra = '', more = false, started = false, tools = false, lastJSON = '';
   let backFromStudio = params.get('voltou') === '1';
   const picks = {};
+  let stepAt = 0;
 
   const draw = () => {
    const body = $('#rm-vsl-body'); if (!body || !item) return;
@@ -310,6 +336,7 @@
     <section class="card rm-vsl-pipeline"><h2>Andamento</h2>${stagesHTML(item)}</section>`;
    for (const [k, v] of Object.entries(values)) { const n = k === 'rm-vsl-takes' ? $('#rm-vsl-takes') : body.querySelector(`[data-field="${k}"]`); if (n && v) n.value = v; }
    restorePicks(body);
+   goStep(stepAt);
    bindVideo();
   };
 
@@ -359,26 +386,27 @@
      body = {pasta: folder};
     }
     if (kind === 'arquivar') body = {valor: !item.arquivada};
-    if (kind === 'mencoes') {
-     const rows = [...document.querySelectorAll('[data-review="mencoes"] .rm-rev')];
-     const decisoes = {};
-     for (const row of rows) { const c = row.querySelector('input:checked'); if (!c) { row.scrollIntoView({block: 'center'}); throw Error('Marque “É o produto” ou “Não é” em todos os trechos.'); } decisoes[row.dataset.id] = c.value === '1'; }
-     body = {decisoes};
+    if (['mencoes', 'speakers', 'audios'].includes(kind)) {
+     // Cada trecho precisa de uma escolha: o primeiro sem resposta aparece na tela.
+     const rows = [...document.querySelectorAll(`[data-review="${kind}"] .rm-rev`)];
+     const undecided = rows.findIndex(row => !row.querySelector('input:checked'));
+     if (undecided >= 0) { goStep(undecided); throw Error(`Falta escolher no trecho ${undecided + 1} de ${rows.length}.`); }
+     const value = row => row.querySelector('input:checked').value;
+     if (kind === 'mencoes') body = {decisoes: Object.fromEntries(rows.map(row => [row.dataset.id, value(row) === '1']))};
+     if (kind === 'speakers') body = {speakers: Object.fromEntries(rows.map(row => [row.dataset.id, value(row)]))};
+     if (kind === 'audios') {
+      body = {aprovar: {}, speaker: {}};
+      for (const row of rows) { const v = value(row); if (v === 'ok') body.aprovar[row.dataset.id] = row.dataset.hash; else body.speaker[row.dataset.id] = v.slice(3); }
+     }
     }
     if (kind === 'vozes') {
      const vozes = {};
      for (const input of document.querySelectorAll('[data-voice]')) { if (!input.value.trim()) { input.focus(); throw Error('Informe o ID da voz de cada speaker.'); } vozes[input.dataset.voice] = input.value.trim(); }
      body = {vozes, padrao: [...document.querySelectorAll('[data-voice-default]')].every(c => c.checked)};
     }
-    if (kind === 'audios') {
-     const aprovar = {};
-     for (const row of document.querySelectorAll('[data-review="audios"] .rm-rev')) if (row.querySelector('[data-audio-ok]').checked) aprovar[row.dataset.id] = row.dataset.hash;
-     if (!Object.keys(aprovar).length) throw Error('Ouça e marque os áudios que estão certos.');
-     body = {aprovar};
-    }
     item = await act(item.id, kind, body);
     lastJSON = JSON.stringify(item);
-    if (['mencoes', 'vozes', 'audios'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); toast('Revisão salva. O app continuou sozinho.'); }
+    if (['mencoes', 'vozes', 'audios', 'speakers'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); stepAt = 0; toast('Revisão salva. O app continuou sozinho.'); }
     if (kind === 'arquivar') { toast(item.arquivada ? 'Arquivada. Fica no histórico de VSL / Demandas.' : 'De volta à lista.'); }
     draw(); schedule();
    } catch (e) {
@@ -427,19 +455,55 @@
   const container = view.querySelector('.rm-vsl-detail');
   container.addEventListener('change', e => {
    const n = e.target;
-   if (n.matches('.rm-rev input[type=radio]')) picks[n.name] = n.value;
+   if (n.matches('.rm-rev input[type=radio]')) {
+    picks[n.name] = n.value;
+    markSteps();
+    // Escolheu: vai sozinho para o próximo trecho sem resposta (o editor pode voltar com Anterior).
+    const cards = stepCards();
+    const next = cards.findIndex((c, i) => i > stepAt && !c.querySelector('input:checked'));
+    const any = next >= 0 ? next : cards.findIndex(c => !c.querySelector('input:checked'));
+    if (any >= 0 && any !== stepAt) setTimeout(() => goStep(any), 450);
+   }
    else if (n.matches('[data-audio-ok],[data-voice-default]')) picks[(n.dataset.voiceDefault ? 'vd-' + n.dataset.voiceDefault : 'ok-' + n.closest('.rm-rev').dataset.id)] = n.checked;
   });
   container.addEventListener('input', e => { if (e.target.matches('[data-voice]')) picks['v-' + e.target.dataset.voice] = e.target.value; });
   function restorePicks(root) {
    for (const [k, v] of Object.entries(picks)) {
-    if (k.startsWith('m-')) { const r = root.querySelector(`input[name="${CSS.escape(k)}"][value="${v}"]`); if (r) r.checked = true; }
+    if (/^[msa]-/.test(k)) { const r = root.querySelector(`input[name="${CSS.escape(k)}"][value="${CSS.escape(v)}"]`); if (r) r.checked = true; }
     else if (k.startsWith('v-')) { const n = root.querySelector(`[data-voice="${CSS.escape(k.slice(2))}"]`); if (n) n.value = v; }
     else if (k.startsWith('vd-')) { const n = root.querySelector(`[data-voice-default="${CSS.escape(k.slice(3))}"]`); if (n) n.checked = v; }
     else if (k.startsWith('ok-')) { const n = root.querySelector(`.rm-rev[data-id="${CSS.escape(k.slice(3))}"] [data-audio-ok]`); if (n) n.checked = v; }
    }
   }
+  // Passo a passo da revisão: um trecho visível por vez.
+  const stepCards = () => [...container.querySelectorAll('.rm-steps .rm-rev')];
+  function markSteps() {
+   const cards = stepCards();
+   const dots = container.querySelectorAll('.rm-step-dots i');
+   cards.forEach((c, i) => { if (dots[i]) { dots[i].classList.toggle('on', i === stepAt); dots[i].classList.toggle('ok', !!c.querySelector('input:checked')); } });
+   const count = container.querySelector('.rm-step-count');
+   if (count) count.innerHTML = `Trecho <b>${stepAt + 1}</b> de ${cards.length} · ${cards.filter(c => c.querySelector('input:checked')).length} respondido(s)`;
+  }
+  function goStep(index) {
+   const cards = stepCards();
+   if (!cards.length) return;
+   const previous = cards[stepAt];
+   stepAt = Math.max(0, Math.min(cards.length - 1, index));
+   previous?.querySelectorAll('audio').forEach(a => a.pause());
+   cards.forEach((c, i) => { c.hidden = i !== stepAt; });
+   const prev = container.querySelector('[data-step="-1"]'), next = container.querySelector('[data-step="1"]');
+   if (prev) prev.disabled = stepAt === 0;
+   if (next) next.disabled = stepAt === cards.length - 1;
+   markSteps();
+  }
+  container.addEventListener('keydown', e => {
+   if (!stepCards().length || e.target.matches('input[type=text],input:not([type]),textarea,select') || e.altKey || e.ctrlKey || e.metaKey) return;
+   if (e.key === 'ArrowRight' && !e.target.matches('input[type=radio]')) { e.preventDefault(); goStep(stepAt + 1); }
+   if (e.key === 'ArrowLeft' && !e.target.matches('input[type=radio]')) { e.preventDefault(); goStep(stepAt - 1); }
+  });
   container.addEventListener('click', e => {
+   const step = e.target.closest('[data-step]');
+   if (step) { goStep(stepAt + Number(step.dataset.step)); return; }
    const b = e.target.closest('[data-run]');
    if (b) { e.preventDefault(); run(b.dataset.run, b); return; }
    if (e.target.closest('#rm-vsl-more')) { more = !more; draw(); }

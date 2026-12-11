@@ -86,3 +86,20 @@ a.rm-catalog-tool{text-decoration:none;color:inherit}
 .rm-rev .rm-auto-check{font-size:13.5px}
 .rm-rev-alerts{margin:0;padding-left:18px;font-size:13px;color:var(--warn)}
 .rm-vsl-aviso{margin:8px 0 0;font-size:13.5px;color:var(--mute)}
+/* Revisão trecho a trecho (um por vez) */
+.rm-steps .rm-rev[hidden]{display:none!important}
+.rm-step-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.rm-step-count{font-size:13px;color:var(--mute)}
+.rm-step-count b{color:var(--ink)}
+.rm-step-dots{display:flex;gap:5px;flex-wrap:wrap;max-width:60%}
+.rm-step-dots i{width:8px;height:8px;border-radius:50%;background:var(--line-2);transition:background .15s,transform .15s}
+.rm-step-dots i.ok{background:var(--ok)}
+.rm-step-dots i.on{background:var(--acc);transform:scale(1.35)}
+.rm-step-nav{display:flex;justify-content:space-between;gap:8px}
+.rm-step-nav .btn:disabled{opacity:.4;cursor:default}
+.rm-rev-new{color:var(--mute)}
+.rm-rev-new span{font-weight:600;color:var(--faint);margin-right:4px}
+.rm-rev-hint{font-size:12px;color:var(--acc);background:var(--acc-soft);border-radius:999px;padding:2px 8px}
+.rm-rev-samples{display:flex;flex-wrap:wrap;gap:8px 16px;padding-top:6px;border-top:1px dashed var(--line)}
+.rm-rev-sample{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mute)}
+.rm-rev-sample audio{width:200px;height:30px}

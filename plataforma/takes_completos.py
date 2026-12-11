@@ -37,7 +37,7 @@ def schedule(out,state,seed=None,job=None,preserve=False):
     old_segments=state.get('segments',[]) if preserve else [];pending={i['mention'] for i in state.get('issues',[])};kept={}
     for segment in old_segments:
         if segment['mention'] not in pending:kept.setdefault(segment['mention'],[]).append(segment)
-    rng=random.Random(seed if seed is not None else uuid.uuid4().hex);rank={a['id']:rng.random() for a in state['assets']};usage={};screen={};last=None;segments=[];issues=[]
+    rng=random.Random(seed if seed is not None else uuid.uuid4().hex);rank={a['id']:rng.random() for a in state['assets']};usage={};screen={};last=None;segments=[];issues=[];notes=[]
     for index,(start,end,row) in enumerate(intervals):
         if V.manual_authorized(state,row):continue
         bound=intervals[index+1][0] if index+1<len(intervals) else total
@@ -53,66 +53,144 @@ def schedule(out,state,seed=None,job=None,preserve=False):
         next_asset=next_fixed[0]['asset'] if next_fixed else None
         authorized=V.random_authorized(state,row)
         chosen_kit=row.get('kit');fallback=False
-        choices=[a for a in state['assets'] if a['kind']=='video' and a.get('kit')==row.get('kit')]
         old_product=row.get('produto_antigo')
         # Produto antigo na imagem: nunca presume quantidade pelo kit padrão.
         random_product=authorized or row.get('kit') is None and (old_product or not state.get('kit_sem_quantidade'))
+        # Ordem de tentativa: a primeira lista com vídeos que cobrem a janela sem repetir em sequência vence.
+        # Nada para o processo: faltando o kit, entram takes sem quantidade (UGC, esteira, estoque), variando.
         if authorized:
-            choices=[a for a in state['assets'] if a['kind']=='video' and a.get('uso')=='produto']
+            options=[('produto',product_videos(state))]
+        elif row.get('kit') is None and state.get('kit_sem_quantidade') and not old_product:
+            chosen_kit=state['kit_sem_quantidade'];fallback=True
+            options=[('kit',[a for a in videos(state) if a.get('kit')==chosen_kit]),('ugc',ugc_videos(state)),('generico',generic_videos(state))]
+        elif old_product:
+            options=[('produto',product_videos(state)),('ugc',ugc_videos(state)),('generico',generic_videos(state))]
         elif row.get('kit') is None:
-            if state.get('kit_sem_quantidade') and not old_product:
-                chosen_kit=state['kit_sem_quantidade'];choices=[a for a in state['assets'] if a['kind']=='video' and a.get('kit')==chosen_kit];fallback=True
-            else:
-                choices=[a for a in state['assets'] if a['kind']=='video' and a.get('uso')=='produto']
-                if not choices:
-                    issues.append({'mention':row['id'],'code':'generico','inicio_ms':row['start'],'fim_ms':row['end'],'error':'Falta vídeo classificado como Produto. O sorteio aceita takes de produto de qualquer kit; apoio e depoimentos não entram automaticamente.'});continue
-        if not choices:
-            issues.append({'mention':row['id'],'code':'kit','kit':chosen_kit,'inicio_ms':row['start'],'fim_ms':row['end'],'error':f'Não há vídeo disponível para o kit {chosen_kit}. Associe os materiais ao kit correto.'});continue
+            # Fala sem quantidade: UGC da pasta, variando; sem UGC, produto de qualquer kit; depois apoio.
+            options=[('ugc',ugc_videos(state)),('produto',product_videos(state)),('generico',generic_videos(state))]
+        else:
+            options=[('kit',[a for a in videos(state) if a.get('kit')==row.get('kit')]),('generico',generic_videos(state))]
+        primary=options[0][0]  # o que a fala pedia; se faltar, o substituto fica anotado
+        options=[(name,items) for name,items in options if items]
+        if not options:
+            issues.append({'mention':row['id'],'code':'kit' if row.get('kit') is not None else 'generico','kit':chosen_kit,'inicio_ms':row['start'],'fim_ms':row['end'],
+                           'error':f'Não há vídeo para o kit {chosen_kit} nem takes sem quantidade (UGC, esteira ou estoque) na pasta.' if row.get('kit') is not None else
+                           'A pasta não tem takes UGC, de produto ou de apoio para cobrir este trecho.'});continue
         original_start,original_end=start,end
-        if state.get('modo_takes')=='inteiro' and state.get('ajustar_janela'):
-            shortest=min(max(1,round(a['duration']*fps)) for a in choices)
-            length=math.ceil((end-start)/shortest)*shortest
-            previous_end=segments[-1]['end_frame'] if segments else first_frame
-            proposed=max(first_frame,previous_end,end-length)
-            if proposed<=start and proposed+length<=bound:
-                start,end=proposed,proposed+length
-            review.append({'mention':row['id'],'kit':chosen_kit,'inicio_original_frame':original_start,
-                           'fim_original_frame':original_end,'inicio_frame':start,'fim_frame':end,
-                           'janelas':len(row.get('intervalos_originais',[row['id']]))})
-        lengths={a['id']:max(1,round(a['duration']*fps)) for a in choices};assets={a['id']:a for a in choices};failed=set();local={};steps=0
-        def solve(remaining,previous,depth=0):
-            nonlocal steps
-            steps+=1
-            if job and job.cancel:raise V.M.Cancelled()
-            if remaining==0:return []
-            if steps>6000 or depth>150:return None
-            key=(remaining,previous)
-            if key in failed:return None
-            used=(end-start)-remaining
-            eligible=[aid for aid in assets if aid!=previous and (lengths[aid]<=remaining or state.get('ajustar_janela') and start+used+lengths[aid]<=bound)]
-            eligible.sort(key=lambda aid:(usage.get(aid,0)+local.get(aid,0),screen.get(aid,0)+local.get(aid,0)*lengths[aid],rank[aid]))
-            for aid in eligible:
-                length=lengths[aid]
-                if length>=remaining:
-                    if aid==next_asset:continue
-                    return [aid]
-                local[aid]=local.get(aid,0)+1;tail=solve(remaining-length,aid,depth+1);local[aid]-=1
-                if tail is not None:return [aid]+tail
-            failed.add(key);return None
-        if state.get('modo_takes')=='encaixar':
-            picks=[];remaining=end-start;previous=last;temp_usage=dict(usage)
-            while remaining>0:
-                if job and job.cancel:raise V.M.Cancelled()
-                eligible=[aid for aid in assets if aid!=previous and not (lengths[aid]>=remaining and aid==next_asset)]
-                if not eligible:picks=None;break
-                eligible.sort(key=lambda aid:(temp_usage.get(aid,0),screen.get(aid,0),rank[aid]));pick=eligible[0];picks.append(pick);temp_usage[pick]=temp_usage.get(pick,0)+1;remaining-=min(remaining,lengths[pick]);previous=pick
-        else:picks=solve(end-start,last)
+        picks=None;used_pool=None;pool=[]
+        for name,items in options:
+            pool=pool+[a for a in items if a['id'] not in {b['id'] for b in pool}]
+            start,end=original_start,original_end
+            picks,choices,start,end,window=_attempt(state,pool,start,end,bound,first_frame,segments,fps,last,next_asset,usage,screen,rank,job)
+            if picks is not None:used_pool=name;break
         if picks is None:
             issues.append({'mention':row['id'],'code':'variedade' if state.get('modo_takes')=='encaixar' else 'duracao','inicio_ms':row['start'],'fim_ms':row['end'],'error':'Não há combinação de vídeos completos para esta janela sem repetir em sequência. Escolha vídeos compatíveis, ajuste os tempos ou ative “Permitir estender a janela visual”. Nenhum vídeo foi cortado ou congelado.'});continue
+        if window:review.append(dict(window,mention=row['id'],kit=chosen_kit,janelas=len(row.get('intervalos_originais',[row['id']]))))
+        if used_pool!=primary and not authorized:
+            notes.append({'mention':row['id'],'kit_detectado':row.get('kit'),'substituto':used_pool,'motivo':FALLBACK_REASON[used_pool]})
+        generic_fill=used_pool in ('ugc','generico') or used_pool=='produto' and row.get('kit') is None
+        assets={a['id']:a for a in choices};lengths={a['id']:max(1,round(a['duration']*fps)) for a in choices}
         cursor=start
         for aid in picks:
-            asset=assets[aid];length=min(lengths[aid],end-cursor) if state.get('modo_takes')=='encaixar' else lengths[aid];segments.append({'mention':row['id'],'asset':aid,'kit':asset.get('kit') if random_product else chosen_kit,'sorteio_produto':random_product,'aleatorio_autorizado':authorized,'kit_detectado':row.get('kit'),'kit_padrao_aplicado':fallback,'start_frame':cursor,'end_frame':cursor+length,'timeline_final':True,'timeline_fechada':state.get('modo_takes')=='inteiro','take_completo':length==lengths[aid]});usage[aid]=usage.get(aid,0)+1;screen[aid]=screen.get(aid,0)+length;cursor+=length;last=aid
-    state.update(segments=segments,issues=issues,revisao_intervalos=review,fallbacks=[{'mention':r['id'],'kit_detectado':r.get('kit'),'motivo':'Potes aleatórios autorizados pelo usuário; conferir quantidade visual.'} for r in rows if V.random_authorized(state,r)],prepared=None,fps=fps,timeline_final=True,timeline_fechada=state.get('modo_takes')=='inteiro',coverage_mentions=[r for r in rows if r.get('fala')]);V.write(out,state);return state
+            asset=assets[aid];length=min(lengths[aid],end-cursor) if state.get('modo_takes')=='encaixar' else lengths[aid];segments.append({'mention':row['id'],'asset':aid,'kit':asset.get('kit') if (random_product or generic_fill) else chosen_kit,'sorteio_produto':random_product or generic_fill,'aleatorio_autorizado':authorized,'kit_detectado':row.get('kit'),'kit_padrao_aplicado':fallback,'substituto':used_pool if used_pool!=primary else None,'start_frame':cursor,'end_frame':cursor+length,'timeline_final':True,'timeline_fechada':state.get('modo_takes')=='inteiro','take_completo':length==lengths[aid]});usage[aid]=usage.get(aid,0)+1;screen[aid]=screen.get(aid,0)+length;cursor+=length;last=aid
+    state.update(segments=segments,issues=issues,revisao_intervalos=review,fallbacks=notes+[{'mention':r['id'],'kit_detectado':r.get('kit'),'motivo':'Potes aleatórios autorizados pelo usuário; conferir quantidade visual.'} for r in rows if V.random_authorized(state,r)],prepared=None,fps=fps,timeline_final=True,timeline_fechada=state.get('modo_takes')=='inteiro',coverage_mentions=[r for r in rows if r.get('fala')]);V.write(out,state);return state
+
+
+FALLBACK_REASON = {
+    'ugc': 'Sem take para esta fala: coberta com takes UGC da pasta, sem quantidade.',
+    'produto': 'Sem take UGC: coberta com takes de produto de outra quantidade.',
+    'generico': 'Sem take da quantidade falada: coberta com takes sem quantidade (UGC, esteira ou estoque).',
+    'kit': '',
+}
+
+
+def videos(state):
+    return [a for a in state['assets'] if a['kind'] == 'video']
+
+
+def product_videos(state):
+    return [a for a in videos(state) if a.get('uso') == 'produto']
+
+
+def ugc_videos(state):
+    """UGC sem quantidade no nome (ex.: "UGC 01 - V", "MAE UGC 03")."""
+    return [a for a in videos(state) if a.get('categoria') == 'ugc' and a.get('kit') is None]
+
+
+def generic_videos(state):
+    """Takes sem quantidade: UGC, esteira, estoque e produto genérico. Seta (gráfico) não cobre fala."""
+    return [a for a in videos(state) if a.get('kit') is None and a.get('categoria') in ('ugc', 'esteira', 'estoque', 'produto')]
+
+
+def _attempt(state, choices, start, end, bound, first_frame, segments, fps, last, next_asset, usage, screen, rank, job):
+    """Tenta cobrir a janela com estes vídeos; devolve (picks ou None, choices, início, fim, ajuste de janela)."""
+    from . import visuais as V
+    window = None
+    original_start, original_end = start, end
+    if state.get('modo_takes') == 'inteiro' and state.get('ajustar_janela'):
+        shortest = min(max(1, round(a['duration'] * fps)) for a in choices)
+        length = math.ceil((end - start) / shortest) * shortest
+        previous_end = segments[-1]['end_frame'] if segments else first_frame
+        proposed = max(first_frame, previous_end, end - length)
+        if proposed <= start and proposed + length <= bound:
+            start, end = proposed, proposed + length
+        window = {'inicio_original_frame': original_start, 'fim_original_frame': original_end, 'inicio_frame': start, 'fim_frame': end}
+    lengths = {a['id']: max(1, round(a['duration'] * fps)) for a in choices}
+    assets = {a['id']: a for a in choices}
+    failed = set()
+    local = {}
+    steps = 0
+
+    def solve(remaining, previous, depth=0):
+        nonlocal steps
+        steps += 1
+        if job and job.cancel:
+            raise V.M.Cancelled()
+        if remaining == 0:
+            return []
+        if steps > 6000 or depth > 150:
+            return None
+        key = (remaining, previous)
+        if key in failed:
+            return None
+        used = (end - start) - remaining
+        eligible = [aid for aid in assets if aid != previous and (lengths[aid] <= remaining or state.get('ajustar_janela') and start + used + lengths[aid] <= bound)]
+        eligible.sort(key=lambda aid: (usage.get(aid, 0) + local.get(aid, 0), screen.get(aid, 0) + local.get(aid, 0) * lengths[aid], rank[aid]))
+        for aid in eligible:
+            length = lengths[aid]
+            if length >= remaining:
+                if aid == next_asset:
+                    continue
+                return [aid]
+            local[aid] = local.get(aid, 0) + 1
+            tail = solve(remaining - length, aid, depth + 1)
+            local[aid] -= 1
+            if tail is not None:
+                return [aid] + tail
+        failed.add(key)
+        return None
+    if state.get('modo_takes') == 'encaixar':
+        picks = []
+        remaining = end - start
+        previous = last
+        temp_usage = dict(usage)
+        while remaining > 0:
+            if job and job.cancel:
+                raise V.M.Cancelled()
+            eligible = [aid for aid in assets if aid != previous and not (lengths[aid] >= remaining and aid == next_asset)]
+            if not eligible:
+                picks = None
+                break
+            eligible.sort(key=lambda aid: (temp_usage.get(aid, 0), screen.get(aid, 0), rank[aid]))
+            pick = eligible[0]
+            picks.append(pick)
+            temp_usage[pick] = temp_usage.get(pick, 0) + 1
+            remaining -= min(remaining, lengths[pick])
+            previous = pick
+    else:
+        picks = solve(end - start, last)
+    return picks, choices, start, end, window if picks is not None else None
+
 
 def prepare(job,out,state):
     from . import visuais as V

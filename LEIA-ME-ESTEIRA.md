@@ -72,14 +72,27 @@ Obs: manter a trilha original
    - troca de forma;
    - vozes padrão por speaker;
    - pasta de takes do produto.
-6. O modo automático encadeia identificação, adaptação e validação dos textos, geração de falas, takes, legenda e XML. Se encontrar algo que precisa de decisão, ele pausa na etapa certa e mostra a decisão no centro da tela da VSL:
-   - **menções com grafia parecida**: cada trecho com a palavra marcada, o áudio do trecho e duas opções, "É o produto · trocar" ou "Não é · manter";
-   - **voz de um speaker**: a amostra de quem fala e o campo do ID da voz, com "Usar nas próximas VSLs" (grava em Ajustes);
-   - **áudio com alerta**: a fala nova, o alerta e o áudio para ouvir e aprovar.
+6. O modo automático encadeia identificação, adaptação e validação dos textos, geração de falas, takes, legenda e XML. Se encontrar algo que precisa de decisão humana, ele pausa e mostra a decisão no centro da tela da VSL, **um trecho por vez**:
+   - **menções com grafia parecida**: o trecho com a palavra marcada, como fica se trocar, o áudio do trecho e duas opções, "É o produto · trocar" ou "Não é · manter";
+   - **quem fala** (speaker a confirmar): o trecho, o áudio, o palpite do app e um botão por speaker, com as amostras de cada um para comparar;
+   - **áudio com alerta**: a fala nova, o alerta, o áudio e as opções "Está certo" ou "É o speaker X". Escolher outro speaker descarta a fala e o app gera de novo com a voz certa;
+   - **voz de um speaker**: a amostra de quem fala e o campo do ID da voz, com "Usar nas próximas VSLs" (grava em Ajustes).
 
-   Um único botão, **Confirmar e continuar**, grava a decisão com as mesmas regras do estúdio e o app continua sozinho. As demais pendências (aparições visuais do produto antigo, legenda) abrem o estúdio direto na etapa. Ao voltar pelo link **← Voltar para a VSL**, o app continua sozinho; se ainda faltar algo, a mesma pendência volta a aparecer.
+   Na revisão trecho a trecho, o topo mostra "Trecho X de N", quantos já foram respondidos e um ponto por trecho. Escolher uma opção já leva ao próximo trecho sem resposta. **← Anterior** e **Próximo →** (ou as setas do teclado) permitem ir e voltar; as escolhas ficam guardadas mesmo quando a tela se atualiza. Um único botão, **Confirmar e continuar**, grava as decisões com as mesmas regras do estúdio e o app continua sozinho. Se faltar algum trecho, a tela vai até ele. As demais pendências (legenda) abrem o estúdio direto na etapa. Ao voltar pelo link **← Voltar para a VSL**, o app continua sozinho.
 
-A pasta de takes é procurada como uma subpasta da pasta raiz de takes com o nome do produto novo. Sem correspondência única, o projeto anda até os takes e pede só a pasta.
+### Takes sem gargalo
+
+A etapa de takes não para para perguntar:
+
+- **busca do produto antigo na imagem**: se o estúdio já tiver aberto uma busca, a esteira espera ela terminar. Toda aparição provável que a fala não cobre recebe um take e fica registrada como aprovação automática no relatório. Cobrir a mais só põe um take; deixar de cobrir mostraria o produto antigo;
+- **fala com quantidade** ("6 potes"): usa os takes do kit falado, sem repetir o mesmo take em sequência;
+- **fala sem quantidade** ou com nome de produto: usa os takes **UGC** da pasta, sorteados para variar. Sem UGC, usa takes de produto de qualquer quantidade;
+- **quantidade sem take na pasta** (por exemplo, a fala cita 6 potes e não há take de 6): usa takes sem quantidade (UGC, esteira ou estoque), variando, e anota a troca no relatório;
+- **nada na pasta que cubra o trecho**: o trecho vira um marcador "revisar no Premiere" no XML e no relatório, e a montagem segue.
+
+Seta (gráfico) nunca cobre uma fala. A troca de potes manual e o preenchimento aleatório autorizado continuam no estúdio para quem quiser ajustar.
+
+A pasta de takes é procurada como uma subpasta da pasta raiz de takes com o nome do produto novo. Produto ainda sem pasta própria usa a pasta de UGC/genéricos da raiz (`UGC`, `Takes UGC`, `Genéricos`, `Geral`, `Apoio` ou `Depoimentos`), se houver uma só. Sem correspondência única, o projeto anda até os takes e pede só a pasta.
 
 ## Tela da VSL
 

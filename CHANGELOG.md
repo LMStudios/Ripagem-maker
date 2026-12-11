@@ -1,5 +1,12 @@
 # Notas de versão
 
+## 3.17.2
+
+- Revisão humana trecho a trecho na tela da VSL: menções duvidosas, quem fala e áudios com alerta aparecem um trecho por vez, com Anterior / Próximo e setas do teclado. Escolher uma opção já leva ao próximo trecho.
+- Novo: confirmar o speaker ("Há speaker a confirmar") e dizer que um áudio é de outro speaker direto na tela da VSL. A fala é gerada de novo com a voz certa.
+- Takes sem gargalo, num clique ou sozinho: fala sem quantidade usa takes UGC sorteados; quantidade sem take na pasta usa takes sem quantidade (UGC, esteira, estoque); aparições do produto antigo na imagem são cobertas automaticamente; sem nenhum material, o trecho vira marcador para o Premiere e a montagem segue.
+- Produto sem pasta própria de takes usa a pasta de UGC/genéricos da raiz.
+
 ## 3.17.1
 
 - Demanda que chega pela pasta ou pelo endereço do squad começa sozinha, com a lista aberta: lê o produto novo, baixa a VSL do link da task e transcreve. O que já estava na pasta na primeira leitura espera um clique.

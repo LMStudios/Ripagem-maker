@@ -1,5 +1,6 @@
 """Fluxo opt-in por projeto. Reusa o motor manual e deixa pendências recuperáveis."""
 import json
+import time
 import re
 from pathlib import Path
 
@@ -259,13 +260,32 @@ def run(job, out):
         phase('takes', 'Procurando o produto antigo e preparando os takes')
         visual = DV.view(out)
         if not prices and visual.get('automatico') and visual.get('tem_video'):
+            # Busca visual aberta pelo estúdio: espera terminar em vez de pausar a esteira.
+            waited = 0
+            while visual.get('tarefa') and waited < 3600:
+                if job.cancel:
+                    raise M.Cancelled()
+                job.step = 'Aguardando a busca do produto antigo na imagem'
+                time.sleep(2)
+                waited += 2
+                visual = DV.view(out)
             if visual.get('tarefa'):
                 raise ValueError('A busca visual está em andamento. Retome quando ela terminar.')
             if not visual.get('analise') or visual.get('desatualizado'):
                 DV.analyze_job(job, out)
                 visual = DV.view(out)
-            if any(r['status'] == 'sugerido' and not r['coberto_pela_fala'] for r in visual['intervalos']):
-                raise ValueError('Há possíveis aparições do produto antigo. Confira as sugestões em Takes.')
+            # Takes sem gargalo: toda aparição provável do produto antigo é coberta. Cobrir a mais só põe um take;
+            # deixar de cobrir mostraria o produto antigo. Ficam marcadas como automáticas no relatório.
+            suggested = [r for r in visual['intervalos'] if r['status'] == 'sugerido' and not r['coberto_pela_fala']]
+            if suggested:
+                DV.review(out, {'itens': [{'id': r['id'], 'status': 'aprovado'} for r in suggested]})
+                with T.LOCK:
+                    detection = DV.load(out)
+                    chosen = {r['id'] for r in suggested}
+                    for item in detection.get('intervalos', []):
+                        if item['id'] in chosen:
+                            item['aprovacao_automatica'] = True
+                    DV.write(out, detection)
         visual_plan = VIS.load(out)
         if not visual_plan.get('sem_takes'):
             if not (visual_plan.get('root') or config['pasta']):

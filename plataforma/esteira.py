@@ -616,7 +616,17 @@ def find_takes(demand, prefs=None):
         return ''
     exact = [f for f in matches if re.sub(r'[^a-z0-9]', '', _norm(f.name)) == target]
     chosen = exact if exact else matches
-    return str(chosen[0].resolve()) if len(chosen) == 1 else ''
+    if len(chosen) == 1:
+        return str(chosen[0].resolve())
+    if chosen:
+        return ''
+    # Produto sem pasta própria (ainda sem takes gravados): usa a pasta de UGC/genéricos da raiz, se houver uma só.
+    try:
+        generic = [f for f in Path(root).iterdir() if f.is_dir() and re.fullmatch(r'(?:takes? )?(?:ugc|genericos?|gerais?|geral|apoio|depoimentos?)',
+                                                                                     _norm(f.name).replace('_', ' ').strip())]
+    except OSError:
+        return ''
+    return str(generic[0].resolve()) if len(generic) == 1 else ''
 
 
 # ------------------------------------------------------------------ iniciar ou retomar
@@ -1085,6 +1095,19 @@ def review_for(out, message):
                 'itens': [{'id': r['id'], 'inicio_ms': r['inicio_ms'], 'fim_ms': r['fim_ms'], 'original': r['original'],
                            'novo': r.get('novo', ''), 'mencoes': [str(m) for m in r['mencoes_revisar']][:6],
                            'audio': r.get('original_audio') or ''} for r in rows[:40]]}
+    speakers_all = [sp for sp in plan.get('speakers') or [] if sp != 'A_CONFIRMAR']
+    samples = plan.get('samples') or {}
+    speaker_list = [{'speaker': sp, 'amostra': (samples.get(sp) or {}).get('arquivo', '')} for sp in speakers_all]
+    if 'speaker a confirmar' in message.lower():
+        rows = [r for r in plan['itens'] if r.get('aprovado') and (r.get('speaker') == 'A_CONFIRMAR' or r.get('speaker_pendente'))]
+        if not rows or not speakers_all:
+            return None
+        count = len(rows)
+        return {'tipo': 'speakers', 'titulo': f'Confirme quem fala em {count} trecho{"s" if count > 1 else ""}.', 'fonte': source,
+                'speakers': speaker_list,
+                'itens': [{'id': r['id'], 'inicio_ms': r['inicio_ms'], 'fim_ms': r['fim_ms'], 'original': r['original'],
+                           'sugestao': r['speaker'] if r.get('speaker') in speakers_all else '', 'aviso': r.get('speaker_aviso') or '',
+                           'audio': r.get('original_audio') or ''} for r in rows[:60]]}
     match = re.match(r'Defina a voz para speaker (.+?) em ', message)
     if match:
         speakers = [x.strip() for x in match[1].split(',') if x.strip()]
@@ -1095,7 +1118,9 @@ def review_for(out, message):
                 and not r['audio'].get('aprovado') and (r['audio'].get('analise') or {}).get('alertas')]
         if not rows:
             return None
-        return {'tipo': 'audios', 'titulo': f'Ouça {len(rows)} fala{"s" if len(rows) > 1 else ""} nova{"s" if len(rows) > 1 else ""} que a conferência marcou.', 'itens': [{'id': r['id'], 'novo': r['novo'], 'audio': r['audio']['fit'], 'hash': r['audio'].get('texto_hash', ''),
+        return {'tipo': 'audios', 'titulo': f'Ouça {len(rows)} fala{"s" if len(rows) > 1 else ""} nova{"s" if len(rows) > 1 else ""} que a conferência marcou.',
+                'speakers': speaker_list, 'itens': [{'id': r['id'], 'novo': r['novo'], 'audio': r['audio']['fit'], 'hash': r['audio'].get('texto_hash', ''),
+                                             'speaker': r.get('speaker', ''), 'inicio_ms': r['inicio_ms'], 'original': r['original'],
                                              'alertas': [str(a.get('texto') or a.get('tipo') or '') if isinstance(a, dict) else str(a)
                                                          for a in r['audio']['analise']['alertas']][:4]} for r in rows[:20]]}
     return None
@@ -1125,11 +1150,18 @@ def apply_review(out, action, body):
         if body.get('padrao') is True:
             preferences({'vozes': dict(preferences()['vozes'], **voices)})
     elif action == 'audios':
-        approve = body.get('aprovar')
-        if not isinstance(approve, dict) or not approve:
-            raise ValueError('Ouça e aprove os áudios marcados.')
+        approve = body.get('aprovar') or {}
+        moves = body.get('speaker') or {}
+        if not isinstance(approve, dict) or not isinstance(moves, dict) or not (approve or moves):
+            raise ValueError('Ouça cada fala e diga se está certa ou se é outro speaker.')
         for rid, expected in approve.items():
             T.approve_audio(out, rid, str(expected))
+        _assign_speakers(out, moves)
+    elif action == 'speakers':
+        chosen = body.get('speakers')
+        if not isinstance(chosen, dict) or not chosen:
+            raise ValueError('Escolha quem fala em cada trecho.')
+        _assign_speakers(out, chosen)
     else:
         raise ValueError('Ação inválida.')
     try:
@@ -1138,7 +1170,20 @@ def apply_review(out, action, body):
         pass
 
 
-REVIEWS = {'mencoes', 'vozes', 'audios'}
+def _assign_speakers(out, chosen):
+    """Confirma quem fala; trocar o speaker descarta o áudio daquela fala e o modo automático gera de novo."""
+    from . import editorial as ED, trocas as T
+    speakers = [sp for sp in T.load(out).get('speakers') or [] if sp != 'A_CONFIRMAR']
+    groups = {}
+    for rid, speaker in chosen.items():
+        if speaker not in speakers:
+            raise ValueError('Escolha um dos speakers desta VSL.')
+        groups.setdefault(speaker, []).append(rid)
+    for speaker, ids in groups.items():
+        ED.assign(out, {'speaker': speaker, 'ids': ids})
+
+
+REVIEWS = {'mencoes', 'vozes', 'audios', 'speakers'}
 
 
 def _public(state):

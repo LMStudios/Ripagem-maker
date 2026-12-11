@@ -19,7 +19,7 @@ def _body(handler, limit=64_000):
 
 
 # Ações que podem criar um projeto novo: o perfil da equipe é conferido online, como no envio manual.
-STARTS = {'abrir', 'autorizar', 'dados', 'reiniciar', 'video_local', 'mencoes', 'vozes', 'audios'}
+STARTS = {'abrir', 'autorizar', 'dados', 'reiniciar', 'video_local', 'mencoes', 'vozes', 'audios', 'speakers'}
 
 
 def _fresh_profile(handler):

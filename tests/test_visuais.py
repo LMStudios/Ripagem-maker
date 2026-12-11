@@ -214,6 +214,17 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(len(V.load(self.out)['assets']),1)
         job=self.job();job.cancel=True
         with self.assertRaises(M.Cancelled):V.automatic(job,self.out,str(self.assets))
+    def test_automatic_after_audio_review_marks_missing_material_instead_of_stopping(self):
+        # Depois da conferência dos áudios, faltar material vira marcador no XML: um clique não para a esteira.
+        folder=self.out/'Unsorted';folder.mkdir();shutil.copy(self.assets/'kit_1_red.mp4',folder/'take.mp4')
+        from plataforma import workflow as W
+        with patch.object(W,'state',return_value={'takes_liberados':True,'pendencias':[]}),patch.object(W,'require_takes'):
+            V.automatic(self.job(),self.out,str(folder))
+        s=V.load(self.out)
+        self.assertFalse(s['issues']);self.assertTrue(s['manual_markers'])
+        self.assertEqual(s['marcados_automaticamente'],[m['id'] for m in s['manual_markers']])
+        self.assertTrue(all('Premiere' in m['text'] for m in s['manual_markers']))
+        self.assertTrue(s['prepared']);self.assertTrue(s['incluir']);self.assertEqual(V.valid_prepared(self.out),[])
     def test_single_take_replacement_preserves_other_segments(self):
         extra=self.assets/'kit_1_orange.mp4'
         subprocess.run([M.FFMPEG,'-y','-v','error','-f','lavfi','-i','color=orange:s=90x160:r=25:d=2','-an','-c:v','libx264',str(extra)],check=True)
