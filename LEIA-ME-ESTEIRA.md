@@ -14,15 +14,33 @@ O menu principal tem três seções.
 
 Projetos, Microlead’s, Nomenclatura, Experiência Studio e Equipe continuam existindo, mas fora da navegação principal. A paleta de busca (Ctrl/⌘ K) foi removida porque era um segundo modo de navegação.
 
+## Tela inicial: Hoje
+
+A tela inicial responde só "o que eu faço hoje?". O topo mostra a data, quantas VSLs precisam do editor e uma linha por VSL do dia, com o prazo ("Entrega hoje", "Atrasada · era ontem"), o produto, uma frase do que fazer e **um** botão:
+
+| Situação | Frase | Botão |
+|---|---|---|
+| Nova | Clique em Começar. O app baixa a VSL e faz o resto sozinho. | **Começar** |
+| Precisa de você / para revisar | O que falta, dito pelo app | **Resolver** |
+| Com erro | O motivo | **Ver o problema** |
+| Processando | Nada para você agora, com o andamento | nenhum |
+| Pronta hoje | Abra para baixar o XML e a legenda | **Ver entrega** |
+
+Entram em "Hoje": o que precisa do editor, o que entrega hoje ou está atrasado, o que está em processamento, a demanda colada ou recebida hoje sem prazo e o que ficou pronto com entrega hoje. A ordem é: o que espera o editor, o que começa com um clique, o que o app está fazendo e, por último, o que está pronto. Sem nada para hoje, a tela sugere a próxima entrega para adiantar.
+
+O restante, com a busca, fica recolhido em **Todas as demandas**. Colar uma task continua em **+ Colar demanda**.
+
+O prazo é lido de `Prazo`, `Entrega`, `Data de entrega`, `Data limite`, `Vencimento` ou `Due date`, nos formatos `12/12`, `12/12/2026`, `2026-12-12`, `12 de dezembro`, `hoje` e `amanhã`.
+
 ## Como uma demanda chega
 
-1. **Colada**: em VSL / Demandas, use **Nova demanda** e cole a task do squad. Ela começa na hora.
+1. **Colada**: em VSL / Demandas, use **+ Colar demanda** e cole a task do squad. Ela começa na hora.
 2. **Pasta compartilhada**: em Ajustes → Automação, indique a pasta onde o squad deixa as tasks em `.txt`, `.md` ou `.json`. Cada arquivo vira uma demanda. Se o editor corrigir um campo, a correção vale mesmo que o arquivo mude.
 3. **Endereço JSON (opcional)**: uma URL que devolve uma lista de tasks, ou `{"demandas": [...]}`.
 
 Com a lista de VSL / Demandas aberta, toda task que **chega** pela pasta ou pelo endereço começa sozinha, sem clique: o app lê o produto novo, baixa a VSL do link e transcreve. Para não gastar créditos de uma vez:
 
-- o que já estava na pasta (ou no endereço) na primeira leitura é histórico, fica em **Novas** e só começa com um clique;
+- o que já estava na pasta (ou no endereço) na primeira leitura é histórico e só começa com um clique, exceto o que entrega entre ontem e amanhã, que começa sozinho (o prazo mais próximo primeiro);
 - inicia uma demanda nova por vez, e só quando há menos de três baixando ou transcrevendo;
 - o início automático usa a sessão da equipe, como o clique do editor; sem sessão ativa, a demanda espera;
 - com "Começar a processar assim que a demanda for aberta" desligado em Ajustes, nada começa sozinho.

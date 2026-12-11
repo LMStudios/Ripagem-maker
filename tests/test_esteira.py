@@ -43,6 +43,15 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(d['titulo'], 'VSL 12 - Emagrecimento lead nova')
         self.assertEqual(d['video_local'], '')
 
+    def test_deadline_formats(self):
+        from datetime import date
+        today = date(2026, 12, 11)
+        cases = {'12/12/2026': 1, '11/12': 0, 'hoje': 0, 'Amanhã 18h': 1, '2026-12-10T18:00:00Z': -1, '10/12 às 18h': -1,
+                 '15 de dezembro': 4, '05/01': 25, '': None, 'sem prazo': None, '31/02': None}
+        for text, days in cases.items():
+            self.assertEqual(E.deadline_days(text, today), days, text)
+        self.assertEqual(E.parse_task('VSL X\nProduto novo: A\nData de entrega: 11/12')['prazo'], '11/12')
+
     def test_plain_product_is_the_new_product_and_missing_stays_empty(self):
         d = E.parse_task('Produto: Hemoprime\nVSL: https://example.com/v.mp4')
         self.assertEqual(d['produto_novo'], 'Hemoprime')
@@ -263,6 +272,22 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.started[0][3]['novo'], 'Nova')
         E.preferences({'iniciar_automaticamente': False})
         self.assertEqual(E.auto_candidates(), [])
+
+    def test_old_task_due_today_starts_alone_and_shows_in_today(self):
+        video = self.root / 'v.mp4'
+        make_video(video)
+        inbox = self.root / 'inbox'
+        inbox.mkdir()
+        (inbox / 'antiga.txt').write_text(f'VSL antiga\nProduto novo: Velha\nArquivo: {video}\nPrazo: 01/01/2020', encoding='utf-8')
+        (inbox / 'hoje.txt').write_text(f'VSL de hoje\nProduto novo: Hoje\nArquivo: {video}\nEntrega: hoje', encoding='utf-8')
+        E.preferences({'pasta_demandas': str(inbox), 'autoriza_consumo': True})
+        E.sync_sources(force=True)
+        waiting = E.auto_candidates()
+        self.assertEqual([E.load()[d]['titulo'] for d in waiting], ['VSL de hoje'], 'histórico espera; a entrega do dia começa')
+        cards = {c['titulo']: c for c in E.board()['itens']}
+        self.assertEqual(cards['VSL de hoje']['prazo_dias'], 0)
+        self.assertLess(cards['VSL antiga']['prazo_dias'], 0)
+        self.assertFalse(cards['VSL antiga']['recebida_hoje'], 'primeira leitura da pasta não é "recebida hoje"')
 
     def test_review_on_vsl_screen_uses_studio_rules_and_resumes(self):
         out = self.root / 'projeto'

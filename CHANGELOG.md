@@ -1,5 +1,14 @@
 # Notas de versão
 
+## 3.17.3
+
+- A tela inicial mostra o trabalho do dia: "Hoje" no topo, com uma linha por VSL, uma frase do que fazer e um único botão (**Começar**, **Resolver**, **Ver o problema** ou **Ver entrega**). Quando o app está trabalhando, a linha diz "Nada para você agora" e mostra o andamento.
+- Entram em "Hoje": o que precisa do editor, o que entrega hoje ou está atrasado, o que o app está processando, a demanda colada ou recebida hoje sem prazo e o que ficou pronto para entregar hoje. Sem nada para hoje, a tela sugere a próxima entrega.
+- Prazo em destaque: "Entrega hoje", "Entrega amanhã", "Atrasada · era ontem", "Entrega Seg 14/12".
+- O resto das demandas e a busca ficam em **Todas as demandas**, recolhido. "Nova demanda" virou o botão discreto **+ Colar demanda**.
+- Prazo lido em mais formatos: `12/12`, `12/12/2026`, `2026-12-12`, `12 de dezembro`, `hoje`, `amanhã`, e com os rótulos `Entrega`, `Data de entrega`, `Data limite`, `Vencimento` e `Due date`. Data sem ano que já passou há mais de 60 dias é lida como do ano seguinte.
+- Demanda que já estava na pasta na primeira leitura, mas entrega entre ontem e amanhã, começa sozinha como as que chegam depois. A de prazo mais próximo começa primeiro.
+
 ## 3.17.2
 
 - Revisão humana trecho a trecho na tela da VSL: menções duvidosas, quem fala e áudios com alerta aparecem um trecho por vez, com Anterior / Próximo e setas do teclado. Escolher uma opção já leva ao próximo trecho.

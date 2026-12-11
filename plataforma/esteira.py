@@ -18,7 +18,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import armazenamento as STORAGE
@@ -205,7 +205,7 @@ LABELS = [
     (r'squad|time|equipe', 'squad'),
     (r'id|demanda|task|tarefa|ticket|card|codigo', 'demanda'),
     (r'titulo|nome da vsl|vsl', 'titulo'),
-    (r'prazo|deadline|data de entrega|entrega ate|entregar ate', 'prazo'),
+    (r'prazo|deadline|due(?: date)?|data (?:de entrega|limite|final)|entrega(?: ate| para)?|entregar(?: ate)?|vencimento|para quando', 'prazo'),
     (r'ofertas?|precos?|kits?|valores', 'oferta'),
     (r'modo de uso|forma(?: de uso)?|troca de forma', 'modo_uso'),
     (r'instrucoes|instrucao|observacoes|observacao|obs|notas?|briefing', 'instrucoes'),
@@ -514,9 +514,17 @@ def auto_candidates():
             continue
         if status in ('baixando', 'preparando', 'transcrevendo'):
             running += 1
-        elif status == 'nova' and demand.get('auto') and not demand.get('bloqueio'):
+        elif status == 'nova' and not demand.get('bloqueio') and (demand.get('auto') or _due_soon(demand)):
             waiting.append(did)
+    # A entrega mais próxima começa primeiro.
+    waiting.sort(key=lambda did: _deadline_key(demands[did].get('prazo')))
     return waiting[:max(0, min(AUTO_STARTS_PER_SYNC, MAX_RUNNING_STARTS - running))]
+
+
+def _due_soon(demand):
+    """Prazo entre ontem e amanhã: mesmo vinda da primeira leitura da pasta, não é histórico, é o trabalho do dia."""
+    days = deadline_days(demand.get('prazo'))
+    return days is not None and -1 <= days <= 1
 
 
 def auto_start(ids, profile=None):
@@ -1216,6 +1224,16 @@ def board():
                                        'demanda': meta.get('demanda_codigo', ''), 'squad': meta.get('squad', ''), 'prazo': '',
                                        'atualizado': datetime.fromtimestamp(project['atualizado']).isoformat(timespec='seconds'),
                                        'arquivada': bool(meta.get('arquivado')), 'em_uso': project['em_uso']})
+    today = date.today()
+    demands = load()
+    for card in cards:
+        found = deadline_date(card.get('prazo'), today)
+        card['prazo_data'] = found.isoformat() if found else ''
+        card['prazo_dias'] = None if found is None else (found - today).days
+        # Chegou hoje e não é histórico da primeira leitura da pasta: entra no "Hoje" mesmo sem prazo escrito.
+        demand = demands.get(card['id']) or {}
+        card['recebida_hoje'] = bool(demand) and str(demand.get('criado', ''))[:10] == today.isoformat() and (
+            demand.get('origem') == 'colada' or bool(demand.get('auto')))
     cards.sort(key=lambda c: (c.get('arquivada', False), PRIORITY.get(c['status'], 9), _deadline_key(c.get('prazo')),
                               -_timestamp(c.get('atualizado'))))
     return {'itens': cards, 'aviso': warning, 'fontes': {k: bool(preferences()[k]) for k in ('pasta_demandas', 'feed_url')}}
@@ -1228,13 +1246,61 @@ def _timestamp(value):
         return 0
 
 
+MONTHS = {'jan': 1, 'fev': 2, 'mar': 3, 'abr': 4, 'mai': 5, 'jun': 6, 'jul': 7, 'ago': 8, 'set': 9, 'out': 10, 'nov': 11, 'dez': 12,
+          'feb': 2, 'apr': 4, 'may': 5, 'aug': 8, 'sep': 9, 'oct': 10, 'dec': 12}
+
+
+def deadline_date(value, today=None):
+    """Data do prazo escrito na task: 12/12, 12/12/2026, 2026-12-12, 12 de dezembro, hoje, amanhã. Sem data clara: None."""
+    today = today or date.today()
+    text = _norm(value)
+    if not text:
+        return None
+    for word, delta in (('anteontem', -2), ('depois de amanha', 2), ('amanha', 1), ('ontem', -1), ('hoje', 0)):
+        if re.search(r'\b' + word + r'\b', text):
+            return today + timedelta(days=delta)
+    found = None
+    match = re.search(r'\b(\d{4})-(\d{1,2})-(\d{1,2})', text)
+    if match:
+        found = (int(match[3]), int(match[2]), int(match[1]))
+    else:
+        match = re.search(r'\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b', text)
+        if match:
+            found = (int(match[1]), int(match[2]), match[3] and int(match[3]))
+        else:
+            match = re.search(r'\b(\d{1,2})(?: de)? ([a-z]{3})[a-z]*\.?(?: de)?(?: (\d{4}))?', text)
+            if match and match[2] in MONTHS:
+                found = (int(match[1]), MONTHS[match[2]], match[3] and int(match[3]))
+    if not found:
+        return None
+    day, month, year = found
+    if year and year < 100:
+        year += 2000
+    try:
+        if year:
+            return date(year, month, day)
+        guess = date(today.year, month, day)
+    except ValueError:
+        return None
+    # Sem ano: "05/01" lido em dezembro é o janeiro que vem, não um prazo de onze meses atrás.
+    if (today - guess).days > 60:
+        try:
+            guess = date(today.year + 1, month, day)
+        except ValueError:
+            return None
+    return guess
+
+
+def deadline_days(value, today=None):
+    """Dias até o prazo: 0 é hoje, negativo é atrasado, None sem prazo."""
+    today = today or date.today()
+    found = deadline_date(value, today)
+    return None if found is None else (found - today).days
+
+
 def _deadline_key(value):
-    match = re.search(r'(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?', str(value or ''))
-    if not match:
-        return '9999'
-    day, month, year = int(match[1]), int(match[2]), match[3]
-    year = int(year) + (2000 if year and len(year) == 2 else 0) if year else datetime.now().year
-    return f'{year:04d}-{month:02d}-{day:02d}'
+    found = deadline_date(value)
+    return found.isoformat() if found else '9999'
 
 
 def detail(card_id):

@@ -78,7 +78,7 @@
  /* ---------------------------------------------------------------- lista */
  function card(item) {
   const meta = [item.produto_novo && `<span><b>${esc(item.produto_novo)}</b></span>`, item.demanda && `<span>${esc(item.demanda)}</span>`,
-   item.squad && `<span>${esc(item.squad)}</span>`, item.prazo && `<span>Prazo ${esc(item.prazo)}</span>`].filter(Boolean).join('');
+   item.squad && `<span>${esc(item.squad)}</span>`, item.prazo && `<span>${esc(whenOf(item).texto || 'Prazo ' + item.prazo)}</span>`].filter(Boolean).join('');
   const pending = ['pendencia', 'revisao', 'erro'].includes(item.status) && item.mensagem;
   return `<a class="rm-vsl-card" data-status="${esc(item.status)}" href="#/vsl?id=${encodeURIComponent(item.id)}" data-ajuda="${help('status', item.status)}">
    <div class="rm-vsl-card-top"><strong>${esc(item.titulo || item.demanda || 'VSL sem título')}</strong>${chipOf(item.status)}</div>
@@ -86,6 +86,75 @@
    ${pending ? `<p class="rm-vsl-pending">${esc(item.mensagem)}</p>` : RUNNING.has(item.status) ? `<p class="rm-vsl-step">${esc(item.mensagem || '')}</p>` : ''}
    <div class="rm-vsl-progress"><div class="bar"><i style="width:${item.progresso || 0}%"></i></div><span>${item.progresso || 0}%</span></div>
   </a>`;
+ }
+
+ /* ---------------------------------------------------------------- hoje
+    O topo da tela responde só "o que eu faço hoje?": uma linha por VSL, uma frase do que fazer e um botão. */
+ const WEEK = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+ function whenOf(item) {
+  const d = item.prazo_dias;
+  if (d === null || d === undefined || !item.prazo_data) return {texto: '', classe: ''};
+  if (d < 0) return {texto: d === -1 ? 'Atrasada · era ontem' : `Atrasada · ${-d} dias`, classe: 'late'};
+  if (d === 0) return {texto: 'Entrega hoje', classe: 'today'};
+  if (d === 1) return {texto: 'Entrega amanhã', classe: 'soon'};
+  const [y, m, dd] = item.prazo_data.split('-').map(Number);
+  return {texto: `Entrega ${WEEK[new Date(y, m - 1, dd).getDay()]} ${String(dd).padStart(2, '0')}/${String(m).padStart(2, '0')}`, classe: ''};
+ }
+ const NEEDS_YOU = new Set(['pendencia', 'revisao', 'erro']);
+ const isToday = i => !i.arquivada && (NEEDS_YOU.has(i.status) || RUNNING.has(i.status)
+  || (i.status === 'nova' && ((i.prazo_dias ?? 99) <= 0 || (i.prazo_dias == null && i.recebida_hoje)))
+  || (i.status === 'concluida' && i.prazo_dias === 0));
+ // Ordem do dia: o que espera você, depois o que começa com um clique, depois o que o app está fazendo; entregue por último.
+ const ORDER = {erro: 0, pendencia: 0, revisao: 0, nova: 1, transcrevendo: 2, baixando: 2, preparando: 2, processando: 2, concluida: 3};
+ const byDay = (a, b) => (ORDER[a.status] ?? 4) - (ORDER[b.status] ?? 4) || (a.prazo_dias ?? 99) - (b.prazo_dias ?? 99);
+ function todoOf(item) {
+  if (item.status === 'nova') return {texto: 'Clique em Começar. O app baixa a VSL e faz o resto sozinho.', botao: 'Começar', ajuda: HELP.action.abrir};
+  if (item.status === 'erro') return {texto: 'Parou com erro: ' + (item.mensagem || 'abra para ver o motivo.'), botao: 'Ver o problema', ajuda: HELP.status.erro};
+  if (NEEDS_YOU.has(item.status)) return {texto: item.mensagem || 'O app precisa de uma decisão sua para continuar.', botao: 'Resolver', ajuda: HELP.status[item.status]};
+  if (item.status === 'concluida') return {texto: 'Pronta. Abra para baixar o XML e a legenda.', botao: 'Ver entrega', ajuda: HELP.status.concluida, leve: true};
+  return {texto: `Nada para você agora. O app está trabalhando (${item.progresso || 0}%).`, botao: '', ajuda: HELP.status[item.status]};
+ }
+ function taskRow(item) {
+  const when = whenOf(item), todo = todoOf(item);
+  const sub = [item.produto_novo, item.demanda].filter(Boolean).map(esc).join(' · ');
+  return `<a class="rm-task" data-status="${esc(item.status)}" href="#/vsl?id=${encodeURIComponent(item.id)}" data-ajuda="${esc(todo.ajuda || '')}">
+   <div class="rm-task-main">
+    <div class="rm-task-top">${when.texto ? `<span class="rm-task-when ${when.classe}">${esc(when.texto)}</span>` : ''}<strong>${esc(item.titulo || item.demanda || 'VSL sem título')}</strong></div>
+    ${sub ? `<span class="rm-task-sub">${sub}</span>` : ''}
+    <p class="rm-task-todo">${esc(todo.texto)}</p>
+    ${RUNNING.has(item.status) ? `<div class="bar rm-task-bar"><i style="width:${item.progresso || 0}%"></i></div>` : ''}
+   </div>
+   ${todo.botao ? `<span class="btn ${todo.leve ? '' : 'pri'} rm-task-go">${esc(todo.botao)}</span>` : ''}
+  </a>`;
+ }
+ const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+ function drawToday(data) {
+  const box = $('#rm-today');
+  if (!box) return;
+  const all = data.itens.filter(i => !i.arquivada);
+  const rows = all.filter(isToday).sort(byDay);
+  const yours = rows.filter(i => NEEDS_YOU.has(i.status) || i.status === 'nova').length;
+  const working = rows.filter(i => RUNNING.has(i.status)).length;
+  const head = $('#rm-today-title'), sub = $('#rm-today-sub');
+  if (!all.length) {
+   head.textContent = 'Nenhuma demanda ainda';
+   sub.textContent = '';
+   box.innerHTML = emptyHTML(data);
+   return;
+  }
+  if (rows.length) {
+   head.textContent = yours ? (yours === 1 ? '1 VSL precisa de você' : `${yours} VSLs precisam de você`) : 'Tudo andando sozinho';
+   const done = rows.filter(i => i.status === 'concluida').length;
+   sub.textContent = [yours && 'Comece pela primeira da lista', working && plural(working, 'VSL o app está fazendo sozinho', 'VSLs o app está fazendo sozinho'),
+    done && plural(done, 'pronta para entregar', 'prontas para entregar')].filter(Boolean).join(' · ');
+   box.innerHTML = rows.map(taskRow).join('');
+   return;
+  }
+  // Nada para hoje: sugere a próxima entrega, para adiantar.
+  const next = all.filter(i => i.status === 'nova' && i.prazo_dias != null && i.prazo_dias > 0).sort((a, b) => a.prazo_dias - b.prazo_dias)[0];
+  head.textContent = 'Nada para fazer hoje';
+  sub.textContent = next ? 'Quer adiantar? Esta é a próxima entrega.' : 'Quando chegar uma demanda, ela aparece aqui.';
+  box.innerHTML = next ? taskRow(next) : '';
  }
 
  function drawBoard(data) {
@@ -103,7 +172,11 @@
     : `<section class="rm-vsl-group" data-group="${key}"><h2>${title} <span class="rm-vsl-count">${rows.length}</span></h2>${body}</section>`;
   }).join('') + (archived.length && !q ? `<details class="rm-vsl-group" data-group="arquivadas"><summary><h2>Histórico arquivado</h2><span class="rm-vsl-count">${archived.length}</span></summary><div class="rm-vsl-grid">${archived.map(card).join('')}</div></details>` : '');
   const open = new Set([...list.querySelectorAll('details[open]')].map(d => d.dataset.group));
-  list.innerHTML = html || (data.itens.length ? `<div class="empty">Nenhuma demanda encontrada para “${esc(state.filter)}”.</div>` : emptyHTML(data));
+  list.innerHTML = html || (data.itens.length ? `<div class="empty">Nenhuma demanda encontrada para “${esc(state.filter)}”.</div>` : '');
+  const count = $('#rm-all-count', view);
+  if (count) count.textContent = data.itens.filter(i => !i.arquivada).length;
+  const all = $('#rm-all', view);
+  if (all) all.hidden = !data.itens.length;
   open.forEach(g => { const d = list.querySelector(`details[data-group="${g}"]`); if (d) d.open = true; });
   const warn = $('#rm-vsl-warning', view);
   if (warn) { warn.hidden = !data.aviso; warn.textContent = data.aviso || ''; }
@@ -129,18 +202,26 @@
  routes['/'] = async () => {
   stop();
   const view = $('#view');
+  const date = new Date().toLocaleDateString('pt-BR', {weekday: 'long', day: 'numeric', month: 'long'});
+  const today = date.charAt(0).toUpperCase() + date.slice(1);
   view.innerHTML = `<div class="rm-vsl">
-   <header class="page-h rm-vsl-head"><div><h1>VSL / Demandas</h1><p>O que precisa de você aparece primeiro.</p></div>
-    <button class="btn pri" type="button" id="rm-vsl-new" data-ajuda="Cole aqui a task do squad. As tasks da pasta do squad (Ajustes) entram e começam sozinhas, sem precisar deste botão.">Nova demanda</button></header>
+   <header class="rm-today-head">
+    <div><p class="rm-today-date">Hoje · ${esc(today)}</p><h1 id="rm-today-title">Carregando…</h1><p class="rm-today-sub" id="rm-today-sub"></p></div>
+    <button class="btn ghost" type="button" id="rm-vsl-new" data-ajuda="Cole aqui a task do squad. As tasks da pasta do squad (Ajustes) entram e começam sozinhas, sem precisar deste botão.">+ Colar demanda</button>
+   </header>
    <section class="card rm-vsl-paste" id="rm-vsl-paste" hidden>
     <label class="f" for="rm-vsl-text">Cole a task do squad de ripagem</label>
     <textarea id="rm-vsl-text" rows="7" placeholder="VSL, produto novo, link ou arquivo do vídeo, oferta, prazo…"></textarea>
     <p class="small mute">O app lê os dados da task e começa sozinho. Nada é inventado: o que faltar será pedido.</p>
     <div class="row"><button class="btn pri" type="button" id="rm-vsl-add" data-ajuda="O app lê a VSL, o produto novo e o link da task, baixa o vídeo e começa. Só pergunta o que faltar.">Adicionar e começar</button><span class="small" id="rm-vsl-paste-status" role="status"></span></div>
    </section>
-   <input class="rm-vsl-search" id="rm-vsl-search" type="search" placeholder="Buscar VSL, produto, demanda ou squad" aria-label="Buscar demandas" value="${esc(state.filter)}">
    <p class="banner warn" id="rm-vsl-warning" role="status" hidden></p>
-   <div id="rm-vsl-groups" aria-live="polite"><div class="empty">Carregando demandas…</div></div>
+   <div class="rm-today" id="rm-today" aria-live="polite"></div>
+   <details class="rm-all" id="rm-all" hidden${state.filter ? ' open' : ''}>
+    <summary>Todas as demandas <span class="rm-vsl-count" id="rm-all-count"></span></summary>
+    <input class="rm-vsl-search" id="rm-vsl-search" type="search" placeholder="Buscar VSL, produto, demanda ou squad" aria-label="Buscar demandas" value="${esc(state.filter)}">
+    <div id="rm-vsl-groups"></div>
+   </details>
   </div>`;
   $('#rm-vsl-new').onclick = () => { const box = $('#rm-vsl-paste'); box.hidden = !box.hidden; if (!box.hidden) $('#rm-vsl-text').focus(); };
   $('#rm-vsl-search').oninput = e => { state.filter = e.target.value; if (state.data) drawBoard(state.data); };
@@ -154,8 +235,8 @@
   };
   const refresh = async () => {
    if (!routeIs('/')) return stop();
-   try { state.data = await api('/api/esteira'); notifyChanges(state.data); drawBoard(state.data); }
-   catch (error) { const g = $('#rm-vsl-groups'); if (g && !state.data) g.innerHTML = `<div class="banner err" role="alert">${esc(error.message)}</div>`; }
+   try { state.data = await api('/api/esteira'); notifyChanges(state.data); drawToday(state.data); drawBoard(state.data); }
+   catch (error) { const g = $('#rm-today'); if (g && !state.data) { $('#rm-today-title').textContent = 'Não foi possível carregar as demandas'; g.innerHTML = `<div class="banner err" role="alert">${esc(error.message)}</div>`; } }
    if (!routeIs('/')) return;
    const busy = (state.data?.itens || []).some(i => RUNNING.has(i.status));
    state.timer = setTimeout(refresh, document.hidden ? 15000 : busy ? 3000 : 15000);
