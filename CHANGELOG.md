@@ -7,6 +7,7 @@
 - Cada VSL mostra o andamento real (transcrição, produto, speakers, menções, textos, falas, takes e entrega) e uma única próxima ação, com no máximo três botões na etapa.
 - Navegação principal com três seções: VSL / Demandas, Ajustes e Ferramentas avulsas. Projetos, Microlead’s, Nomenclatura, Experiência Studio e Equipe foram para dentro dessas seções. A busca Ctrl/⌘ K saiu.
 - Nova aba **Ajustes → Automação e demandas**: pasta de demandas, pasta das VSLs, pasta raiz dos takes, vozes padrão, idioma, autorização de consumo e limites de minutos de transcrição.
+- Com a lista de VSL / Demandas aberta, um aviso aparece quando uma VSL fica pronta, passa a precisar do editor ou para com erro.
 - Ferramentas avulsas ganham busca e reúnem Microlead’s, Nomenclatura VTurb e a troca de potes manual.
 - Detalhes em [LEIA-ME-ESTEIRA.md](LEIA-ME-ESTEIRA.md).
 

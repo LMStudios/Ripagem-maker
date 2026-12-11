@@ -64,6 +64,20 @@
   if (warn) { warn.hidden = !data.aviso; warn.textContent = data.aviso || ''; }
  }
 
+ // Avisa quando uma VSL termina ou passa a precisar do editor enquanto a lista está aberta.
+ // A primeira leitura só registra o estado: nada é avisado ao abrir a tela.
+ const seen = new Map();
+ function notifyChanges(data) {
+  for (const i of data.itens || []) {
+   const before = seen.get(i.id), name = i.titulo || i.demanda || 'VSL';
+   seen.set(i.id, i.status);
+   if (!before || before === i.status || i.arquivada) continue;
+   if (i.status === 'concluida') toast(name + ': entrega pronta.');
+   else if (['pendencia', 'revisao'].includes(i.status) && RUNNING.has(before)) toast(name + ': precisa de você.');
+   else if (i.status === 'erro' && before !== 'erro') toast(name + ': ' + (i.mensagem || 'parou com erro.'), true);
+  }
+ }
+
  const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
  const emptyHTML = data => `<div class="empty rm-vsl-empty"><b>Nenhuma demanda ainda.</b><p>Use <b>Nova demanda</b> para colar a task do squad${data.fontes?.pasta_demandas ? '' : ', ou indique a pasta de demandas do squad em <a href="#/ajustes">Ajustes → Automação</a> para recebê-las sozinho'}.</p></div>`;
 
@@ -95,7 +109,7 @@
   };
   const refresh = async () => {
    if (!routeIs('/')) return stop();
-   try { state.data = await api('/api/esteira'); drawBoard(state.data); }
+   try { state.data = await api('/api/esteira'); notifyChanges(state.data); drawBoard(state.data); }
    catch (error) { const g = $('#rm-vsl-groups'); if (g && !state.data) g.innerHTML = `<div class="banner err" role="alert">${esc(error.message)}</div>`; }
    if (!routeIs('/')) return;
    const busy = (state.data?.itens || []).some(i => RUNNING.has(i.status));
