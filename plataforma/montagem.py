@@ -91,7 +91,7 @@ def audio_mix(job,out,rows,info,target):
         def mix(inputs,chains,dest,codec):
             labels=''.join(f'[a{i}]' for i in range(len(chains)))
             script=Path(temp)/'filtros.txt';script.write_text(';'.join(chains+[labels+f'concat=n={len(chains)}:v=0:a=1[aout]']),encoding='utf-8')
-            M.run_proc(job,[M.FFMPEG,'-y','-v','error',*inputs,'-/filter_complex',str(script),'-map','[aout]',*codec,str(dest)])
+            M.run_proc(job,[M.FFMPEG,'-y','-v','error',*inputs,*M.filter_complex_file(script),'-map','[aout]',*codec,str(dest)])
         parts=[];inputs=[];chains=[];n=0
         for kind,a,b in pieces:
             if kind=='silence':args=[];chain=f'anullsrc=r=48000:cl=stereo,atrim=duration={b/fps:.9f}'

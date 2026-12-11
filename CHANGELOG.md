@@ -6,6 +6,10 @@
 - Novo: confirmar o speaker ("Há speaker a confirmar") e dizer que um áudio é de outro speaker direto na tela da VSL. A fala é gerada de novo com a voz certa.
 - Takes sem gargalo, num clique ou sozinho: fala sem quantidade usa takes UGC sorteados; quantidade sem take na pasta usa takes sem quantidade (UGC, esteira, estoque); aparições do produto antigo na imagem são cobertas automaticamente; sem nenhum material, o trecho vira marcador para o Premiere e a montagem segue.
 - Produto sem pasta própria de takes usa a pasta de UGC/genéricos da raiz.
+- Montagem do áudio funciona com FFmpeg 6 ou mais antigo (antes falhava com "Option not found"; o FFmpeg 7+ segue igual).
+- Limpeza de cópias duplicadas: fora do Mac (sem clonagem do APFS), nada é trocado e o app avisa, em vez de parar com erro no Windows.
+- Takes cobertos só por marcadores para o Premiere agora preparam e exportam.
+- Testes: vídeos sintéticos são gerados quando `tests/fixtures` falta; testes que dependem de casos reais de clientes são pulados sem eles.
 
 ## 3.17.1
 
