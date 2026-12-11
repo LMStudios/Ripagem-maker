@@ -1,5 +1,6 @@
 """Rotas da esteira de produção (VSL / Demandas). Ligadas ao servidor do app.py."""
 import json
+import threading
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import esteira as E
@@ -27,6 +28,25 @@ def _fresh_profile(handler):
     return auth.require_active(online=True)
 
 
+_AUTO = threading.Lock()
+
+
+def _auto_start_in_background(waiting, handler):
+    """Demanda nova vinda do squad começa sozinha, com as mesmas permissões do clique do editor.
+    Fora da resposta da lista: conferir a sessão online e procurar o vídeo em pastas grandes não pode travar a tela."""
+    if not _AUTO.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            E.auto_start(waiting, _fresh_profile(handler))
+        except Exception:  # noqa: BLE001 - sem sessão ativa a demanda espera o clique
+            pass
+        finally:
+            _AUTO.release()
+    threading.Thread(target=run, name='esteira-auto', daemon=True).start()
+
+
 def handle(handler, method, path):
     if not path.startswith('/api/esteira'):
         return False
@@ -37,11 +57,7 @@ def handle(handler, method, path):
             E.sync_sources()
             waiting = E.auto_candidates()
             if waiting:
-                # Demanda nova vinda do squad começa sozinha, com as mesmas permissões do clique do editor.
-                try:
-                    E.auto_start(waiting, _fresh_profile(handler))
-                except Exception:  # noqa: BLE001 - sem sessão ativa a demanda espera o clique; a lista não pode cair
-                    pass
+                _auto_start_in_background(waiting, handler)
             _send(handler, 200, E.board())
         elif method == 'GET' and path == '/api/esteira/item':
             _send(handler, 200, E.detail(query.get('id', [''])[0]))

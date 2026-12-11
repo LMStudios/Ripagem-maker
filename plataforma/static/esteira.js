@@ -66,7 +66,7 @@
   },
  };
  const help = (group, key) => esc(HELP[group]?.[key] || '');
- const state = {filter: '', timer: null, picking: false};
+ const state = {filter: '', timer: null, picking: false, stagesOpen: false};
  const st = s => LABEL[s] || [s, ''];
  const chipOf = s => `<span class="chip ${st(s)[1]}">${esc(st(s)[0])}</span>`;
  const files = (folder, rel) => '/files/' + encodeURIComponent(folder) + '/' + String(rel).replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/');
@@ -254,6 +254,15 @@
   }).join('')}</ol>`;
  }
 
+ // Andamento recolhido numa linha: a tela da VSL mostra só o que fazer. As etapas abrem com um clique.
+ function stagesBox(item) {
+  const rows = item.etapas || [];
+  if (!rows.length) return '';
+  const done = rows.filter(s => s.feito).length;
+  const line = done === rows.length ? 'todas as etapas prontas' : `${done} de ${rows.length} etapas prontas`;
+  return `<details class="card rm-vsl-pipeline" id="rm-vsl-stages-box"${state.stagesOpen ? ' open' : ''}><summary><h2>Andamento</h2><span>${esc(line)}</span></summary>${stagesHTML(item)}</details>`;
+ }
+
  const bridge = () => window.ripagemDesktop || window.pywebview?.api;
  async function chooseFolder() {
   const b = bridge();
@@ -397,7 +406,7 @@
  function contextHTML(item) {
   const a = item.acao || {};
   if (item.revisao) return reviewHTML(item);
-  if (a.tipo === 'dados') return `<div class="rm-vsl-context">${(a.campos || []).map(c => `<label class="f" data-ajuda="A task não trouxe este dado e o app não inventa. Digite exatamente como deve aparecer na VSL.">${esc(c.rotulo)}<input data-field="${esc(c.campo)}" value="${esc(item[c.campo] || '')}" maxlength="400" autocomplete="off"></label>`).join('')}</div>`;
+  if (a.tipo === 'dados') return `<div class="rm-vsl-context">${(a.campos || []).map(c => `<label class="f" data-ajuda="A task não trouxe este dado e o app não inventa. Digite exatamente como deve aparecer na VSL.">${esc(c.rotulo)}<input data-field="${esc(c.campo)}" value="${esc(item[c.campo] || c.sugestao || '')}" maxlength="400" autocomplete="off"></label>${c.sugestao && !item[c.campo] ? '<p class="small mute">Sugestão tirada da task. Confira e clique em Continuar.</p>' : ''}`).join('')}</div>`;
   if (a.tipo === 'takes') return `<div class="rm-vsl-context"><label class="f" data-ajuda="A pasta com os vídeos do produto novo usados para cobrir os trechos trocados. Em Ajustes, a pasta raiz dos takes faz o app achar sozinho nas próximas VSLs.">Pasta dos takes de ${esc(item.produto_novo || 'produto novo')}<input id="rm-vsl-takes" placeholder="Caminho completo da pasta"></label></div>`;
   if (a.tipo === 'video') return `<div class="rm-vsl-context"><div class="rm-vsl-drop" id="rm-vsl-drop" data-ajuda="Arraste aqui o arquivo do vídeo original da VSL ou clique para escolher no computador.">Arraste o vídeo da VSL aqui<input type="file" id="rm-vsl-file" accept="video/*" hidden></div><div class="rm-vsl-upload" id="rm-vsl-upload" hidden><div class="bar"><i></i></div><span></span></div></div>`;
   return '';
@@ -478,7 +487,8 @@
      <div class="rm-vsl-more" id="rm-vsl-more-panel" ${more && tools ? '' : 'hidden'}>${moreTools(item).map(([t, d, o]) => o.href ? `<a href="${esc(o.href)}"><b>${esc(t)}</b><small>${esc(d)}</small></a>` : `<button type="button" data-run="${esc(o.run)}"><b>${esc(t)}</b><small>${esc(d)}</small></button>`).join('')}</div>
      <div id="rm-vsl-extra">${extra}</div>
     </section>
-    <section class="card rm-vsl-pipeline"><h2>Andamento</h2>${stagesHTML(item)}</section>`;
+    ${stagesBox(item)}`;
+   const box = $('#rm-vsl-stages-box'); if (box) box.ontoggle = () => { state.stagesOpen = box.open; };
    for (const [k, v] of Object.entries(values)) { const n = k === 'rm-vsl-takes' ? $('#rm-vsl-takes') : body.querySelector(`[data-field="${k}"]`); if (n && v) n.value = v; }
    restorePicks(body);
    goStep(stepAt);

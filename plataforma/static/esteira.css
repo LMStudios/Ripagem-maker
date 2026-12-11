@@ -157,3 +157,11 @@ html body .rm-play-btn:hover{background:var(--acc-hover)}
 .rm-all[open]>summary::before{transform:rotate(90deg)}
 .rm-all[open]>summary{margin-bottom:12px}
 @media (max-width:640px){.rm-task{flex-direction:column;align-items:stretch}.rm-task-go{width:100%}}
+/* Andamento da VSL recolhido numa linha. */
+details.rm-vsl-pipeline>summary{display:flex;align-items:baseline;gap:12px;cursor:pointer;list-style:none}
+details.rm-vsl-pipeline>summary::-webkit-details-marker{display:none}
+details.rm-vsl-pipeline>summary h2{margin:0;font-size:14px}
+details.rm-vsl-pipeline>summary span{font-size:13px;color:var(--mute)}
+details.rm-vsl-pipeline>summary::before{content:"›";color:var(--faint);transition:transform var(--motion,140ms)}
+details.rm-vsl-pipeline[open]>summary::before{transform:rotate(90deg)}
+details.rm-vsl-pipeline[open]>summary{margin-bottom:12px}

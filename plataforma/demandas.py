@@ -181,11 +181,12 @@ def download(job, url, label="Vídeo de origem"):
                 if action and 'drive.google.com' in url and urlparse(html.unescape(action[1])).hostname in ('drive.google.com','drive.usercontent.google.com'):
                     response = session.get(html.unescape(action[1]),params=fields,stream=True,timeout=(20,60))
                 else:
-                    raise ValueError('O link retornou uma página HTML. Compartilhe o arquivo do Drive ou use a URL direta do vídeo/CDN.')
+                    raise ValueError('O arquivo do Drive não está liberado para download. No Drive, compartilhe como "Qualquer pessoa com o link" e clique em Tentar novamente, ou selecione o vídeo do computador.' if 'drive.google.com' in url
+                                     else 'O link retornou uma página HTML. Compartilhe o arquivo do Drive ou use a URL direta do vídeo/CDN.')
             with response:
                 response.raise_for_status()
                 if 'text/html' in response.headers.get('Content-Type',''):
-                    raise ValueError('Download exige acesso. Libere o arquivo no Drive ou informe o link direto.')
+                    raise ValueError('O arquivo do link não está liberado para download. No Drive, compartilhe como "Qualquer pessoa com o link" e clique em Tentar novamente, ou selecione o vídeo do computador.')
                 progress=DownloadProgress(job,label,response.headers)
                 with dest.open('wb') as fp:
                     for chunk in response.iter_content(64*1024):

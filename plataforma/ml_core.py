@@ -292,6 +292,27 @@ def aac_args(target="x.m4a", bitrate="192k"):
     return ["-c:a", _AAC, "-b:a", bitrate]
 
 
+def download_error(error):
+    """Falhas de rede ou de link em frase de editor. O requests deriva de OSError: sem isto viraria "espaço em disco"."""
+    try:
+        import requests
+    except ImportError:
+        return ""
+    if not isinstance(error, requests.RequestException):
+        return ""
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    if status in (401, 403):
+        return ("O link da VSL não está liberado para download. No Drive, compartilhe como \"Qualquer pessoa com o link\" "
+                "e clique em Tentar novamente, ou selecione o vídeo do computador.")
+    if status == 404:
+        return "O arquivo do link da VSL não foi encontrado. Confira o link na task ou selecione o vídeo do computador."
+    if status:
+        return f"O site do link da VSL não respondeu direito (código {status}). Tente novamente em alguns minutos."
+    if isinstance(error, requests.Timeout):
+        return "O download da VSL ficou lento demais e parou. Confira a internet e clique em Tentar novamente."
+    return "Não consegui me conectar para baixar a VSL. Confira a internet e clique em Tentar novamente."
+
+
 def friendly_error(error, job=None):
     """Mensagens escritas para o usuário (ValueError/RuntimeError) passam; o resto vira texto claro, com o detalhe no diagnóstico."""
     if isinstance(error, (ValueError, RuntimeError)):
@@ -299,6 +320,9 @@ def friendly_error(error, job=None):
     if job is not None and hasattr(job, "log"):
         import traceback
         job.log.extend(traceback.format_exception(error)[-6:])
+    link = download_error(error)
+    if link:
+        return link
     if isinstance(error, OSError):
         reason = error.strerror or str(error)
         return f"Não foi possível ler ou gravar um arquivo ({reason}). Confira o espaço em disco e se a pasta ainda existe; seus arquivos foram preservados."

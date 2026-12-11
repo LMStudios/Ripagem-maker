@@ -70,6 +70,8 @@ Obs: manter a trilha original
 - O título é a primeira linha sem rótulo.
 - O código da demanda também é reconhecido no formato `#123` ou `ABC-123`.
 - O modo de uso só vira troca de forma quando as duas formas são inequívocas.
+- Texto livre sem rótulos também é lido: "projeto da Golden Brain", "trocar Neurotonix por Golden Brain", "Neurotonix -> Golden Brain" e "VSL da Neurotonix para a Golden Brain". "VSL da X" sozinho não vira produto novo, porque costuma ser a VSL de origem.
+- Sem produto novo, o app sugere um que já conhece (subpasta da pasta de takes ou produto de outra demanda) se exatamente um deles aparece no texto. O editor confirma com **Continuar**; enquanto isso a VSL já baixa.
 - O que não está escrito fica vazio. O app não inventa nada.
 
 ## O que acontece no clique

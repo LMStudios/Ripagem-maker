@@ -39,6 +39,16 @@ for _stream in (sys.stdout,sys.stderr):
     if _stream is not None and hasattr(_stream,'reconfigure'):
         _stream.reconfigure(encoding='utf-8',errors='backslashreplace')
 os.environ['PYTHONIOENCODING']='utf-8'
+# Windows: FFmpeg, ffprobe e outros programas de linha de comando nunca abrem uma janela de terminal.
+# Algumas chamadas já pediam isso uma a uma; esta regra vale para todas, inclusive as de bibliotecas.
+if os.name=='nt' and not getattr(subprocess.Popen,'_ripagem_hidden',False):
+    _popen_init=subprocess.Popen.__init__
+    def _hidden_popen(self,*args,**kwargs):
+        if not kwargs.get('creationflags'):
+            kwargs['creationflags']=subprocess.CREATE_NO_WINDOW
+        _popen_init(self,*args,**kwargs)
+    subprocess.Popen.__init__=_hidden_popen
+    subprocess.Popen._ripagem_hidden=True
 from plataforma import diagnostico as _DIAG
 _DIAG.protect_streams()
 

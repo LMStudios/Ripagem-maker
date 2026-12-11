@@ -52,6 +52,28 @@ class ParseTests(unittest.TestCase):
             self.assertEqual(E.deadline_days(text, today), days, text)
         self.assertEqual(E.parse_task('VSL X\nProduto novo: A\nData de entrega: 11/12')['prazo'], '11/12')
 
+    def test_free_text_says_the_products(self):
+        cases = {
+            'baixar e começar o projeto da Golden Brain\nhttps://drive.google.com/file/d/x/view': ('Golden Brain', ''),
+            'Trocar o Neurotonix pela Golden Brain': ('Golden Brain', 'Neurotonix'),
+            'VSL da Neurotonix para a Golden Brain': ('Golden Brain', 'Neurotonix'),
+            'Neurotonix -> Golden Brain': ('Golden Brain', 'Neurotonix'),
+            'ripar VSL da Neurotonix': ('', ''),
+            'preciso da VSL 12 com urgência': ('', ''),
+        }
+        for text, (new, old) in cases.items():
+            d = E.parse_task(text)
+            self.assertEqual((d['produto_novo'], d['produto_antigo']), (new, old), text)
+        self.assertEqual(E.parse_task('VSL: https://drive.google.com/file/d/x/view\nProduto novo: Golden Brain')['titulo'], 'VSL Golden Brain')
+
+    def test_download_errors_are_plain(self):
+        import requests
+        response = requests.Response()
+        response.status_code = 403
+        self.assertIn('Qualquer pessoa com o link', M.friendly_error(requests.HTTPError(response=response)))
+        self.assertIn('internet', M.friendly_error(requests.ConnectionError('proxy')))
+        self.assertNotIn('disco', M.friendly_error(requests.ConnectionError('proxy')))
+
     def test_plain_product_is_the_new_product_and_missing_stays_empty(self):
         d = E.parse_task('Produto: Hemoprime\nVSL: https://example.com/v.mp4')
         self.assertEqual(d['produto_novo'], 'Hemoprime')
@@ -237,6 +259,35 @@ class FlowTests(unittest.TestCase):
             state = self.wait_prepare(did)
             self.assertEqual(state['status'], 'transcrevendo')
             self.assertEqual(len(self.started), 1)
+
+    def test_free_text_task_downloads_while_asking_only_the_product(self):
+        import threading
+        gate = threading.Event()
+        E.preferences({'autoriza_consumo': True})
+        with patch.object(E, 'download_video', self.fake_download(gate)):
+            did = E.add('baixar e começar a VSL 3\nhttps://drive.google.com/file/d/abc123/view')['id']
+            state = E.act(did, 'abrir')
+            self.assertEqual((state['status'], state['acao']['tipo']), ('pendencia', 'dados'), 'a pergunta aparece durante o download')
+            self.assertIn('baixando', state['aviso'])
+            gate.set()
+            state = self.wait_prepare(did)
+            self.assertEqual(state['acao']['tipo'], 'dados')
+            self.assertFalse(self.started, 'sem o produto novo não transcreve')
+            state = E.act(did, 'dados', {'valores': {'produto_novo': 'Golden Brain'}})
+            state = self.wait_prepare(did)
+            self.assertEqual(state['status'], 'transcrevendo')
+            self.assertEqual(self.started[0][3]['novo'], 'Golden Brain')
+
+    def test_known_product_is_suggested(self):
+        takes = self.root / 'takes'
+        (takes / 'Golden Brain').mkdir(parents=True)
+        (takes / 'UGC').mkdir()
+        E.preferences({'pasta_takes': str(takes), 'autoriza_consumo': True})
+        did = E.add('Golden Brain urgente\nhttps://drive.google.com/file/d/abc123/view')['id']
+        with patch.object(E, 'download_video', self.fake_download()):
+            state = E.act(did, 'abrir')
+            self.wait_prepare(did)
+        self.assertEqual(state['acao']['campos'][0].get('sugestao'), 'Golden Brain')
 
     def test_authorizing_during_download_starts_when_download_ends(self):
         import threading

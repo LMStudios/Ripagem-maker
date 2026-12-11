@@ -331,6 +331,8 @@ def parse_task(text):
     if pair and len(pair[1]) <= 60 and len(pair[2]) <= 60:
         fields['produto_novo'] = pair[2]
         fields['produto_antigo'] = fields['produto_antigo'] or pair[1]
+    if not fields['produto_novo'] and raw is None:
+        _free_products(fields, [l for l in (source or '').splitlines() if l.strip()])
     all_text = source
     if not fields['vsl_url']:
         fields['vsl_url'] = video_url([fields['titulo'], all_text])
@@ -355,9 +357,38 @@ def parse_task(text):
             fields['oferta'] = ' '.join(triples)
     for key in fields:
         fields[key] = re.sub(r'[ \t]+', ' ', str(fields[key])).strip()[:4000]
-    fields['titulo'] = URL.sub('', fields['titulo']).strip(' -–|') or fields['titulo']
+    fields['titulo'] = URL.sub('', fields['titulo']).strip(' -–|:') or ('VSL ' + fields['produto_novo'] if fields['produto_novo'] else '')
     fields['forma'] = form_change(fields['modo_uso']) if fields['modo_uso'] else {}
     return fields
+
+
+# Texto livre sem rótulos ("trocar Neurotonix por Golden Brain", "projeto da Golden Brain"): só o que está escrito.
+_NAME = r"([A-Z0-9][\w'’&.+-]*(?: [A-Z0-9][\w'’&.+-]*){0,3})"
+_FREE_PAIR = [
+    re.compile(r'(?:trocar|troca|substituir|ripar|rippar|ripagem)(?: (?:d[aoe]s?|[oa]))?(?: produto)? ' + _NAME + r' (?:por|para|pelo|pela|->|→|=>) (?:[oa] )?' + _NAME, re.I),
+    re.compile(r'\bd[aoe]s? ' + _NAME + r' (?:para|->|→|=>) (?:[oa] )?' + _NAME),
+    re.compile(r'^\s*' + _NAME + r' ?(?:->|→|=>) ?' + _NAME + r'\s*$'),
+]
+_FREE_NEW = re.compile(r'(?:projeto|produto|demanda|edi[cç][aã]o|pote|oferta)s? (?:d[aoe]s? |para (?:[oa] )?|pr[oa] )' + _NAME)
+
+
+def _free_products(fields, lines):
+    for line in lines[:12]:
+        line = URL.sub(' ', line).strip()
+        for rx in _FREE_PAIR:
+            pair = rx.search(line)
+            if pair and pair[1].strip().lower() != pair[2].strip().lower():
+                fields['produto_antigo'] = fields['produto_antigo'] or pair[1].strip(' .,;')
+                fields['produto_novo'] = pair[2].strip(' .,;')
+                return
+    names = set()
+    for line in lines[:12]:
+        for found in _FREE_NEW.finditer(URL.sub(' ', line)):
+            name = found[1].strip(' .,;')
+            if not re.fullmatch(r'(?:VSL|ID|Squad|Drive|Link|\d+)', name, re.I):
+                names.add(name)
+    if len(names) == 1:
+        fields['produto_novo'] = names.pop()
 
 
 def _label_field(label):
@@ -573,6 +604,23 @@ def _words(text):
     return [w for w in re.findall(r'[a-z0-9]+', _norm(text)) if len(w) > 1]
 
 
+def _media_files(folder, max_depth=3, max_entries=20000, max_seconds=4.0):
+    """Vídeos da pasta de VSLs, com limite de profundidade, de itens e de tempo: pasta do Drive ou da rede não trava o app."""
+    import os
+    found, seen, start = [], 0, time.monotonic()
+    base = Path(folder)
+    for current, dirs, names in os.walk(base, onerror=lambda _e: None):
+        depth = len(Path(current).relative_to(base).parts)
+        dirs[:] = [] if depth >= max_depth else [d for d in dirs if not d.startswith('.')]
+        for name in names:
+            seen += 1
+            if not name.startswith('.') and Path(name).suffix.lower() in MEDIA:
+                found.append(Path(current) / name)
+        if seen >= max_entries or len(found) >= 5000 or time.monotonic() - start > max_seconds:
+            break
+    return found
+
+
 def find_video(demand, prefs=None):
     """Caminho informado na task ou arquivo da pasta de VSLs cujo nome contém o código ou o título da demanda."""
     local = demand.get('video_local')
@@ -586,10 +634,7 @@ def find_video(demand, prefs=None):
     if not keys:
         return None
     best, score = None, 0
-    try:
-        files = [p for p in Path(folder).rglob('*') if p.suffix.lower() in MEDIA and p.is_file() and not p.name.startswith('.')][:5000]
-    except OSError:
-        return None
+    files = _media_files(folder)
     for file in files:
         name = _norm(file.stem)
         for index, key in enumerate(keys):
@@ -674,7 +719,13 @@ def open_demand(did, authorize=False, profile=None):
         prefs = preferences()
         missing = missing_fields(demand)
         if missing:
-            return _block(did, 'dados', 'Falta ' + ', '.join(m['rotulo'].lower() for m in missing) + ' na demanda.', campos=missing)
+            guess = product_suggestion(demand, prefs)
+            missing = [m | ({'sugestao': guess} if m['campo'] == 'produto_novo' and guess else {}) for m in missing]
+            # Baixar não depende do produto: a VSL já desce enquanto o editor responde.
+            if demand.get('vsl_url') and not find_video(demand, prefs) and current['status'] not in ('baixando', 'preparando'):
+                start_prepare(did, url=demand['vsl_url'], profile=profile)
+            return _block(did, 'dados', 'Qual é o produto novo desta VSL?' if [m['campo'] for m in missing] == ['produto_novo']
+                          else 'Falta ' + ', '.join(m['rotulo'].lower() for m in missing) + ' na demanda.', campos=missing)
         if not prefs['iniciar_automaticamente'] and not (authorize or demand.get('autorizado')):
             return _block(did, 'iniciar', 'A automação está configurada para começar só quando você pedir.')
         video = find_video(demand, prefs)
@@ -706,6 +757,33 @@ def may_spend(demand, prefs=None):
     return bool(prefs['autoriza_consumo'] or demand.get('autorizado'))
 
 
+def product_suggestion(demand, prefs=None):
+    """Produto que o app já conhece (pasta de takes ou outra demanda) citado no título ou no texto da task. Só um: senão, nenhum."""
+    prefs = prefs or preferences()
+    text = ' ' + re.sub(r'[^a-z0-9]+', ' ', _norm(URL.sub(' ', ' '.join([demand.get('titulo', ''), demand.get('texto', '')])))) + ' '
+    known = set()
+    root = prefs.get('pasta_takes')
+    try:
+        if root and Path(root).is_dir():
+            known.update(f.name for f in Path(root).iterdir() if f.is_dir() and not f.name.startswith('.'))
+    except OSError:
+        pass
+    known.update(d.get('produto_novo', '') for d in load().values())
+    known.update(d.get('produto_antigo', '') for d in load().values())
+    found = {}
+    for name in known:
+        key = re.sub(r'[^a-z0-9]+', ' ', _norm(name)).strip()
+        if len(key) >= 3 and not re.fullmatch(r'(?:takes? )?(?:ugc|genericos?|gerais?|geral|apoio|depoimentos?)', key) and ' ' + key + ' ' in text:
+            found.setdefault(key, name.strip())
+    # Um nome que contém outro ("Golden Brain Pro" e "Golden Brain") fica com o mais longo.
+    keys = [k for k in found if not any(k != o and k in o for o in found)]
+    return found[keys[0]] if len(keys) == 1 else ''
+
+
+def _ready(demand):
+    return may_spend(demand) and not missing_fields(demand)
+
+
 def _resume_if_possible(state):
     """Projeto pausado sem pendência humana (app fechado no meio): continua sozinho."""
     out = state.get('_out')
@@ -728,16 +806,17 @@ def start_prepare(did, video=None, url=None, profile=None):
             meta = M.read_meta(vid) or {}
             try:
                 source = M.vdir(vid) / meta.get('arquivo', 'original.mp4')
-                if may_spend(load().get(did) or {}):
+                if _ready(load().get(did) or {}):
                     start_from_file(did, source, copy=False, profile=profile, job=job)
                 else:
-                    # Sem autorização ainda: o vídeo fica guardado e a transcrição começa no clique de autorizar.
+                    # Sem autorização ou sem o produto novo ainda: o vídeo fica guardado e a transcrição começa
+                    # quando o editor responder.
                     keep = ROOT / 'videos' / (did + (source.suffix.lower() or '.mp4'))
                     keep.parent.mkdir(parents=True, exist_ok=True)
                     shutil.move(str(source), str(keep))
                     demand = load().get(did) or {}
                     update(did, video_local=str(keep), editados=dict(demand.get('editados') or {}, video_local=True))
-                    if may_spend(load().get(did) or {}):
+                    if _ready(load().get(did) or {}):
                         start_from_file(did, keep, copy=True, profile=profile, job=job)
             finally:
                 shutil.rmtree(M.vdir(vid), ignore_errors=True)
@@ -1021,6 +1100,10 @@ def view(did, demand=None):
         rows = _base_stages(False)
         downloading = prep.title.startswith('Baixando')
         waiting = (block or {}).get('tipo') == 'autorizacao' and not may_spend(demand)
+        if (block or {}).get('tipo') == 'dados' and missing_fields(demand):
+            return info | {'status': 'pendencia', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': round(5 * (prep.pct or 0)),
+                           'acao': {'tipo': 'dados', 'rotulo': 'Continuar', 'campos': block.get('campos') or []},
+                           'aviso': 'A VSL já está baixando. Responda e o app continua sozinho.'}
         return info | {'status': 'baixando' if downloading else 'preparando', 'mensagem': prep.step or prep.title, 'etapas': rows,
                        'progresso': round(5 * (prep.pct or 0)),
                        'acao': {'tipo': 'autorizar', 'rotulo': 'Autorizar transcrição'} if waiting else None,

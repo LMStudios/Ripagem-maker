@@ -1,5 +1,15 @@
 # Notas de versão
 
+## 3.17.4
+
+- Demanda em texto livre é entendida: "baixar e começar o projeto da Golden Brain", "trocar Neurotonix por Golden Brain", "Neurotonix -> Golden Brain" e "VSL da Neurotonix para a Golden Brain" preenchem o produto novo (e o antigo, quando escrito). Quando a task não diz, o app sugere um produto que já conhece (pasta de takes ou outra demanda) citado no texto, e o editor só confirma.
+- Faltando o produto novo, a VSL já começa a baixar enquanto o app pergunta. A pergunta continua na tela durante o download e a transcrição começa sozinha quando o editor responde.
+- Erros de download em frase de editor: link sem permissão ("compartilhe como Qualquer pessoa com o link"), arquivo não encontrado, sem conexão. Antes, uma falha de rede aparecia como problema de "espaço em disco" com o texto técnico do erro.
+- Tela da VSL mais limpa: o andamento das 10 etapas fica recolhido numa linha ("3 de 10 etapas prontas") e abre com um clique.
+- A lista de demandas não espera mais o início automático: conferir a sessão e procurar o vídeo rodam em segundo plano. A busca do vídeo na pasta de VSLs tem limite de profundidade, de itens e de tempo, para pastas do Drive ou da rede não travarem a tela.
+- Fechar o app não trava mais: no Mac, o app espera o motor por até 3 segundos e depois o encerra à força (exige o novo pacote de instalação do Mac); no Electron, o estúdio salvando uma alteração pergunta "Sair mesmo assim?" em vez de bloquear a saída em silêncio.
+- Windows: nenhum programa auxiliar (FFmpeg, ffprobe) abre janela de terminal.
+
 ## 3.17.3
 
 - A tela inicial mostra o trabalho do dia: "Hoje" no topo, com uma linha por VSL, uma frase do que fazer e um único botão (**Começar**, **Resolver**, **Ver o problema** ou **Ver entrega**). Quando o app está trabalhando, a linha diz "Nada para você agora" e mostra o andamento.
