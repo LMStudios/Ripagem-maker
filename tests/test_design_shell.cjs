@@ -15,7 +15,10 @@ assert.strictEqual(last(fatiador), 'studio-layout.js');
 
 // A navegação principal tem EXATAMENTE três seções, todas com ícone.
 const nav = panel.slice(panel.indexOf('<nav class="nav"'), panel.indexOf('</nav>'));
-const links = [...nav.matchAll(/<a href="([^"]+)" data-r="([^"]+)">([^<]+)<\/a>/g)].map(m => [m[2], m[3]]);
+const anchors = [...nav.matchAll(/<a href="([^"]+)"(?: data-ajuda="([^"]*)")? data-r="([^"]+)">([^<]+)<\/a>/g)];
+const links = anchors.map(m => [m[3], m[4]]);
+// Cada seção explica, ao passar o mouse, o que tem dentro.
+for (const m of anchors) assert.ok((m[2] || '').length > 20, 'seção sem texto de ajuda: ' + m[4]);
 assert.deepStrictEqual(links, [['/', 'VSL / Demandas'], ['/ajustes', 'Ajustes'], ['/ferramentas', 'Ferramentas avulsas']]);
 assert.ok(!/nav-h/.test(nav), 'sem grupos extras na navegação');
 const css = read('plataforma/static/design.css');
@@ -35,4 +38,7 @@ for (const forbidden of ['/fatiador/trocas/', "method: 'POST'", 'method:"POST"',
 const scripts = [...panel.matchAll(/<script src="\/static\/([^"?]+)/g)].map(m => m[1]);
 assert.ok(scripts.indexOf('esteira.js') > scripts.indexOf('ferramentas.js'), 'esteira.js precisa carregar depois de ferramentas.js');
 assert.ok(scripts.indexOf('esteira.js') < scripts.indexOf('ajustes-abas.js'));
+// Ajuda ao passar o mouse nas duas telas.
+assert.ok(scripts.includes('ajuda.js'), 'ajuda.js ausente no painel');
+assert.ok(fatiador.includes('/static/ajuda.js'), 'ajuda.js ausente na troca de potes');
 console.log('design shell ok');

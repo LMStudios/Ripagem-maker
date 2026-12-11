@@ -16,9 +16,16 @@ Projetos, Microlead’s, Nomenclatura, Experiência Studio e Equipe continuam ex
 
 ## Como uma demanda chega
 
-1. **Colada**: em VSL / Demandas, use **Nova demanda** e cole a task do squad.
+1. **Colada**: em VSL / Demandas, use **Nova demanda** e cole a task do squad. Ela começa na hora.
 2. **Pasta compartilhada**: em Ajustes → Automação, indique a pasta onde o squad deixa as tasks em `.txt`, `.md` ou `.json`. Cada arquivo vira uma demanda. Se o editor corrigir um campo, a correção vale mesmo que o arquivo mude.
 3. **Endereço JSON (opcional)**: uma URL que devolve uma lista de tasks, ou `{"demandas": [...]}`.
+
+Com a lista de VSL / Demandas aberta, toda task que **chega** pela pasta ou pelo endereço começa sozinha, sem clique: o app lê o produto novo, baixa a VSL do link e transcreve. Para não gastar créditos de uma vez:
+
+- o que já estava na pasta (ou no endereço) na primeira leitura é histórico, fica em **Novas** e só começa com um clique;
+- inicia uma demanda nova por vez, e só quando há menos de três baixando ou transcrevendo;
+- o início automático usa a sessão da equipe, como o clique do editor; sem sessão ativa, a demanda espera;
+- com "Começar a processar assim que a demanda for aberta" desligado em Ajustes, nada começa sozinho.
 
 O código atual não tinha integração com a ferramenta de tasks do squad. As três entradas acima funcionam sem depender dela. Para ler as tasks direto da ferramenta usada pelo squad, é preciso saber qual é e como ela autentica.
 
@@ -40,7 +47,8 @@ Prazo: 12/12/2026
 Obs: manter a trilha original
 ```
 
-- `Produto:` sem qualificação é tratado como produto novo.
+- `Produto:` sem qualificação é tratado como produto novo. `Produto: Glucoshield -> Glycowise` (ou `para`) preenche o antigo e o novo.
+- Sem rótulo de link da VSL, o app escolhe entre os links da task o que é de vídeo (arquivo do Drive, `.mp4`, `.m3u8`, Dropbox, Vimeo, player de vídeo). Pasta do Drive nunca é usada como vídeo.
 - O título é a primeira linha sem rótulo.
 - O código da demanda também é reconhecido no formato `#123` ou `ABC-123`.
 - O modo de uso só vira troca de forma quando as duas formas são inequívocas.
@@ -49,11 +57,11 @@ Obs: manter a trilha original
 ## O que acontece no clique
 
 1. Lê a demanda e confere o indispensável. Só o produto novo é obrigatório, ou a oferta quando a demanda é somente de preços. Se faltar, o app pede apenas esse campo.
-2. Confere a autorização de consumo e os limites. Com "Autorizo… em todas as demandas" ligado em Ajustes, não pergunta. Desligado, mostra **Autorizar e iniciar**.
+2. Confere a autorização de consumo e os limites. Com "Autorizo… em todas as demandas" ligado em Ajustes, não pergunta. Desligado, mostra **Autorizar e iniciar**, mas o download da VSL já começa, porque baixar não gasta créditos. Se o editor autorizar durante o download, a transcrição começa sozinha quando o download termina.
 3. Localiza o vídeo nesta ordem:
    1. o arquivo indicado na task;
    2. um arquivo da pasta de VSLs com o código ou o título da demanda no nome;
-   3. o download pelo link da VSL (Drive, link direto ou HLS).
+   3. o download pelo link da VSL: Drive, link direto, HLS e Dropbox. Se o link abrir uma página de player, o app tenta achar o vídeo nela (yt-dlp). Se não conseguir, pede o arquivo.
 
    Sem nenhum deles, mostra **Selecionar vídeo da VSL**.
 4. Copia ou baixa o vídeo numa fila própria. O original do editor não é movido.
@@ -64,19 +72,20 @@ Obs: manter a trilha original
    - troca de forma;
    - vozes padrão por speaker;
    - pasta de takes do produto.
-6. O modo automático encadeia identificação, adaptação e validação dos textos, geração de falas, takes, legenda e XML. Se encontrar algo que precisa de decisão, ele pausa na etapa certa e a tela mostra uma única ação, como **Revisar falas**. Essa ação abre o estúdio nessa etapa, com retorno para a VSL.
+6. O modo automático encadeia identificação, adaptação e validação dos textos, geração de falas, takes, legenda e XML. Se encontrar algo que precisa de decisão, ele pausa na etapa certa e mostra a decisão no centro da tela da VSL:
+   - **menções com grafia parecida**: cada trecho com a palavra marcada, o áudio do trecho e duas opções, "É o produto · trocar" ou "Não é · manter";
+   - **voz de um speaker**: a amostra de quem fala e o campo do ID da voz, com "Usar nas próximas VSLs" (grava em Ajustes);
+   - **áudio com alerta**: a fala nova, o alerta e o áudio para ouvir e aprovar.
+
+   Um único botão, **Confirmar e continuar**, grava a decisão com as mesmas regras do estúdio e o app continua sozinho. As demais pendências (aparições visuais do produto antigo, legenda) abrem o estúdio direto na etapa. Ao voltar pelo link **← Voltar para a VSL**, o app continua sozinho; se ainda faltar algo, a mesma pendência volta a aparecer.
 
 A pasta de takes é procurada como uma subpasta da pasta raiz de takes com o nome do produto novo. Sem correspondência única, o projeto anda até os takes e pede só a pasta.
 
 ## Tela da VSL
 
-Cada estado mostra no máximo três ações:
+O centro da tela mostra só o que o editor precisa verificar. Na maioria dos estados há **um** botão; nunca mais de dois. Não existe botão para algo que o app pode fazer sozinho (por exemplo, "retomar depois de revisar").
 
-- uma ação principal;
-- uma secundária, só quando necessária;
-- **Mais ferramentas**.
-
-Mais ferramentas reúne:
+**Mais ferramentas** fica escondido. Aparece só para quem ligar "Mostrar Mais ferramentas na tela da VSL" em Ajustes → Automação. As mesmas ferramentas também estão em Ferramentas avulsas, com busca. Quando ligado, reúne:
 
 - estúdio completo;
 - pasta do projeto;
@@ -98,6 +107,10 @@ O andamento é calculado pelos arquivos salvos no projeto. Nenhuma etapa é marc
 8. falas;
 9. takes;
 10. XML e legenda.
+
+## Ajuda ao passar o mouse
+
+Botões, campos, etapas do andamento, cards da lista, seções do menu e campos de Ajustes explicam, num balão, o que fazem ou o que falta fazer. O balão aparece ao passar o mouse e também no foco do teclado (Tab). No estúdio, as etapas, o botão principal e os botões fixos do topo também têm ajuda. O código fica em `plataforma/static/ajuda.js`: basta pôr `data-ajuda="texto"` num elemento.
 
 ## Arquivos
 

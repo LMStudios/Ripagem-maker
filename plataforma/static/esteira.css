@@ -70,3 +70,19 @@
 @media (prefers-reduced-motion:reduce){.rm-vsl-card,.rm-vsl-progress .bar i{transition:none}.rm-vsl-stages li.run .rm-vsl-dot{animation:none}}
 .rm-catalog-search{display:block;width:100%;max-width:420px;margin-top:14px;padding:9px 12px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit}
 a.rm-catalog-tool{text-decoration:none;color:inherit}
+/* Revisão na própria tela da VSL */
+.rm-vsl-review{display:grid;gap:10px;margin:16px 0 4px}
+.rm-vsl-review>p{margin:0}
+.rm-rev{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel-2)}
+.rm-rev-top{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.rm-rev-time{font-size:12px;font-weight:600;color:var(--faint);font-variant-numeric:tabular-nums}
+.rm-rev p{margin:0;font-size:14px;line-height:1.5}
+.rm-rev mark{background:var(--warn-soft);color:var(--warn);border-radius:4px;padding:0 3px}
+.rm-rev audio{width:100%;max-width:420px;height:34px}
+.rm-rev-choice{display:flex;flex-wrap:wrap;gap:8px}
+.rm-rev-choice label{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:8px;min-height:38px;padding:6px 12px;border:1px solid var(--line-2);border-radius:999px;cursor:pointer;font-size:13.5px;color:var(--ink)}
+.rm-rev-choice input{accent-color:var(--acc-strong,var(--acc));margin:0}
+.rm-rev-choice label:has(input:checked){border-color:var(--acc);background:var(--acc-soft)}
+.rm-rev .rm-auto-check{font-size:13.5px}
+.rm-rev-alerts{margin:0;padding-left:18px;font-size:13px;color:var(--warn)}
+.rm-vsl-aviso{margin:8px 0 0;font-size:13.5px;color:var(--mute)}

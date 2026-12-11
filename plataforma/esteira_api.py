@@ -19,7 +19,7 @@ def _body(handler, limit=64_000):
 
 
 # Ações que podem criar um projeto novo: o perfil da equipe é conferido online, como no envio manual.
-STARTS = {'abrir', 'autorizar', 'dados', 'reiniciar', 'video_local'}
+STARTS = {'abrir', 'autorizar', 'dados', 'reiniciar', 'video_local', 'mencoes', 'vozes', 'audios'}
 
 
 def _fresh_profile(handler):
@@ -34,6 +34,14 @@ def handle(handler, method, path):
     try:
         query = parse_qs(urlsplit(handler.path).query)
         if method == 'GET' and path == '/api/esteira':
+            E.sync_sources()
+            waiting = E.auto_candidates()
+            if waiting:
+                # Demanda nova vinda do squad começa sozinha, com as mesmas permissões do clique do editor.
+                try:
+                    E.auto_start(waiting, _fresh_profile(handler))
+                except Exception:  # noqa: BLE001 - sem sessão ativa a demanda espera o clique; a lista não pode cair
+                    pass
             _send(handler, 200, E.board())
         elif method == 'GET' and path == '/api/esteira/item':
             _send(handler, 200, E.detail(query.get('id', [''])[0]))

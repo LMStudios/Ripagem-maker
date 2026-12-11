@@ -1,5 +1,14 @@
 # Notas de versão
 
+## 3.17.1
+
+- Demanda que chega pela pasta ou pelo endereço do squad começa sozinha, com a lista aberta: lê o produto novo, baixa a VSL do link da task e transcreve. O que já estava na pasta na primeira leitura espera um clique.
+- O download da VSL começa antes da autorização de créditos. Autorizou durante o download, a transcrição começa sozinha no fim.
+- Links da task: o app escolhe o de vídeo (nunca uma pasta do Drive), aceita Dropbox e tenta páginas de player. `Produto: Antigo -> Novo` preenche os dois.
+- Menções com grafia parecida, voz de speaker e áudio com alerta são resolvidos no centro da tela da VSL, com um único botão **Confirmar e continuar**. "Retomar após revisar" saiu: ao voltar do estúdio, o app continua sozinho.
+- **Mais ferramentas** só aparece para quem ligar em Ajustes → Automação.
+- Ajuda ao passar o mouse em botões, campos, etapas e cards, no painel e no estúdio.
+
 ## 3.17.0
 
 - O app abre em **VSL / Demandas**: um clique na demanda do squad cria ou retoma o projeto. O app localiza ou baixa a VSL, transcreve e segue no modo automático até a entrega, pausando só quando há uma decisão do editor.
