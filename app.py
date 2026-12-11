@@ -975,6 +975,10 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
                   produto_novo=(prod or {}).get("novo"),
                   duration=round((d.get("audio_duration") or 0)), recorte_transcricao=selection, metricas=RECORTE.metrics(frases or [], selection["duracao_original_s"]))
         notification_status = 'concluido'
+        if (prod or {}).get('esteira'):
+            from plataforma import esteira as ESTEIRA
+            try:ESTEIRA.transcription_done(prod['esteira'], out.name)
+            except OSError:pass
         if (prod or {}).get('editor_profile'):
             try:
                 from plataforma import relatorio_ripagem
@@ -992,6 +996,21 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         if not (prod or {}).get('automatico') or notification_status == 'erro':
             from plataforma import notificacoes
             notificacoes.finished('Transcrição e separação de falas', notification_status, time.monotonic() - notification_start)
+
+
+def start_transcription(src, name, lang, prod, speakers='', pad=120, min_ms=300):
+    """Mesma transcrição do envio manual, chamada pela esteira de demandas com o arquivo já no computador."""
+    jid = uuid.uuid4().hex[:10]
+    with STORAGE.LOCK:
+        if STORAGE.MAINTENANCE:
+            raise ValueError('Aguarde a limpeza terminar antes de transcrever.')
+        JOBS[jid] = {"status": "running", "step": "Arquivo recebido", "pct": 2, "name": name}
+        threading.Thread(target=run_job, args=(jid, Path(src), name, lang, speakers, pad, min_ms, 0, prod, False, time.time()), daemon=True).start()
+    return jid
+
+
+from plataforma import esteira as ESTEIRA, esteira_api as ESTEIRA_API
+ESTEIRA.STARTER, ESTEIRA.TRANSCRIPTIONS, ESTEIRA.UPLOADS = start_transcription, JOBS, UPLOADS
 
 
 # ---------------------------------------------------------------- servidor
@@ -1027,6 +1046,7 @@ class H(BaseHTTPRequestHandler):
         p = urlparse(self.path)
         if EQUIPE_API.handle(self, 'GET', p.path):return
         if not EQUIPE_API.authorize(self, 'GET', p.path):return
+        if ESTEIRA_API.handle(self, 'GET', p.path):return
         from plataforma import ferramentas_api as FERR
         if FERR.handle(self, "GET", lambda: list(JOBS.values())):return
         if p.path == '/api/limpeza':
@@ -1228,6 +1248,7 @@ class H(BaseHTTPRequestHandler):
                     PLATAFORMA.M.OUT_DIR=STORAGE.current('montagens');PLATAFORMA.M.VID_DIR=STORAGE.current('videos')
                     return self.send(200,result)
             except (ValueError,OSError) as e:return self.send(400,{'erro':str(e)})
+        if ESTEIRA_API.handle(self, 'POST', p.path):return
         from plataforma import ferramentas_api as FERR
         if FERR.handle(self, "POST", lambda: list(JOBS.values())):return
         if p.path.startswith("/api/") and PLATAFORMA.handle(self, "POST"):

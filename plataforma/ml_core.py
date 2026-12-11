@@ -125,7 +125,8 @@ class Job:
 
 JOBS = {}
 # "visual": leitura de quadros não espera nem trava renders e amostras de voz.
-QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue()}
+# "esteira": cópia e download das VSLs das demandas, sem esperar renders de outros projetos.
+QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "esteira": queue.Queue()}
 HISTORY = WS / "tarefas_concluidas.json"
 HISTORY_LOCK = threading.Lock()
 

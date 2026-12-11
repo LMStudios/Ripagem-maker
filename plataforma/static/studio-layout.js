@@ -12,6 +12,14 @@
   /* ---------- cabeçalho de uma linha ---------- */
   const head = make('header', 'sl-head', '<a class="sl-brand" href="/" title="Painel"><i></i>Ripagem Maker</a><span class="sl-project" id="sl-project">Troca de potes</span><span id="sl-head-slot" style="display:flex;align-items:center;gap:10px"></span><button type="button" class="ghost" id="sl-folder" hidden>Pasta do projeto</button><button type="button" class="ghost" id="sl-tools" hidden>Ferramentas da etapa</button><a class="sl-link" href="/#/ajustes">Ajustes</a>');
   document.body.prepend(head);
+  // Aberto a partir de VSL / Demandas: o cabeçalho volta para a mesma VSL.
+  const fromVsl = new URLSearchParams(window.location.search).get('vsl');
+  if (fromVsl) {
+    const brand = head.querySelector('.sl-brand');
+    brand.href = '/#/vsl?id=' + encodeURIComponent(fromVsl);
+    brand.title = 'Voltar para a VSL';
+    brand.lastChild.textContent = '← Voltar para a VSL';
+  } else head.querySelector('.sl-brand').title = 'VSL / Demandas';
   const slot = $('sl-head-slot');
   for (const node of [$('ov-next'), guided.querySelector('.graphite-help'), document.querySelector('.equipe-conta')]) if (node) slot.append(node);
 

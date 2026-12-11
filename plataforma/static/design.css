@@ -203,8 +203,8 @@ html body .clean-tool-shortcut:hover{border-color:var(--acc-line);background:var
 html body .clean-shortcut-icon,html body .rm-catalog-icon{background:var(--acc-soft);color:var(--acc)}
 html body .clean-home-utilities a{color:var(--mute)}
 html body .rm-catalog-group{background:var(--panel);border-color:var(--line);border-radius:var(--r-lg)}
-html body .rm-catalog button.rm-catalog-tool{background:transparent;border:0;border-radius:0;min-height:76px}
-html body .rm-catalog button.rm-catalog-tool:not(:disabled):hover{background:var(--panel-2)}
+html body .rm-catalog .rm-catalog-tool{background:transparent;border:0;border-radius:0;min-height:76px}
+html body .rm-catalog .rm-catalog-tool:not(:disabled):hover{background:var(--panel-2)}
 
 /* ------------------------------------------------------------------ paleta de comandos */
 .rm-cmd{position:fixed;inset:0;z-index:200;display:none;align-items:flex-start;justify-content:center;padding:12vh 16px 16px;background:rgba(5,6,10,.6);backdrop-filter:blur(4px)}

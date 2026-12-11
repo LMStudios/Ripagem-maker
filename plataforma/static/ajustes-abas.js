@@ -3,6 +3,7 @@
 (() => {
   if (typeof routes === 'undefined' || !routes['/ajustes']) return;
   const GROUPS = [
+    ['automacao', 'Automação e demandas', /Automação|Demandas/i],
     ['geral', 'Fluxo e notificações', /Fluxo de Troca|Notificaç|Experiência/i],
     ['integracoes', 'Integrações', /Integraç|API|chave|Equipe|Conta|login/i],
     ['takes', 'Takes e áudio', /Margem|Tratamento de áudio|Limpar o início|Transcrição e cortes/i],
@@ -16,7 +17,7 @@
   #view[data-aj] > [data-aj-group]:not([data-aj-group=""]):not(.aj-on){display:none!important}`;
   document.head.append(css);
   const key = 'rm.ajustes.aba';
-  let active = (() => { try { return sessionStorage.getItem(key) || 'geral'; } catch (e) { return 'geral'; } })();
+  let active = (() => { try { return sessionStorage.getItem(key) || 'automacao'; } catch (e) { return 'geral'; } })();
   let observer = null;
   const group = card => { const title = (card.querySelector('h1,h2,h3,summary')?.textContent || '').trim(); return (GROUPS.find(g => g[2].test(title)) || ['geral'])[0]; };
   function apply(view) {

@@ -1,5 +1,15 @@
 # Notas de versão
 
+## 3.17.0
+
+- O app abre em **VSL / Demandas**: um clique na demanda do squad cria ou retoma o projeto. O app localiza ou baixa a VSL, transcreve e segue no modo automático até a entrega, pausando só quando há uma decisão do editor.
+- Demandas chegam coladas, por uma pasta compartilhada do squad ou por um endereço JSON. O app lê VSL, produto novo e antigo, oferta, modo de uso, prazo, squad e instruções, sem inventar o que falta.
+- Cada VSL mostra o andamento real (transcrição, produto, speakers, menções, textos, falas, takes e entrega) e uma única próxima ação, com no máximo três botões na etapa.
+- Navegação principal com três seções: VSL / Demandas, Ajustes e Ferramentas avulsas. Projetos, Microlead’s, Nomenclatura, Experiência Studio e Equipe foram para dentro dessas seções. A busca Ctrl/⌘ K saiu.
+- Nova aba **Ajustes → Automação e demandas**: pasta de demandas, pasta das VSLs, pasta raiz dos takes, vozes padrão, idioma, autorização de consumo e limites de minutos de transcrição.
+- Ferramentas avulsas ganham busca e reúnem Microlead’s, Nomenclatura VTurb e a troca de potes manual.
+- Detalhes em [LEIA-ME-ESTEIRA.md](LEIA-ME-ESTEIRA.md).
+
 ## 3.16.0
 
 - Nova aparência: paleta, tipografia, botões, campos, abas, avisos e diálogos seguem um único sistema visual no painel e na Troca de potes.

@@ -22,11 +22,14 @@ def validate(config, prices):
     if config.get('autoriza') is not True:
         raise ValueError('Autorize este projeto a usar a transcrição e as vozes configuradas.')
     root = str(config.get('pasta', '')).strip()
-    if not root or not Path(root).is_absolute() or not Path(root).is_dir():
-        raise ValueError('Escolha uma pasta de takes que exista neste computador.')
-    from .visuais import inventory
-    if not inventory(root):
-        raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
+    # A esteira pode começar sem a pasta dos takes: o projeto pausa na etapa Takes e pede só esse dado.
+    optional = config.get('pasta_opcional') is True and not root
+    if not optional:
+        if not root or not Path(root).is_absolute() or not Path(root).is_dir():
+            raise ValueError('Escolha uma pasta de takes que exista neste computador.')
+        from .visuais import inventory
+        if not inventory(root):
+            raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
     demand = str(config.get('demanda', '')).strip()
     if prices:
         O.config({'demanda': demand})
@@ -37,7 +40,7 @@ def validate(config, prices):
         or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', v) for s, v in voices.items()
     ):
         raise ValueError('Use um ID de voz válido por speaker, como A=id_da_voz.')
-    return {'pasta': str(Path(root).resolve()), 'demanda': demand, 'forma': form,
+    return {'pasta': '' if optional else str(Path(root).resolve()), 'demanda': demand, 'forma': form,
             'vozes': voices, 'autoriza': True, 'renderizar_video': config.get('renderizar_video') is True}
 
 
@@ -265,6 +268,8 @@ def run(job, out):
                 raise ValueError('Há possíveis aparições do produto antigo. Confira as sugestões em Takes.')
         visual_plan = VIS.load(out)
         if not visual_plan.get('sem_takes'):
+            if not (visual_plan.get('root') or config['pasta']):
+                raise ValueError('Escolha a pasta dos takes deste produto para montar as sobreposições.')
             if prices and not visual_plan.get('mentions'):
                 prepare_offer_mentions(out, T.approved(T.load(out)))
             VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6))
