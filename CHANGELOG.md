@@ -3,6 +3,7 @@
 ## 3.17.2
 
 - Revisão humana trecho a trecho na tela da VSL: menções duvidosas, quem fala e áudios com alerta aparecem um trecho por vez, com Anterior / Próximo e setas do teclado. Escolher uma opção já leva ao próximo trecho.
+- Tela da revisão no visual do protótipo: player próprio com a onda real do áudio e o tempo (um toca por vez e para ao trocar de trecho), amostras de cada speaker lado a lado, opções maiores, "Sem palpite" quando o app não reconhece a voz, atalhos do teclado na tela, o trecho que falta pisca com o aviso ao lado do botão, o foco vai para **Confirmar e continuar** quando tudo foi respondido e o aviso final resume as escolhas ("4 trocados, 2 mantidos"). Enquanto o app trabalha, o card diz "O que está acontecendo".
 - Novo: confirmar o speaker ("Há speaker a confirmar") e dizer que um áudio é de outro speaker direto na tela da VSL. A fala é gerada de novo com a voz certa.
 - Takes sem gargalo, num clique ou sozinho: fala sem quantidade usa takes UGC sorteados; quantidade sem take na pasta usa takes sem quantidade (UGC, esteira, estoque); aparições do produto antigo na imagem são cobertas automaticamente; sem nenhum material, o trecho vira marcador para o Premiere e a montagem segue.
 - Produto sem pasta própria de takes usa a pasta de UGC/genéricos da raiz.

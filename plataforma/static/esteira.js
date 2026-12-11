@@ -195,34 +195,98 @@
  };
  const clipOf = (item, r, x) => x.audio ? files(item.pasta, x.audio) : r.fonte ? files(item.pasta, r.fonte) + '#t=' + (x.inicio_ms / 1000).toFixed(2) + ',' + (x.fim_ms / 1000).toFixed(2) : '';
  const radio = (name, value, label, tip) => `<label data-ajuda="${esc(tip)}"><input type="radio" name="${esc(name)}" value="${esc(value)}"> ${label}</label>`;
+ // Player dos trechos: botão, onda e tempo. Um toca por vez; "#t=início,fim" toca só o trecho do vídeo original.
+ const ICON_PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>';
+ const ICON_PAUSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zM9 3h3v10H9z"/></svg>';
+ const secs = s => { const t = Math.max(0, Math.round(s || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+ function player(src, label, ms, mini) {
+  if (!src) return '';
+  return `<div class="rm-play${mini ? ' mini' : ''}" data-src="${esc(src)}"><button type="button" class="rm-play-btn" aria-label="Ouvir ${esc(label)}" data-ajuda="Toca ${esc(label)}. Clique de novo para pausar.">${ICON_PLAY}</button><span class="rm-wave" aria-hidden="true">${'<i></i>'.repeat(mini ? 24 : 48)}</span><small>${ms > 0 ? secs(ms / 1000) : ''}</small></div>`;
+ }
+ // A onda é a do próprio áudio quando ele é um arquivo de áudio pequeno; trecho do vídeo original fica com barras neutras.
+ const PEAKS = new Map();
+ function drawPeaks(el) {
+  const src = el.dataset.src, bars = [...el.querySelectorAll('.rm-wave i')];
+  const apply = list => list && list.length === bars.length && bars.forEach((b, i) => { b.style.height = Math.round(18 + 82 * list[i]) + '%'; });
+  if (PEAKS.has(src)) { const v = PEAKS.get(src); if (v instanceof Promise) v.then(apply); else apply(v); return; }
+  if (src.includes('#') || !window.OfflineAudioContext) return;
+  const job = fetch(src).then(r => r.ok ? r.arrayBuffer() : null).then(buf => {
+   if (!buf || buf.byteLength > 25 * 1024 * 1024) return null;
+   return new OfflineAudioContext(1, 1, 44100).decodeAudioData(buf);
+  }).then(audio => {
+   if (!audio) return null;
+   const data = audio.getChannelData(0), size = Math.max(1, Math.floor(data.length / bars.length)), out = [];
+   for (let i = 0; i < bars.length; i++) { let peak = 0; for (let j = i * size, end = Math.min(data.length, j + size); j < end; j += 16) peak = Math.max(peak, Math.abs(data[j])); out.push(peak); }
+   const top = Math.max(...out) || 1, list = out.map(v => v / top);
+   PEAKS.set(src, list);
+   const small = el.querySelector('small'); if (small && !small.textContent) small.textContent = secs(audio.duration);
+   return list;
+  }).catch(() => { PEAKS.set(src, null); return null; });
+  PEAKS.set(src, job); job.then(apply);
+ }
+ let playing = null;
+ function stopPlayer() {
+  if (!playing) return;
+  const {el, audio, raf} = playing; playing = null;
+  cancelAnimationFrame(raf); audio.pause(); audio.removeAttribute('src'); audio.load();
+  el.classList.remove('on'); el.querySelector('.rm-play-btn').innerHTML = ICON_PLAY;
+  el.querySelectorAll('.rm-wave i').forEach(b => b.classList.remove('p'));
+ }
+ function togglePlayer(el) {
+  if (playing?.el === el) { if (playing.audio.paused) { playing.audio.play().catch(() => {}); } else { playing.audio.pause(); } return; }
+  stopPlayer();
+  const src = el.dataset.src, fragment = /#t=([\d.]+)(?:,([\d.]+))?/.exec(src);
+  const start = fragment ? +fragment[1] : 0, endAt = fragment && fragment[2] ? +fragment[2] : null;
+  const audio = new Audio(src), bars = [...el.querySelectorAll('.rm-wave i')], btn = el.querySelector('.rm-play-btn'), small = el.querySelector('small');
+  playing = {el, audio, raf: 0};
+  el.classList.add('on');
+  const tick = () => {
+   if (!playing || playing.audio !== audio) return;
+   if (!document.body.contains(el)) return stopPlayer();
+   const end = endAt ?? (isFinite(audio.duration) ? audio.duration : 0), length = Math.max(.01, end - start);
+   const done = Math.min(1, Math.max(0, (audio.currentTime - start) / length));
+   bars.forEach((b, i) => b.classList.toggle('p', i / bars.length < done));
+   if (small && end) small.textContent = secs(audio.currentTime - start) + ' / ' + secs(length);
+   if (endAt !== null && audio.currentTime >= endAt) { audio.pause(); audio.currentTime = start; }
+   playing.raf = requestAnimationFrame(tick);
+  };
+  audio.addEventListener('play', () => { btn.innerHTML = ICON_PAUSE; });
+  audio.addEventListener('pause', () => { btn.innerHTML = ICON_PLAY; });
+  audio.addEventListener('ended', () => { btn.innerHTML = ICON_PLAY; });
+  audio.addEventListener('error', () => { if (playing?.audio === audio) { stopPlayer(); toast('Não consegui tocar este áudio. Abra o estúdio para ouvir o trecho.', true); } });
+  audio.play().catch(() => {});
+  playing.raf = requestAnimationFrame(tick);
+ }
+
  // Revisão humana trecho a trecho: um trecho por vez, com Anterior / Próximo. Escolher uma opção já leva ao próximo.
  function steps(kind, intro, cards) {
   return `<div class="rm-vsl-review rm-steps" data-review="${kind}">
    <p class="small mute">${intro}</p>
    <div class="rm-step-bar"><span class="rm-step-count" aria-live="polite"></span><span class="rm-step-dots" aria-hidden="true">${cards.map(() => '<i></i>').join('')}</span></div>
    ${cards.join('')}
+   ${cards.length > 1 ? `<p class="rm-step-keys">Atalhos: <kbd>←</kbd> <kbd>→</kbd> trocam de trecho. Escolher uma opção já leva ao próximo.</p>` : ''}
    ${cards.length > 1 ? `<div class="rm-step-nav"><button type="button" class="btn ghost" data-step="-1" data-ajuda="Volta para o trecho anterior. O que você já escolheu fica guardado.">← Anterior</button><button type="button" class="btn ghost" data-step="1" data-ajuda="Vai para o próximo trecho. Use também as setas ← e → do teclado.">Próximo →</button></div>` : ''}
   </div>`;
  }
  function reviewHTML(item) {
   const r = item.revisao;
   if (!r || !item.pasta) return '';
-  const samples = (r.speakers || []).filter(x => x.amostra).map(x => `<span class="rm-rev-sample">Speaker ${esc(x.speaker)} <audio controls preload="none" src="${files(item.pasta, x.amostra)}" aria-label="Amostra do speaker ${esc(x.speaker)}"></audio></span>`).join('');
+  const samples = (r.speakers || []).filter(x => x.amostra).map(x => `<span class="rm-rev-sample">Speaker ${esc(x.speaker)} ${player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker, 0, true)}</span>`).join('');
   if (r.tipo === 'mencoes') return steps('mencoes', `Ouça cada trecho e diga se a palavra marcada é o produto ${r.produto_antigo ? '<b>' + esc(r.produto_antigo) + '</b>' : 'antigo'}.`,
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-ajuda="O app achou uma palavra parecida com o produto antigo neste trecho. Ouça e escolha uma das opções.">
      <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span></div>
      <p>${marked(x.original, x.mencoes)}</p>
      <p class="rm-rev-new"><span>Se trocar, fica:</span> ${esc(x.novo)}</p>
-     <audio controls preload="none" src="${clipOf(item, r, x)}" aria-label="Ouvir o trecho de ${clock(x.inicio_ms)}"></audio>
+     ${player(clipOf(item, r, x), 'o trecho de ' + clock(x.inicio_ms), x.fim_ms - x.inicio_ms)}
      <div class="rm-rev-choice" role="radiogroup" aria-label="Trecho de ${clock(x.inicio_ms)}">
       ${radio('m-' + x.id, '1', 'É o produto · trocar', 'A palavra marcada é o produto antigo. O trecho será trocado pelo texto novo.')}
       ${radio('m-' + x.id, '0', 'Não é · manter', 'A palavra marcada não é o produto. O trecho fica como está.')}
      </div></div>`));
   if (r.tipo === 'speakers') return steps('speakers', 'Ouça cada trecho e escolha quem está falando. A fala nova é gerada com a voz dessa pessoa.',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-ajuda="O app não teve certeza de quem fala neste trecho. Ouça e escolha a pessoa.">
-     <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span>${x.sugestao ? `<span class="rm-rev-hint">Palpite do app: speaker ${esc(x.sugestao)}</span>` : ''}</div>
+     <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span>${x.sugestao ? `<span class="rm-rev-hint">Palpite do app: speaker ${esc(x.sugestao)}</span>` : '<span class="rm-rev-hint warn" data-ajuda="O app não reconheceu a voz deste trecho. Ouça e compare com as amostras abaixo.">Sem palpite</span>'}</div>
      <p>${esc(x.original)}</p>
-     <audio controls preload="none" src="${clipOf(item, r, x)}" aria-label="Ouvir o trecho de ${clock(x.inicio_ms)}"></audio>
+     ${player(clipOf(item, r, x), 'o trecho de ' + clock(x.inicio_ms), x.fim_ms - x.inicio_ms)}
      <div class="rm-rev-choice" role="radiogroup" aria-label="Quem fala em ${clock(x.inicio_ms)}">
       ${r.speakers.map(sp => radio('s-' + x.id, sp.speaker, 'Speaker ' + esc(sp.speaker), 'Quem fala neste trecho é o speaker ' + sp.speaker + '.')).join('')}
      </div>
@@ -232,7 +296,7 @@
      <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span><span class="rm-rev-hint">Voz atual: speaker ${esc(x.speaker)}</span></div>
      <p>${esc(x.novo)}</p>
      ${x.alertas.length ? `<ul class="rm-rev-alerts">${x.alertas.map(a => `<li>Possível repetição: “${esc(a)}”</li>`).join('')}</ul>` : ''}
-     <audio controls preload="none" src="${files(item.pasta, x.audio)}" aria-label="Ouvir a fala nova"></audio>
+     ${player(files(item.pasta, x.audio), 'a fala nova de ' + clock(x.inicio_ms))}
      <div class="rm-rev-choice" role="radiogroup" aria-label="Fala de ${clock(x.inicio_ms)}">
       ${radio('a-' + x.id, 'ok', 'Está certo', 'A fala nova está certa. Ela é aprovada e entra na montagem.')}
       ${(r.speakers || []).filter(sp => sp.speaker !== x.speaker).map(sp => radio('a-' + x.id, 'sp:' + sp.speaker, 'É o speaker ' + esc(sp.speaker), 'A voz deveria ser do speaker ' + sp.speaker + '. O app gera esta fala de novo com a voz certa.')).join('')}
@@ -242,7 +306,7 @@
     <p class="small mute">Ouça a amostra de quem fala e informe o ID da voz que vai gravar as falas novas.</p>
     ${r.speakers.map(x => `<div class="rm-rev" data-speaker="${esc(x.speaker)}">
      <div class="rm-rev-top"><b>Speaker ${esc(x.speaker)}</b></div>
-     ${x.amostra ? `<audio controls preload="none" src="${files(item.pasta, x.amostra)}" aria-label="Amostra do speaker ${esc(x.speaker)}"></audio>` : ''}
+     ${x.amostra ? player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker) : ''}
      <label class="f" data-ajuda="O ID da voz no serviço de voz configurado em Ajustes → Integrações (por exemplo, o Voice ID do ElevenLabs).">ID da voz<input data-voice="${esc(x.speaker)}" autocomplete="off" maxlength="200" placeholder="Cole o ID da voz"></label>
      <label class="rm-auto-check" data-ajuda="Guarda esta voz em Ajustes. Nas próximas VSLs o speaker ${esc(x.speaker)} usa esta voz sem perguntar."><input type="checkbox" data-voice-default="${esc(x.speaker)}" checked> Usar nas próximas VSLs</label>
     </div>`).join('')}</div>`;
@@ -315,21 +379,21 @@
    const running = RUNNING.has(item.status);
    const actions = actionsFor(item);
    if (typeof item.mostrar_ferramentas === 'boolean') tools = item.mostrar_ferramentas;
+   stopPlayer();
    const keepContext = body.querySelector('.rm-vsl-context');
    const values = keepContext ? Object.fromEntries([...keepContext.querySelectorAll('input[data-field],#rm-vsl-takes')].map(n => [n.dataset.field || n.id, n.value])) : {};
    body.innerHTML = `
     <header class="rm-vsl-title"><div><h1>${esc(item.titulo || item.demanda || 'VSL')}</h1>
      <p class="rm-vsl-meta">${[item.produto_novo && `Produto novo <b>${esc(item.produto_novo)}</b>`, item.demanda && esc(item.demanda), item.squad && esc(item.squad), item.prazo && 'Prazo ' + esc(item.prazo)].filter(Boolean).map(x => `<span>${x}</span>`).join('')}</p></div>${chipOf(item.status)}</header>
     <section class="card rm-vsl-now" data-status="${esc(item.status)}" data-ajuda="Aqui aparece só o que você precisa fazer nesta VSL. Todo o resto o app faz sozinho.">
-     <p class="rm-vsl-ask">O que fazer agora</p>
+     <p class="rm-vsl-ask">${running ? 'O que está acontecendo' : 'O que fazer agora'}</p>
      <h2>${esc(running ? NEXT[item.status] : item.status === 'concluida' ? NEXT.concluida : (item.mensagem || label))}</h2>
      ${running && item.mensagem ? `<p class="rm-vsl-step" role="status">${esc(item.mensagem)}</p>` : ''}
      <div class="rm-vsl-progress big"><div class="bar ${running && !item.progresso ? 'ind' : ''}"><i style="width:${item.progresso || 0}%"></i></div><span>${item.progresso || 0}%</span></div>
      ${item.aviso ? `<p class="rm-vsl-aviso">${esc(item.aviso)}</p>` : ''}
      ${contextHTML(item)}
-     <p class="rm-vsl-error" id="rm-vsl-error" role="alert"></p>
      <div class="rm-vsl-actions">${actions.map(x => { const tip = esc(x.help || HELP.action[x.run || x.kind] || ''); return x.href ? `<a class="btn ${x.ghost ? '' : 'pri'}" href="${esc(x.href)}"${x.download ? ' download' : ''} data-ajuda="${tip}">${esc(x.label)}</a>` : `<button type="button" class="btn ${x.ghost ? '' : 'pri'}" data-run="${esc(x.run)}" data-ajuda="${tip}">${esc(x.label)}</button>`; }).join('')}
-      ${tools ? `<button type="button" class="btn ghost" id="rm-vsl-more" aria-expanded="${more}" data-ajuda="Ferramentas extras desta VSL: estúdio completo, pasta do projeto, dados da demanda e arquivos. Ligado em Ajustes → Automação.">Mais ferramentas</button>` : ''}</div>
+      ${tools ? `<button type="button" class="btn ghost" id="rm-vsl-more" aria-expanded="${more}" data-ajuda="Ferramentas extras desta VSL: estúdio completo, pasta do projeto, dados da demanda e arquivos. Ligado em Ajustes → Automação.">Mais ferramentas</button>` : ''}<span class="rm-vsl-error" id="rm-vsl-error" role="alert"></span></div>
      <div class="rm-vsl-more" id="rm-vsl-more-panel" ${more && tools ? '' : 'hidden'}>${moreTools(item).map(([t, d, o]) => o.href ? `<a href="${esc(o.href)}"><b>${esc(t)}</b><small>${esc(d)}</small></a>` : `<button type="button" data-run="${esc(o.run)}"><b>${esc(t)}</b><small>${esc(d)}</small></button>`).join('')}</div>
      <div id="rm-vsl-extra">${extra}</div>
     </section>
@@ -373,7 +437,7 @@
     if (kind === 'arquivos') { extra = extra ? '' : `<div class="rm-vsl-files">${deliveryLinks(item)}</div>`; draw(); return; }
     if (kind === 'dados-demanda') { extra = extra ? '' : demandForm(item); draw(); bindDemandForm(); return; }
     if (kind === 'escolher-pasta') { const folder = await chooseFolder(); if (folder) { const n = $('#rm-vsl-takes'); if (n) n.value = folder; } return; }
-    let body = {};
+    let body = {}, summary = '';
     if (kind === 'dados') {
      const values = Object.fromEntries([...document.querySelectorAll('.rm-vsl-context [data-field]')].map(n => [n.dataset.field, n.value.trim()]));
      if (Object.values(values).some(v => !v)) throw Error('Preencha o campo para continuar.');
@@ -390,10 +454,12 @@
      // Cada trecho precisa de uma escolha: o primeiro sem resposta aparece na tela.
      const rows = [...document.querySelectorAll(`[data-review="${kind}"] .rm-rev`)];
      const undecided = rows.findIndex(row => !row.querySelector('input:checked'));
-     if (undecided >= 0) { goStep(undecided); throw Error(`Falta escolher no trecho ${undecided + 1} de ${rows.length}.`); }
+     if (undecided >= 0) { goStep(undecided); const card = rows[undecided]; card.classList.remove('rm-flash'); void card.offsetWidth; card.classList.add('rm-flash'); throw Error(`Falta escolher no trecho ${undecided + 1} de ${rows.length}.`); }
      const value = row => row.querySelector('input:checked').value;
      if (kind === 'mencoes') body = {decisoes: Object.fromEntries(rows.map(row => [row.dataset.id, value(row) === '1']))};
      if (kind === 'speakers') body = {speakers: Object.fromEntries(rows.map(row => [row.dataset.id, value(row)]))};
+     const count = v => rows.filter(row => value(row) === v).length;
+     summary = kind === 'mencoes' ? `${count('1')} trocado(s), ${count('0')} mantido(s)` : kind === 'audios' ? `${count('ok')} aprovada(s), ${rows.length - count('ok')} gerada(s) de novo` : '';
      if (kind === 'audios') {
       body = {aprovar: {}, speaker: {}};
       for (const row of rows) { const v = value(row); if (v === 'ok') body.aprovar[row.dataset.id] = row.dataset.hash; else body.speaker[row.dataset.id] = v.slice(3); }
@@ -406,7 +472,7 @@
     }
     item = await act(item.id, kind, body);
     lastJSON = JSON.stringify(item);
-    if (['mencoes', 'vozes', 'audios', 'speakers'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); stepAt = 0; toast('Revisão salva. O app continuou sozinho.'); }
+    if (['mencoes', 'vozes', 'audios', 'speakers'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); stepAt = 0; toast(summary ? `Revisão salva: ${summary}. O app continuou sozinho.` : 'Revisão salva. O app continuou sozinho.'); }
     if (kind === 'arquivar') { toast(item.arquivada ? 'Arquivada. Fica no histórico de VSL / Demandas.' : 'De volta à lista.'); }
     draw(); schedule();
    } catch (e) {
@@ -462,7 +528,9 @@
     const cards = stepCards();
     const next = cards.findIndex((c, i) => i > stepAt && !c.querySelector('input:checked'));
     const any = next >= 0 ? next : cards.findIndex(c => !c.querySelector('input:checked'));
+    error('');
     if (any >= 0 && any !== stepAt) setTimeout(() => goStep(any), 450);
+    else if (any < 0) setTimeout(() => container.querySelector('.rm-vsl-actions .btn.pri')?.focus(), 300);
    }
    else if (n.matches('[data-audio-ok],[data-voice-default]')) picks[(n.dataset.voiceDefault ? 'vd-' + n.dataset.voiceDefault : 'ok-' + n.closest('.rm-rev').dataset.id)] = n.checked;
   });
@@ -489,8 +557,9 @@
    if (!cards.length) return;
    const previous = cards[stepAt];
    stepAt = Math.max(0, Math.min(cards.length - 1, index));
-   previous?.querySelectorAll('audio').forEach(a => a.pause());
+   if (previous !== cards[stepAt]) stopPlayer();
    cards.forEach((c, i) => { c.hidden = i !== stepAt; });
+   cards[stepAt].querySelectorAll('.rm-play').forEach(drawPeaks);
    const prev = container.querySelector('[data-step="-1"]'), next = container.querySelector('[data-step="1"]');
    if (prev) prev.disabled = stepAt === 0;
    if (next) next.disabled = stepAt === cards.length - 1;
@@ -504,6 +573,8 @@
   container.addEventListener('click', e => {
    const step = e.target.closest('[data-step]');
    if (step) { goStep(stepAt + Number(step.dataset.step)); return; }
+   const play = e.target.closest('.rm-play-btn');
+   if (play) { togglePlayer(play.closest('.rm-play')); return; }
    const b = e.target.closest('[data-run]');
    if (b) { e.preventDefault(); run(b.dataset.run, b); return; }
    if (e.target.closest('#rm-vsl-more')) { more = !more; draw(); }
