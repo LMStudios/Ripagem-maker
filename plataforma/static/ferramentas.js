@@ -66,6 +66,11 @@
    ['tratamento', 'Limpar áudio', 'Apare o silêncio das bordas e reduza o ruído.', 'audio'],
    ['separacao', 'Separar voz e trilha', 'Extraia voz e música em arquivos separados.', 'split'],
   ]},
+  {name: 'Demandas e nomes', links: [
+   ['/fatiador?inicio=novo', 'Troca de potes manual', 'Fluxo completo etapa por etapa, sem demanda do squad.', 'edit'],
+   ['#/demanda', 'Microlead’s', 'Combine fontes e entregue novas aberturas em vídeo ou XML.', 'split'],
+   ['#/nomes', 'Nomenclatura VTurb', 'Padronize nomes de VSL, versões, microleads e ofertas.', 'text'],
+  ]},
   {name: 'Imagem e entrega', items: [
    ['takes', 'Preparar takes', 'Escolha os vídeos que cobrem as falas substituídas.', 'film'],
    ['broll', 'Caçar B-rolls', 'Busque, assista e baixe clipes para seus vídeos.', 'film'],
@@ -89,15 +94,18 @@
   const d = await api('/api/ferramentas');
   if (location.hash.split('?')[0] !== '#/ferramentas') return;
   const catalog = new Map(d.ferramentas.map(t => [t.id, t]));
-  const labels = new Map(toolGroups.flatMap(g => g.items).map(([id, name]) => [id, name]));
+  const labels = new Map(toolGroups.flatMap(g => g.items || []).map(([id, name]) => [id, name]));
   const options = d.projetos.map(p => `<option value="${esc(p.pasta)}">${esc(p.nome)}${p.produto ? ' · ' + esc(p.produto) : ''} · ${date(p.atualizado)}</option>`).join('');
   $('#view').innerHTML = `<div class="rm-catalog">
-   <header class="rm-catalog-header"><span class="rm-catalog-kicker">ÁREA DE EDIÇÃO</span><h1>Ferramentas avulsas</h1>
-    <p>Escolha o que você quer fazer agora. Você escolhe o arquivo ou o projeto no próximo passo.</p></header>
+   <header class="rm-catalog-header"><span class="rm-catalog-kicker">FORA DA ESTEIRA</span><h1>Ferramentas avulsas</h1>
+    <p>Tarefas independentes, sem precisar de uma demanda. Você escolhe o arquivo ou o projeto no próximo passo.</p>
+    <input type="search" class="rm-catalog-search" id="rm-catalog-search" placeholder="Buscar ferramenta" aria-label="Buscar ferramenta"></header>
    <div class="rm-catalog-groups">${toolGroups.map((g, i) => `
     <section class="rm-catalog-group" aria-labelledby="rm-catalog-group-${i}">
      <h2 id="rm-catalog-group-${i}">${esc(g.name)}</h2>
-     <ul>${g.items.filter(([id]) => catalog.has(id)).map(([id, title, summary, icon]) => {
+     <ul>${(g.links || []).map(([href, title, summary, icon]) => `<li><a class="rm-catalog-tool" href="${href}">
+       ${toolIcon(icon)}<span class="rm-catalog-copy"><strong>${esc(title)}</strong><span>${esc(summary)}</span></span>
+       <span class="rm-catalog-arrow" aria-hidden="true">›</span></a></li>`).join('')}${(g.items || []).filter(([id]) => catalog.has(id)).map(([id, title, summary, icon]) => {
       const t = catalog.get(id);
       return `<li><button type="button" class="ghost rm-catalog-tool" data-tool="${id}" aria-haspopup="dialog">
        ${toolIcon(icon)}<span class="rm-catalog-copy"><strong>${esc(title)}</strong><span>${esc(summary)}</span></span>
@@ -106,13 +114,23 @@
       </button></li>`;
      }).join('')}</ul>
     </section>`).join('')}</div>
-   <p class="rm-catalog-foot">Precisa fazer todas as etapas? <a href="/fatiador">Abrir o fluxo de troca de potes</a></p>
+   <p class="rm-catalog-foot">Recebeu uma demanda do squad? Ela anda sozinha em <a href="#/">VSL / Demandas</a>.</p>
    <dialog class="rm-catalog-dialog" aria-labelledby="rm-tool-title"></dialog>
   </div>`;
+  const search = $('#rm-catalog-search');
+  const plain = t => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  search.oninput = () => {
+   const q = plain(search.value).trim();
+   document.querySelectorAll('.rm-catalog-group').forEach(group => {
+    let shown = 0;
+    group.querySelectorAll('li').forEach(li => { const hit = !q || plain(li.textContent).includes(q); li.hidden = !hit; shown += hit; });
+    group.hidden = !shown;
+   });
+  };
   const dialog = $('.rm-catalog-dialog');
   let trigger;
   dialog.addEventListener('close', () => trigger?.focus());
-  $$('.rm-catalog-tool').forEach(button => button.onclick = () => {
+  $$('button.rm-catalog-tool').forEach(button => button.onclick = () => {
    const t = catalog.get(button.dataset.tool);
    const isTreatment = t.id === 'tratamento';
    const step = isTreatment ? 3 : t.etapa;
@@ -207,9 +225,5 @@
   };
  };
 
- const nav = document.querySelector('.nav a[href="/fatiador"]');
- if (nav && !document.querySelector('.nav a[data-r="/ferramentas"]')) {
-  nav.insertAdjacentHTML('afterend', '<a href="#/ferramentas" data-r="/ferramentas"><span class="ico" aria-hidden="true">▦</span>Ferramentas avulsas</a><a href="#/projetos" data-r="/projetos"><span class="ico" aria-hidden="true">▤</span>Projetos</a>');
-  nav.innerHTML = '<span class="ico" aria-hidden="true">✂</span>Troca de potes';
- }
+ // A navegação principal tem só três seções (VSL / Demandas, Ajustes, Ferramentas avulsas): nada é injetado na barra lateral.
 })();

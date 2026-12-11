@@ -1,5 +1,37 @@
 # Notas de versão
 
+## 3.17.2
+
+- Revisão humana trecho a trecho na tela da VSL: menções duvidosas, quem fala e áudios com alerta aparecem um trecho por vez, com Anterior / Próximo e setas do teclado. Escolher uma opção já leva ao próximo trecho.
+- Tela da revisão no visual do protótipo: player próprio com a onda real do áudio e o tempo (um toca por vez e para ao trocar de trecho), amostras de cada speaker lado a lado, opções maiores, "Sem palpite" quando o app não reconhece a voz, atalhos do teclado na tela, o trecho que falta pisca com o aviso ao lado do botão, o foco vai para **Confirmar e continuar** quando tudo foi respondido e o aviso final resume as escolhas ("4 trocados, 2 mantidos"). Enquanto o app trabalha, o card diz "O que está acontecendo".
+- Novo: confirmar o speaker ("Há speaker a confirmar") e dizer que um áudio é de outro speaker direto na tela da VSL. A fala é gerada de novo com a voz certa.
+- Takes sem gargalo, num clique ou sozinho: fala sem quantidade usa takes UGC sorteados; quantidade sem take na pasta usa takes sem quantidade (UGC, esteira, estoque); aparições do produto antigo na imagem são cobertas automaticamente; sem nenhum material, o trecho vira marcador para o Premiere e a montagem segue.
+- Produto sem pasta própria de takes usa a pasta de UGC/genéricos da raiz.
+- Montagem do áudio funciona com FFmpeg 6 ou mais antigo (antes falhava com "Option not found"; o FFmpeg 7+ segue igual).
+- Limpeza de cópias duplicadas: fora do Mac (sem clonagem do APFS), nada é trocado e o app avisa, em vez de parar com erro no Windows.
+- Takes cobertos só por marcadores para o Premiere agora preparam e exportam.
+- Testes: vídeos sintéticos são gerados quando `tests/fixtures` falta; testes que dependem de casos reais de clientes são pulados sem eles.
+
+## 3.17.1
+
+- Demanda que chega pela pasta ou pelo endereço do squad começa sozinha, com a lista aberta: lê o produto novo, baixa a VSL do link da task e transcreve. O que já estava na pasta na primeira leitura espera um clique.
+- O download da VSL começa antes da autorização de créditos. Autorizou durante o download, a transcrição começa sozinha no fim.
+- Links da task: o app escolhe o de vídeo (nunca uma pasta do Drive), aceita Dropbox e tenta páginas de player. `Produto: Antigo -> Novo` preenche os dois.
+- Menções com grafia parecida, voz de speaker e áudio com alerta são resolvidos no centro da tela da VSL, com um único botão **Confirmar e continuar**. "Retomar após revisar" saiu: ao voltar do estúdio, o app continua sozinho.
+- **Mais ferramentas** só aparece para quem ligar em Ajustes → Automação.
+- Ajuda ao passar o mouse em botões, campos, etapas e cards, no painel e no estúdio.
+
+## 3.17.0
+
+- O app abre em **VSL / Demandas**: um clique na demanda do squad cria ou retoma o projeto. O app localiza ou baixa a VSL, transcreve e segue no modo automático até a entrega, pausando só quando há uma decisão do editor.
+- Demandas chegam coladas, por uma pasta compartilhada do squad ou por um endereço JSON. O app lê VSL, produto novo e antigo, oferta, modo de uso, prazo, squad e instruções, sem inventar o que falta.
+- Cada VSL mostra o andamento real (transcrição, produto, speakers, menções, textos, falas, takes e entrega) e uma única próxima ação, com no máximo três botões na etapa.
+- Navegação principal com três seções: VSL / Demandas, Ajustes e Ferramentas avulsas. Projetos, Microlead’s, Nomenclatura, Experiência Studio e Equipe foram para dentro dessas seções. A busca Ctrl/⌘ K saiu.
+- Nova aba **Ajustes → Automação e demandas**: pasta de demandas, pasta das VSLs, pasta raiz dos takes, vozes padrão, idioma, autorização de consumo e limites de minutos de transcrição.
+- Com a lista de VSL / Demandas aberta, um aviso aparece quando uma VSL fica pronta, passa a precisar do editor ou para com erro.
+- Ferramentas avulsas ganham busca e reúnem Microlead’s, Nomenclatura VTurb e a troca de potes manual.
+- Detalhes em [LEIA-ME-ESTEIRA.md](LEIA-ME-ESTEIRA.md).
+
 ## 3.16.0
 
 - Nova aparência: paleta, tipografia, botões, campos, abas, avisos e diálogos seguem um único sistema visual no painel e na Troca de potes.

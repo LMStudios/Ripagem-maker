@@ -1,4 +1,5 @@
 import json
+import fixtures_sinteticas  # gera vídeos de teste se tests/fixtures faltar
 import shutil
 import subprocess
 import tempfile

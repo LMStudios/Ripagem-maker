@@ -34,6 +34,28 @@ FFMPEG = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
 FFPROBE = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
 PY = sys.executable
 
+
+_FFMPEG_MAJOR = {}
+
+
+def ffmpeg_major(binary=None):
+    """Versão principal do FFmpeg instalado (0 se não der para ler, como em builds de git)."""
+    binary = binary or FFMPEG
+    if binary not in _FFMPEG_MAJOR:
+        try:
+            line = subprocess.run([binary, "-version"], capture_output=True, text=True, timeout=20).stdout.split("\n", 1)[0]
+            found = re.search(r"version n?(\d+)\.", line)
+            _FFMPEG_MAJOR[binary] = int(found[1]) if found else 0
+        except (OSError, subprocess.SubprocessError):
+            _FFMPEG_MAJOR[binary] = 0
+    return _FFMPEG_MAJOR[binary]
+
+
+def filter_complex_file(path):
+    """Filtros lidos de arquivo. "-/filter_complex" só existe do FFmpeg 7 em diante; antes, "-filter_complex_script"."""
+    major = ffmpeg_major()
+    return ["-filter_complex_script" if 0 < major < 7 else "-/filter_complex", str(path)]
+
 DEFAULT_RULES = {
     "lead_min_s": 6,
     "lead_max_s": 120,
@@ -125,7 +147,8 @@ class Job:
 
 JOBS = {}
 # "visual": leitura de quadros não espera nem trava renders e amostras de voz.
-QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue()}
+# "esteira": cópia e download das VSLs das demandas, sem esperar renders de outros projetos.
+QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "esteira": queue.Queue()}
 HISTORY = WS / "tarefas_concluidas.json"
 HISTORY_LOCK = threading.Lock()
 

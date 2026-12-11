@@ -1,0 +1,342 @@
+"""Esteira de demandas: leitura da task, início sem cliques extras, pendências e andamento real."""
+import json
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from plataforma import armazenamento as STORAGE, automatico as A, esteira as E, ml_core as M, trocas as T
+
+TASK = """VSL 12 - Emagrecimento lead nova
+Squad: Ripagem 2
+ID: RIP-482
+Produto antigo: Glucoshield
+Produto novo: Glycowise
+Link da VSL: https://drive.google.com/file/d/abc123/view
+Modo de uso: cápsulas para gotas
+Oferta: 2/3/6 para 1/3/6 ($59/$39/$29 - $59/$117/$174)
+Prazo: 12/12/2026
+Obs: manter a trilha original
+"""
+
+
+def make_video(path, seconds=2):
+    subprocess.run([M.FFMPEG, '-y', '-v', 'error', '-f', 'lavfi', '-i', f'color=black:s=160x90:r=25:d={seconds}',
+                    '-f', 'lavfi', '-i', f'sine=frequency=440:duration={seconds}', '-shortest',
+                    '-c:v', 'libx264', '-c:a', 'aac', str(path)], check=True)
+
+
+class ParseTests(unittest.TestCase):
+    def test_squad_task_fields_are_read_without_inventing(self):
+        d = E.parse_task(TASK)
+        self.assertEqual(d['squad'], 'Ripagem 2')
+        self.assertEqual(d['demanda'], 'RIP-482')
+        self.assertEqual(d['produto_antigo'], 'Glucoshield')
+        self.assertEqual(d['produto_novo'], 'Glycowise')
+        self.assertEqual(d['vsl_url'], 'https://drive.google.com/file/d/abc123/view')
+        self.assertEqual(d['forma'], {'origem': 'capsule', 'destino': 'dropper'})
+        self.assertIn('2/3/6', d['oferta'])
+        self.assertEqual(d['prazo'], '12/12/2026')
+        self.assertEqual(d['instrucoes'], 'manter a trilha original')
+        self.assertEqual(d['titulo'], 'VSL 12 - Emagrecimento lead nova')
+        self.assertEqual(d['video_local'], '')
+
+    def test_plain_product_is_the_new_product_and_missing_stays_empty(self):
+        d = E.parse_task('Produto: Hemoprime\nVSL: https://example.com/v.mp4')
+        self.assertEqual(d['produto_novo'], 'Hemoprime')
+        self.assertEqual(d['produto_antigo'], '')
+        self.assertEqual(d['squad'], '')
+        self.assertEqual(d['vsl_url'], 'https://example.com/v.mp4')
+
+    def test_json_task_and_local_path(self):
+        d = E.parse_task(json.dumps({'id': 'T-9', 'titulo': 'VSL 3', 'produto_novo': 'Nova', 'arquivo': '/videos/vsl 3.mp4'}))
+        self.assertEqual((d['demanda'], d['produto_novo'], d['video_local']), ('T-9', 'Nova', '/videos/vsl 3.mp4'))
+
+    def test_video_link_prefers_the_video_and_never_a_folder(self):
+        text = ('VSL 9\nProduto novo: Nova\nPágina: https://loja.exemplo.com/oferta\n'
+                'Takes: https://drive.google.com/drive/folders/pasta123\nhttps://drive.google.com/file/d/vid456/view?usp=sharing')
+        self.assertEqual(E.parse_task(text)['vsl_url'], 'https://drive.google.com/file/d/vid456/view?usp=sharing')
+        only_folder = E.parse_task('VSL 9\nProduto novo: Nova\nhttps://drive.google.com/drive/folders/pasta123')
+        self.assertEqual(only_folder['vsl_url'], '')
+
+    def test_product_pair_in_one_line(self):
+        d = E.parse_task('VSL 3\nProduto: Glucoshield -> Glycowise')
+        self.assertEqual((d['produto_antigo'], d['produto_novo']), ('Glucoshield', 'Glycowise'))
+        d = E.parse_task('VSL 3\nProduto: Prostavive')
+        self.assertEqual((d['produto_antigo'], d['produto_novo']), ('', 'Prostavive'))
+
+    def test_ambiguous_form_change_is_not_guessed(self):
+        self.assertEqual(E.form_change('trocar a forma'), {})
+        self.assertEqual(E.form_change('spray para spray'), {})
+
+
+class FlowTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.patches = [patch.object(STORAGE, 'CONFIG', self.root / 'ajustes.json'), patch.object(E, 'ROOT', self.root / 'esteira'),
+                        patch.object(E, 'UPLOADS', self.root / 'uploads'), patch.object(E, 'TRANSCRIPTIONS', {}),
+                        patch.object(E, 'STARTER', self.fake_start)]
+        for item in self.patches:
+            item.start()
+        self.started = []
+        E._SYNC['at'] = 0
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.temp.cleanup()
+
+    def fake_start(self, src, name, lang, prod):
+        self.started.append((Path(src), name, lang, prod))
+        jid = 'j' + str(len(self.started))
+        E.TRANSCRIPTIONS[jid] = {'status': 'running', 'step': 'Transcrevendo', 'pct': 40}
+        return jid
+
+    def wait_prepare(self, did):
+        for _ in range(600):
+            state = E.view(did)
+            if state['status'] not in ('preparando', 'baixando'):
+                return state
+            time.sleep(.05)
+        self.fail('preparo não terminou')
+
+    def test_one_click_needs_authorization_then_starts_with_automatic_config(self):
+        vsls = self.root / 'vsls'
+        vsls.mkdir()
+        make_video(vsls / 'RIP-482 versao final.mp4')
+        E.preferences({'pasta_vsls': str(vsls), 'vozes': 'A=voz_a'})
+        did = E.add(TASK)['id']
+        state = E.act(did, 'abrir')
+        self.assertEqual(state['status'], 'pendencia')
+        self.assertEqual(state['acao']['tipo'], 'autorizar')
+        self.assertFalse(self.started)
+        E.act(did, 'autorizar')
+        state = self.wait_prepare(did)
+        self.assertEqual(state['status'], 'transcrevendo')
+        self.assertGreater(state['progresso'], 5)
+        src, name, lang, prod = self.started[0]
+        self.assertTrue(src.is_file())
+        self.assertTrue((vsls / 'RIP-482 versao final.mp4').is_file(), 'o original do editor não pode ser movido')
+        self.assertEqual((prod['product'], prod['novo'], prod['esteira']), ('Glucoshield', 'Glycowise', did))
+        self.assertEqual(prod['automatico']['vozes'], {'A': 'voz_a'})
+        self.assertEqual(prod['automatico']['pasta'], '')
+        self.assertEqual(prod['automatico']['forma']['destino'], 'dropper')
+        self.assertGreater(E.usage(), 0)
+        # Novo clique enquanto transcreve não inicia outra transcrição.
+        E.act(did, 'abrir')
+        self.assertEqual(len(self.started), 1)
+
+    def test_missing_video_and_missing_product_ask_only_what_is_needed(self):
+        E.preferences({'autoriza_consumo': True})
+        did = E.add('VSL 7 da Ana\nSquad: Alfa')['id']
+        state = E.act(did, 'abrir')
+        self.assertEqual(state['acao']['tipo'], 'dados')
+        self.assertEqual([c['campo'] for c in state['acao']['campos']], ['produto_novo'])
+        state = E.act(did, 'dados', {'valores': {'produto_novo': 'Nova'}})
+        self.assertEqual(state['acao']['tipo'], 'video')
+        self.assertFalse(self.started)
+
+    def test_monthly_limit_blocks_before_consuming(self):
+        video = self.root / 'v.mp4'
+        make_video(video, 3)
+        E.preferences({'autoriza_consumo': True, 'limite_minutos_mes': 0.01})
+        did = E.add(f'Produto novo: Nova\nArquivo: {video}')['id']
+        state = E.act(did, 'abrir')
+        self.assertEqual(state['acao']['tipo'], 'ajustes')
+        self.assertIn('Limite mensal', state['mensagem'])
+        self.assertFalse(self.started)
+
+    def test_transcription_done_links_project_and_shows_real_stages(self):
+        E.preferences({'autoriza_consumo': True})
+        video = self.root / 'v.mp4'
+        make_video(video)
+        did = E.add(f'Produto novo: Nova\nArquivo: {video}')['id']
+        E.act(did, 'abrir')
+        self.wait_prepare(did)
+        projects = self.root / 'Fatiador'
+        out = projects / 'Velho_para_Nova'
+        out.mkdir(parents=True)
+        (out / 'transcricao_bruta.json').write_text('{}')
+        T.write(T.plan_path(out), {'produto': 'Velho', 'produto_novo': 'Nova', 'speakers': ['A'],
+                                   'itens': [{'id': '1', 'aprovado': True, 'original': 'Velho', 'novo': 'Nova', 'speaker': 'A'}]})
+        T.write(A.path(out), {'config': {'pasta': ''}, 'estado': 'pausado', 'fase': 'takes', 'textos': True,
+                              'mensagem': 'Escolha a pasta dos takes deste produto para montar as sobreposições.'})
+        with patch.object(STORAGE, 'roots', return_value=[projects.resolve()]):
+            E.transcription_done(did, out.name)
+            state = E.detail(did)
+            self.assertEqual(state['status'], 'revisao')
+            self.assertEqual(state['acao']['tipo'], 'takes')
+            done = {s['chave']: s['feito'] for s in state['etapas']}
+            self.assertTrue(done['transcricao'] and done['produto_antigo'] and done['textos'])
+            self.assertFalse(done['falas'] or done['takes'] or done['entrega'])
+            self.assertTrue(0 < state['progresso'] < 100)
+            board = E.board()['itens']
+            self.assertEqual(board[0]['id'], did)
+            self.assertFalse(any(c['id'] == 'projeto:' + out.name for c in board), 'projeto da demanda não aparece duplicado')
+
+    def test_shared_folder_source(self):
+        inbox = self.root / 'inbox'
+        inbox.mkdir()
+        (inbox / 'task-1.txt').write_text(TASK, encoding='utf-8')
+        E.preferences({'pasta_demandas': str(inbox)})
+        E.sync_sources(force=True)
+        rows = list(E.load().values())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['origem'], 'pasta')
+        # Edição do editor prevalece sobre a releitura do arquivo.
+        E.set_fields(rows[0]['id'], {'produto_novo': 'Outro'})
+        (inbox / 'task-1.txt').write_text(TASK + '\n', encoding='utf-8')
+        E.sync_sources(force=True)
+        self.assertEqual(E.load()[rows[0]['id']]['produto_novo'], 'Outro')
+
+    def test_takes_folder_matches_product_subfolder_only_when_unique(self):
+        takes = self.root / 'takes'
+        (takes / 'GLYCOWISE').mkdir(parents=True)
+        (takes / 'Outro').mkdir()
+        E.preferences({'pasta_takes': str(takes)})
+        self.assertEqual(E.find_takes({'produto_novo': 'Glycowise'}), str((takes / 'GLYCOWISE').resolve()))
+        self.assertEqual(E.find_takes({'produto_novo': 'Inexistente'}), '')
+
+    def fake_download(self, gate=None):
+        sample = self.root / 'baixado.mp4'
+        make_video(sample)
+
+        def download(job, url):
+            if gate is not None:
+                gate.wait(10)
+            vid = 'teste' + str(time.monotonic_ns())[-8:]
+            M.vdir(vid).mkdir(parents=True)
+            (M.vdir(vid) / 'original.mp4').write_bytes(sample.read_bytes())
+            M.write_meta(vid, id=vid, arquivo='original.mp4')
+            return vid
+        return download
+
+    def test_video_downloads_while_waiting_for_authorization(self):
+        with patch.object(E, 'download_video', self.fake_download()):
+            did = E.add(TASK)['id']
+            E.act(did, 'abrir')
+            state = self.wait_prepare(did)
+            self.assertEqual((state['status'], state['acao']['tipo']), ('pendencia', 'autorizar'))
+            self.assertTrue(state['etapas'][0]['feito'], 'o vídeo já está baixado')
+            self.assertFalse(self.started, 'sem autorização não transcreve')
+            kept = Path(E.load()[did]['video_local'])
+            self.assertTrue(kept.is_file() and kept.is_relative_to(E.ROOT / 'videos'))
+            E.act(did, 'autorizar')
+            state = self.wait_prepare(did)
+            self.assertEqual(state['status'], 'transcrevendo')
+            self.assertEqual(len(self.started), 1)
+
+    def test_authorizing_during_download_starts_when_download_ends(self):
+        import threading
+        gate = threading.Event()
+        with patch.object(E, 'download_video', self.fake_download(gate)):
+            did = E.add(TASK)['id']
+            state = E.act(did, 'abrir')
+            self.assertEqual(state['status'], 'baixando')
+            self.assertEqual(state['acao']['tipo'], 'autorizar')
+            state = E.act(did, 'autorizar')
+            self.assertEqual(state['status'], 'baixando')
+            gate.set()
+            state = self.wait_prepare(did)
+            self.assertEqual(state['status'], 'transcrevendo')
+            self.assertEqual(len(self.started), 1)
+
+    def test_new_squad_task_starts_alone_but_old_ones_wait(self):
+        video = self.root / 'v.mp4'
+        make_video(video)
+        inbox = self.root / 'inbox'
+        inbox.mkdir()
+        (inbox / 'antiga.txt').write_text(f'VSL antiga\nProduto novo: Velha\nArquivo: {video}', encoding='utf-8')
+        E.preferences({'pasta_demandas': str(inbox), 'autoriza_consumo': True})
+        E.sync_sources(force=True)
+        self.assertEqual(E.auto_candidates(), [], 'o que já estava na pasta não começa sozinho')
+        (inbox / 'nova.txt').write_text(f'VSL nova\nProduto novo: Nova\nArquivo: {video}', encoding='utf-8')
+        E.sync_sources(force=True)
+        waiting = E.auto_candidates()
+        self.assertEqual([E.load()[d]['titulo'] for d in waiting], ['VSL nova'])
+        E.auto_start(waiting)
+        self.wait_prepare(waiting[0])
+        self.assertEqual(len(self.started), 1)
+        self.assertEqual(self.started[0][3]['novo'], 'Nova')
+        E.preferences({'iniciar_automaticamente': False})
+        self.assertEqual(E.auto_candidates(), [])
+
+    def test_review_on_vsl_screen_uses_studio_rules_and_resumes(self):
+        out = self.root / 'projeto'
+        plan = {'produto': 'Glucoshield', 'produto_novo': 'Glycowise', 'speakers': ['A'], 'samples': {'A': {'arquivo': 'trocas/amostras/a.mp3'}},
+                'itens': [{'id': 'r1', 'inicio_ms': 41000, 'fim_ms': 43000, 'original': 'Try Glukashield today', 'novo': 'Try Glycowise today',
+                           'speaker': 'A', 'aprovado': False, 'mencoes_revisar': ['Glukashield']}]}
+        with patch.object(T, 'load', return_value=plan), patch.object(T, 'source', return_value=out / '_fonte.mp4'):
+            review = E.review_for(out, 'Há menções com grafia aproximada. Confira os trechos marcados em Falas.')
+            self.assertEqual(review['tipo'], 'mencoes')
+            self.assertEqual(review['itens'][0]['mencoes'], ['Glukashield'])
+            self.assertEqual(review['fonte'], '_fonte.mp4')
+            voices = E.review_for(out, 'Defina a voz para speaker A em Gerar falas por speaker. As amostras locais estão disponíveis.')
+            self.assertEqual(voices['speakers'], [{'speaker': 'A', 'amostra': 'trocas/amostras/a.mp3'}])
+            self.assertIsNone(E.review_for(out, 'A legenda ficou vazia.'))
+        with patch.object(T, 'save') as save, patch.object(A, 'submit') as submit:
+            E.apply_review(out, 'mencoes', {'decisoes': {'r1': True, 'r2': False}})
+            save.assert_called_once_with(out, [{'id': 'r1', 'aprovado': True}, {'id': 'r2', 'mencao_descartada': True}])
+            submit.assert_called_once_with(out)
+            with self.assertRaises(ValueError):
+                E.apply_review(out, 'mencoes', {'decisoes': {}})
+        state = {'config': {'vozes': {'B': 'vb'}}}
+        with patch.object(A, 'load', return_value=state), patch.object(T, 'write') as write, patch.object(A, 'submit'):
+            E.apply_review(out, 'vozes', {'vozes': {'A': ' voz_a '}, 'padrao': True})
+            self.assertEqual(state['config']['vozes'], {'B': 'vb', 'A': 'voz_a'})
+            write.assert_called_once()
+            self.assertEqual(E.preferences()['vozes'], {'A': 'voz_a'})
+            with self.assertRaises(ValueError):
+                E.apply_review(out, 'vozes', {'vozes': {'A': 'id com espaço'}})
+
+    def test_product_without_folder_uses_the_single_ugc_folder(self):
+        takes = self.root / 'takes'
+        (takes / 'Outro produto').mkdir(parents=True)
+        (takes / 'Takes UGC').mkdir()
+        E.preferences({'pasta_takes': str(takes)})
+        self.assertEqual(E.find_takes({'produto_novo': 'Produto Novo'}), str((takes / 'Takes UGC').resolve()))
+        (takes / 'Genericos').mkdir()
+        self.assertEqual(E.find_takes({'produto_novo': 'Produto Novo'}), '')
+
+    def test_speaker_and_audio_review_one_excerpt_at_a_time(self):
+        out = self.root / 'projeto'
+        audio = {'fit': 'trocas/audio/r2.wav', 'aprovado': False, 'texto_hash': 'h2', 'analise': {'alertas': [{'texto': 'today today'}]}}
+        plan = {'speakers': ['A', 'B', 'A_CONFIRMAR'], 'samples': {'B': {'arquivo': 'trocas/amostras/b.mp3'}},
+                'itens': [{'id': 'r1', 'inicio_ms': 1000, 'fim_ms': 2000, 'original': 'Hi', 'novo': 'Hi', 'speaker': 'A_CONFIRMAR', 'aprovado': True},
+                          {'id': 'r2', 'inicio_ms': 3000, 'fim_ms': 4000, 'original': 'Go', 'novo': 'Go now', 'speaker': 'A', 'aprovado': True, 'audio': audio},
+                          {'id': 'r3', 'inicio_ms': 5000, 'fim_ms': 6000, 'original': 'Ok', 'novo': 'Ok', 'speaker': 'B', 'aprovado': True, 'speaker_pendente': True}]}
+        with patch.object(T, 'load', return_value=plan), patch.object(T, 'source', return_value=out / '_fonte.mp4'):
+            review = E.review_for(out, 'Há speaker a confirmar. Ouça o original e confirme a pessoa na etapa Falas.')
+            self.assertEqual(review['tipo'], 'speakers')
+            self.assertEqual([x['id'] for x in review['itens']], ['r1', 'r3'])
+            self.assertEqual([x['sugestao'] for x in review['itens']], ['', 'B'])
+            self.assertEqual([x['speaker'] for x in review['speakers']], ['A', 'B'])
+            audios = E.review_for(out, 'Um áudio tem alertas. Ouça e aprove em Falas antes de retomar.')
+            self.assertEqual(audios['tipo'], 'audios')
+            self.assertEqual(audios['itens'][0]['alertas'], ['today today'])
+            self.assertEqual(audios['itens'][0]['speaker'], 'A')
+        from plataforma import editorial as ED
+        with patch.object(T, 'load', return_value=plan), patch.object(ED, 'assign') as assign, patch.object(T, 'approve_audio') as approve, \
+                patch.object(A, 'submit') as submit:
+            E.apply_review(out, 'speakers', {'speakers': {'r1': 'A', 'r3': 'B'}})
+            self.assertEqual(sorted(c.args[1]['speaker'] for c in assign.call_args_list), ['A', 'B'])
+            assign.reset_mock()
+            E.apply_review(out, 'audios', {'aprovar': {'r2': 'h2'}, 'speaker': {'r9': 'B'}})
+            approve.assert_called_once_with(out, 'r2', 'h2')
+            assign.assert_called_once_with(out, {'speaker': 'B', 'ids': ['r9']})
+            self.assertEqual(submit.call_count, 2)
+            for body in ({'speakers': {'r1': 'Z'}}, {'speakers': {'r1': 'A_CONFIRMAR'}}, {}):
+                with self.assertRaises(ValueError):
+                    E.apply_review(out, 'speakers', body)
+
+    def test_automatic_validation_accepts_missing_takes_folder_only_when_optional(self):
+        with self.assertRaises(ValueError):
+            A.validate({'pasta': '', 'autoriza': True}, False)
+        self.assertEqual(A.validate({'pasta': '', 'autoriza': True, 'pasta_opcional': True}, False)['pasta'], '')
+
+
+if __name__ == '__main__':
+    unittest.main()

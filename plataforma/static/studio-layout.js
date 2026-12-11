@@ -12,6 +12,15 @@
   /* ---------- cabeçalho de uma linha ---------- */
   const head = make('header', 'sl-head', '<a class="sl-brand" href="/" title="Painel"><i></i>Ripagem Maker</a><span class="sl-project" id="sl-project">Troca de potes</span><span id="sl-head-slot" style="display:flex;align-items:center;gap:10px"></span><button type="button" class="ghost" id="sl-folder" hidden>Pasta do projeto</button><button type="button" class="ghost" id="sl-tools" hidden>Ferramentas da etapa</button><a class="sl-link" href="/#/ajustes">Ajustes</a>');
   document.body.prepend(head);
+  // Aberto a partir de VSL / Demandas: o cabeçalho volta para a mesma VSL.
+  const fromVsl = new URLSearchParams(window.location.search).get('vsl');
+  if (fromVsl) {
+    const brand = head.querySelector('.sl-brand');
+    // voltou=1: a tela da VSL continua o processamento sozinha, sem botão de "retomar".
+    brand.href = '/#/vsl?id=' + encodeURIComponent(fromVsl) + '&voltou=1';
+    brand.title = 'Voltar para a VSL. O app continua sozinho a partir daqui.';
+    brand.lastChild.textContent = '← Voltar para a VSL';
+  } else head.querySelector('.sl-brand').title = 'VSL / Demandas';
   const slot = $('sl-head-slot');
   for (const node of [$('ov-next'), guided.querySelector('.graphite-help'), document.querySelector('.equipe-conta')]) if (node) slot.append(node);
 
@@ -114,7 +123,19 @@
     if (step === 6) return pick('final-error', 'final-xml-error') || 'Confira os itens e salve o XML para o Premiere.';
     return '';
   }
+  // Ajuda ao passar o mouse (ajuda.js): o que cada etapa e cada botão fixo da tela fazem.
+  const stepHelp = {1: 'O vídeo original da VSL usado neste trabalho.', 2: 'A transcrição com quem fala e o tempo de cada frase.',
+    3: 'As frases com o produto antigo, o texto novo de cada uma e os áudios gerados. Confira e aprove aqui.',
+    4: 'Os vídeos que cobrem os trechos trocados e as aparições do produto antigo.', 5: 'A prévia da montagem para conferir antes de exportar.',
+    6: 'O XML para o Premiere e o relatório da entrega.', 7: 'A legenda SRT da versão nova. Opcional.'};
+  $('sl-folder').dataset.ajuda = 'Mostra onde os arquivos deste trabalho estão no computador.';
+  $('sl-tools').dataset.ajuda = 'Opções extras desta etapa. Use só se precisar ajustar algo que o app não fez sozinho.';
+  head.querySelector('.sl-link').dataset.ajuda = 'Abre os Ajustes do app.';
+  function helpTexts() {
+    qa('[data-flow-step]', nav).forEach(b => { const t = stepHelp[b.dataset.flowStep]; if (t) b.dataset.ajuda = b.disabled ? t + ' Libera quando a etapa anterior terminar.' : t; });
+  }
   function sync() {
+    helpTexts();
     const step = current(), panel = qa('.wizard-panel').find(p => !p.hidden);
     // Números das etapas na ordem visível; o título não repete "Etapa N de 7".
     qa('[data-flow-step]', nav).forEach((b, i) => {
@@ -130,7 +151,7 @@
     if (target && !fromNav && (target.hidden || target.closest('[hidden]') || (!target.dataset.slProxied && !visible(target)))) target = null;
     if (target) {
       if (!fromNav) { target.dataset.slProxied = '1'; target.style.display = 'none'; }
-      proxy.textContent = fromNav ? target.slLabel : target.textContent.trim(); proxy.disabled = target.disabled; proxy.hidden = false;
+      proxy.textContent = fromNav ? target.slLabel : target.textContent.trim(); proxy.disabled = target.disabled; proxy.hidden = false; proxy.dataset.ajuda = 'O próximo passo desta etapa: ' + proxy.textContent + '.';
       if (proxy.parentElement !== actions) actions.append(proxy);
     } else proxy.hidden = true;
     // Uma ação principal: o "Continuar" da etapa só é principal quando não há outra.

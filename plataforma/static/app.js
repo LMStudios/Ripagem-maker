@@ -26,9 +26,15 @@ let pollTimer = null;
 
 /* ======================================================================= roteador */
 const routes = { "/": viewHome, "/microlead": viewMicrolead, "/lote": viewBatch, "/regras": viewRules };
+// Três seções na navegação: cada tela pertence a uma delas.
+function navSection(r) {
+  if (r === "/" || r === "/vsl" || r === "/projetos") return "/";
+  if (["/ajustes", "/regras", "/studio", "/equipe"].includes(r)) return "/ajustes";
+  return "/ferramentas";
+}
 async function render() {
   const r = location.hash.replace(/^#/, "").split("?")[0] || "/";
-  $$(".nav a[data-r]").forEach(a => a.classList.toggle("on", a.dataset.r === (r==='/regras'?'/ajustes':r==='/microlead'?'/demanda':r)));
+  $$(".nav a[data-r]").forEach(a => a.classList.toggle("on", a.dataset.r === navSection(r)));
   clearInterval(pollTimer);
   try { await (routes[r] || viewHome)(); }
   catch (e) { $("#view").innerHTML = `<div class="banner err" role="alert"><b>O app local não respondeu.</b><span>${esc(e.message)} — confira se o Ripagem Maker está aberto e recarregue a página.</span></div>`; }

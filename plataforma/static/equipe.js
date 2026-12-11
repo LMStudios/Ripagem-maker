@@ -392,10 +392,8 @@
     team.href = '/#/equipe';
     team.textContent = 'Equipe';
     team.hidden = true;
-    if (sidebar) {
-      team.dataset.r = '/equipe';
-      sidebar.closest('.side').querySelector('.nav').append(team);
-    } else { account.querySelector('.equipe-menu').prepend(team); }
+    // Equipe é configuração administrativa: fica no menu da conta, não na navegação principal.
+    account.querySelector('.equipe-menu').prepend(team);
 
     const status = account.querySelector('[data-eq-status]');
     const logout = account.querySelector('button');
