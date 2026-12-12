@@ -525,3 +525,15 @@ html body .help-more[open]>summary{margin-bottom:6px}
 html body .help-more>p{margin:4px 0}
 /* As quatro abas da revisão numa linha só (eram 3 colunas e a quarta caía sozinha). */
 html body.studio .ux-speech-stages{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important}
+
+/* ------------------------------------------------------------------ Takes: a ação principal em destaque, explicações discretas */
+html body.studio #flow-auto-takes{min-height:44px;padding:0 22px;font-size:14px;background:var(--acc-strong)!important;border:0!important;color:#fff!important;border-radius:10px;box-shadow:0 2px 10px var(--action-shadow)!important}
+html body.studio #flow-auto-takes:not(:disabled):hover{background:var(--acc-hover)!important;transform:translateY(-1px)}
+html body.studio #flow-auto-takes:disabled{background:var(--panel-2)!important;color:var(--faint)!important;box-shadow:none!important;border:1px dashed var(--line-2)!important}
+html body.studio #flow-to-preview,html body.studio #flow-preview-generate,html body.studio #flow-finish{background:var(--acc-strong)!important;border:0!important;color:#fff!important}
+html body.studio #visual-choose,html body.studio #sl-visual-review{background:var(--panel)!important;border:1px solid var(--line-2)!important;color:var(--ink)!important}
+html body.studio #visual-choose:hover,html body.studio #sl-visual-review:hover{border-color:var(--acc-line)!important;color:var(--acc)!important}
+html body.studio .flow-automation .meta{font-size:12.5px;line-height:1.5}
+html body.studio #flow-visual-margin{color:var(--faint)}
+html body.studio #flow-takes-state{font-weight:600;color:var(--ink)}
+html body.studio #visual-panel input[type=text],html body.studio .flow-automation input:not([type]){font:12.5px var(--mono);color:var(--mute)}
