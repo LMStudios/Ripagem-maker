@@ -55,6 +55,10 @@ def validate(config, prices):
         or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', v) for s, v in voices.items()
     ):
         raise ValueError('Use um ID de voz válido por speaker, como A=id_da_voz.')
+    from . import vozes as V
+    bad = next(((s, V.voice_id_problem(v)) for s, v in voices.items() if V.voice_id_problem(v)), None)
+    if bad:
+        raise ValueError(f'Speaker {bad[0]}: {bad[1]}. Cole o Voice ID copiado do serviço de voz.')
     product_form = form['destino'] if form.get('ativo') else parsed.get('forma_produto')
     return {**extra, **({'forma_produto': product_form} if product_form else {}), 'avisos_demanda': parsed['avisos'],
             'pasta': '' if optional else str(Path(root).resolve()), 'demanda': demand, 'forma': form,
@@ -307,14 +311,24 @@ def run(job, out):
             rows = V.selected_rows(T.load(out), options, out)
             mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items() if voice.strip()}
             missing = sorted({r['speaker'] for r in rows if not mapping.get(r['speaker'], '').strip()})
-            if missing:
+            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and V.voice_id_problem(mapping.get(sp))}
+            if missing or invalid:
                 T.sample_job(job, out)
-                raise ValueError('Defina a voz para speaker ' + ', '.join(missing) +
-                                 ' em Gerar falas por speaker. As amostras locais estão disponíveis.')
+                why = ''.join(f' O speaker {sp}: {reason}.' for sp, reason in invalid.items())
+                raise ValueError('Defina a voz para speaker ' + ', '.join(sorted([*missing, *invalid])) +
+                                 ' em Gerar falas por speaker. As amostras locais estão disponíveis.' + why +
+                                 (' Copie o Voice ID da voz no serviço de voz (no ElevenLabs, em My Voices, 20 caracteres).' if invalid else ''))
             options['voices'] = mapping
             key = V.validate(out, options)
             T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
+            # Voz inexistente na conta: repetir não adianta. Volta para a escolha da voz do speaker.
+            wrong = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and
+                            ('não existe na conta' in r.get('erro', '') or 'não encontrou a voz' in r.get('erro', ''))})
+            if wrong:
+                raise ValueError('Defina a voz para speaker ' + ', '.join(wrong) +
+                                 ' em Gerar falas por speaker. O serviço de voz não encontrou o Voice ID salvo. '
+                                 'Copie o ID em My Voices e cole aqui.')
             if config.get('fluxo_squad'):
                 failures = dict(state.get('falhas_voz') or {})
                 for row in result['resultados']:

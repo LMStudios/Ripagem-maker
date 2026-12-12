@@ -38,6 +38,47 @@ def engine_params(threads, accelerator=None):
     return params
 
 
+def make_engine(threads, accelerator=None):
+    """RapidOCR pronto para ler. Se a placa de vídeo falhar, usa a CPU.
+
+    O CoreML compila o modelo numa pasta temporária do macOS, que o sistema
+    pode limpar. Aí a criação ou a primeira leitura falha com "Failed to create
+    MLModel". Uma leitura de teste revela isso logo e a leitura segue na CPU.
+    """
+    from rapidocr import RapidOCR
+    if accelerator:
+        try:
+            engine = RapidOCR(params=engine_params(threads, accelerator))
+            engine(np.full((64, 200, 3), 255, dtype=np.uint8))
+            return _FallbackEngine(engine, lambda: RapidOCR(params=engine_params(threads)))
+        except Exception as exc:
+            print(f'Placa de vídeo indisponível para a leitura ({str(exc)[:160]}). Usando a CPU.', file=sys.stderr, flush=True)
+    return RapidOCR(params=engine_params(threads))
+
+
+class _FallbackEngine:
+    """Leitura na placa de vídeo que passa para a CPU se uma leitura falhar no meio.
+
+    O CoreML compila por tamanho de imagem; um quadro de outro tamanho pode
+    falhar depois da leitura de teste. O quadro é lido de novo na CPU.
+    """
+    def __init__(self, engine, cpu):
+        self._engine, self._cpu = engine, cpu
+
+    def __call__(self, *a, **k):
+        try:
+            return self._engine(*a, **k)
+        except Exception as exc:
+            if getattr(self, '_on_cpu', False):
+                raise
+            print(f'Placa de vídeo falhou durante a leitura ({str(exc)[:160]}). Usando a CPU.', file=sys.stderr, flush=True)
+            self._engine, self._on_cpu = self._cpu(), True
+            return self._engine(*a, **k)
+
+    def __getattr__(self, name):
+        return getattr(self._engine, name)
+
+
 def providers(engine):
     """Provedores realmente usados pela detecção (o primeiro é o que roda)."""
     try:
@@ -72,6 +113,10 @@ def frames(args, start, duration=None, rate=RATE):
         while True:
             buf = proc.stdout.read(size)
             if len(buf) < size:
+                # Sem nenhum quadro e com erro do ffmpeg: falhar em vez de gravar uma unidade vazia,
+                # que ficaria no cache como "nada encontrado" e nunca seria relida.
+                if k == 0 and proc.wait(timeout=60) != 0:
+                    raise RuntimeError('Não foi possível ler os quadros do vídeo neste trecho (o ffmpeg recusou o arquivo).')
                 break
             yield round(max(0, start) + k / rate, 3), np.frombuffer(buf, np.uint8).reshape(args.altura, args.largura, 3)
             k += 1
@@ -462,8 +507,7 @@ def limits(args):
     def ocr():
         nonlocal engine
         if engine is None:
-            from rapidocr import RapidOCR
-            engine = RapidOCR(params=engine_params(args.threads, args.acelerador))
+            engine = make_engine(args.threads, args.acelerador)
         return engine
 
     def locate(rgb, hint):
@@ -636,7 +680,7 @@ def main():
         from rapidocr import RapidOCR
     except ImportError:
         raise SystemExit('ModuleNotFoundError: No module named \'rapidocr\'')
-    engine = RapidOCR(params=engine_params(a.threads, a.acelerador))
+    engine = make_engine(a.threads, a.acelerador)
     folder = Path(a.pasta)
     folder.mkdir(parents=True, exist_ok=True)
     if a.refinar:

@@ -78,7 +78,16 @@ def read_meta(out):
 
 def write_meta(out, **changes):
     with LOCK:
-        data = read_meta(out) | changes
+        path = Path(out) / META
+        data = read_meta(out)
+        if not data and path.exists():
+            # Leitura falhou (arquivo bloqueado, disco desconectado): gravar agora apagaria nome, produto e squad.
+            try:
+                data = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                raise ValueError('Não foi possível ler os dados deste projeto agora. Confira se a pasta está acessível e tente de novo.') from None
+            data = data if isinstance(data, dict) else {}
+        data = data | changes
         _write_json(Path(out) / META, data)
         return data
 

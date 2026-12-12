@@ -162,7 +162,9 @@
   const current = () => Number(nav.querySelector('[aria-current="step"]')?.dataset.flowStep || 1);
   const visible = n => !!n && !n.hidden && !n.closest('[hidden]') && getComputedStyle(n).display !== 'none';
   // Ação principal de cada etapa quando ela não é o "Continuar" da própria etapa.
-  const stage33 = () => $('speech-listen')?.getAttribute('aria-current') === 'step';
+  // Subetapa de Falas marcada em fatiador-ux.js (3.1 textos, 3.2 gerar, 3.3 ouvir).
+  const speechStage = id => $(id)?.getAttribute('aria-current') === 'step';
+  const stage33 = () => speechStage('speech-listen');
   // Próxima etapa pela barra de etapas, quando o fluxo libera e a etapa não tem botão próprio.
   const stepButton = n => { const b = nav.querySelector(`[data-flow-step="${n}"]`); return b && !b.disabled ? Object.assign(b, {slLabel: 'Continuar para ' + b.textContent.trim()}) : null; };
   const primaryOf = {1: () => $('go'), 3: () => { const next = document.querySelector('[data-w-panel="3"] [data-w-next]'); return next && !next.hidden ? null : speechStage('speech-texts') ? $('swap-all') : speechStage('speech-generate') ? $('voice-next') : stage33() && !$('swap-approve-all-audio')?.disabled ? $('swap-approve-all-audio') : stepButton(4); }, 4: () => { const v = window.VisualUX?.state; if(v?.sem_takes)return stepButton(6); return v?.prepared && !v.issues?.length && !v.cobertura_desatualizada ? stepButton(6) : $('flow-auto-takes'); }, 5: () => $('flow-approve-preview'), 6: () => $('final-xml-files')?.querySelector('a[data-studio-xml]') || $('final-xml'), 7: () => $('final-caption-save')};

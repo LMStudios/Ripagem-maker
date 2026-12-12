@@ -121,7 +121,10 @@
  }
  async function pollPreview(){
   if(!previewJob)return;const id=previewJob,context=JSON.parse(sessionStorage.getItem('ripagem.preview')||'null');try{
-   const r=await fetch('/api/ml/job/'+id),j=await r.json();if(!r.ok)throw Error(j.erro);
+   const r=await fetch('/api/ml/job/'+id),j=await r.json().catch(()=>({}));
+   // Tarefa sumiu (o app reiniciou): parar de consultar e liberar o botão de gerar de novo.
+   if(r.status===404){previewJob=null;sessionStorage.removeItem('ripagem.preview');throw Error('A prévia anterior foi interrompida quando o app reiniciou. Clique em Gerar / atualizar prévia.');}
+   if(!r.ok)throw Error(j.erro||'Não foi possível consultar a prévia.');
    $('flow-preview-step').textContent=j.step;if(j.status==='na_fila')$('flow-preview-bar').removeAttribute('value');else $('flow-preview-bar').value=j.pct||0;
    if(['na_fila','executando'].includes(j.status)){setTimeout(pollPreview,1500);return;}
    previewJob=null;sessionStorage.removeItem('ripagem.preview');
@@ -130,7 +133,7 @@
    $('flow-preview-player').innerHTML=`<p class="meta">${p.trechos} trechos · ${p.visuais?'com takes em V2':'somente falas'} · com contexto.</p><${p.video?'video':'audio'} controls preload="metadata" src="${url(p.arquivo)}" style="width:100%;max-height:480px"></${p.video?'video':'audio'}>`;sync();
   }catch(e){if(previewJob){$('flow-preview-step').textContent='Retomando consulta do progresso…';setTimeout(pollPreview,4000);}else{$('flow-preview-error').textContent=e.message;sync();}}
  }
- $('flow-preview-generate').onclick=generatePreview;$('flow-preview-cancel').onclick=()=>previewJob&&fetch('/api/ml/job/'+previewJob+'/cancelar',{method:'POST'});
+ $('flow-preview-generate').onclick=generatePreview;$('flow-preview-cancel').onclick=()=>previewJob&&fetch('/api/ml/job/'+previewJob+'/cancelar',{method:'POST'}).catch(()=>{});
  $('flow-finish').onclick=async()=>{
   if(blockers().length||previewStamp!==stamp()||!$('flow-preview-approved').checked||exporting)return;
   exporting=true;sync();try{await U.save();sessionStorage.setItem('ripagem.final-route.'+folder,JSON.stringify({sem_previa:false,assinatura:reviewSignature}));const result=await U.call('entrega',{assinatura:reviewSignature});await go(6);showDelivery(result);document.dispatchEvent(new CustomEvent('ripagem:xml-ready',{detail:result}));

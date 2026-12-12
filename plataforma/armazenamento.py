@@ -1,5 +1,6 @@
 """Pastas configuráveis, com acesso aos trabalhos anteriores sem movê-los."""
 import json
+import time
 import tempfile
 import threading
 from pathlib import Path
@@ -16,7 +17,21 @@ DEFAULT_VISUAL_MARGIN_MS=1500
 
 def read():
     if not CONFIG.exists():return {'pasta_principal':'','anteriores':[]}
-    return json.loads(CONFIG.read_text())
+    try:
+        data=json.loads(CONFIG.read_text(encoding='utf-8'))
+        if isinstance(data,dict):return data
+    except UnicodeDecodeError:
+        try:
+            data=json.loads(CONFIG.read_text())
+            if isinstance(data,dict):return data
+        except (OSError,ValueError):pass
+    except (OSError,ValueError):pass
+    # Ajustes ilegíveis (gravação interrompida, disco cheio): guarda uma cópia e segue com o padrão,
+    # em vez de travar todas as telas que leem a pasta principal.
+    try:
+        CONFIG.replace(CONFIG.with_name(CONFIG.name+'.ilegivel-'+time.strftime('%Y%m%d-%H%M%S')))
+    except OSError:pass
+    return {'pasta_principal':'','anteriores':[]}
 
 def current(kind):
     root=read().get('pasta_principal','')

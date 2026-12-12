@@ -1196,6 +1196,29 @@ class H(BaseHTTPRequestHandler):
         return self.send(200, page.encode('utf-8'), 'text/html; charset=utf-8')
 
     def do_GET(self):
+        H._guarded(self, lambda: H._do_GET(self))
+
+    def do_POST(self):
+        H._guarded(self, lambda: H._do_POST(self))
+
+    def _guarded(self, handler):
+        """Uma rota que quebra responde com uma mensagem, em vez de fechar a conexão sem resposta."""
+        try:
+            handler()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            bad_input = isinstance(e, (ValueError, AttributeError, TypeError, KeyError))
+            message = str(e) if isinstance(e, ValueError) and str(e) else (
+                "Pedido inválido para esta tela." if bad_input else "Erro inesperado no servidor local. Tente de novo.")
+            try:
+                self.send(400 if bad_input else 500, {"erro": message})
+            except Exception:
+                pass
+
+    def _do_GET(self):
         if not self.local_request():return
         p = urlparse(self.path)
         if EQUIPE_API.handle(self, 'GET', p.path):return
@@ -1314,7 +1337,7 @@ class H(BaseHTTPRequestHandler):
             except OSError:return self.send(400,{'erro':'Não foi possível abrir. Copie o caminho: '+str(f)})
         self.send(404, {"erro": "rota inválida"})
 
-    def do_POST(self):
+    def _do_POST(self):
         if not self.local_request():return
         p = urlparse(self.path)
         if EQUIPE_API.handle(self, 'POST', p.path):return

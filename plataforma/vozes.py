@@ -13,6 +13,19 @@ from . import editorial as E
 KEYS={};KEY_LOCK=threading.Lock()
 MODELS={'elevenlabs':{'eleven_multilingual_v2','eleven_turbo_v2_5','eleven_v3'},'minimax':{'speech-2.8-hd','speech-2.8-turbo'}}
 
+def voice_id_problem(voice):
+    """Motivo pelo qual um ID de voz não pode existir no serviço, ou None.
+
+    IDs do ElevenLabs têm 20 caracteres e os do MiniMax são nomes. Números como
+    "1" ou "33" são a posição da voz numa lista e geram HTTP 404 em todas as falas.
+    """
+    voice=str(voice or '').strip()
+    if not voice:return 'está vazio'
+    if voice.isdigit():return f'"{voice}" é um número, não um ID de voz'
+    if len(voice)<4:return f'"{voice}" é curto demais para ser um ID de voz'
+    return None
+
+
 def configure(provider,key):
     if provider not in MODELS:raise ValueError('Escolha ElevenLabs ou MiniMax.')
     C.save(key,provider)
@@ -45,12 +58,47 @@ def _retry_after(response):
     except (TypeError,ValueError):return None
 
 
+class Refused(ValueError):
+    """O serviço recusou de vez: repetir o mesmo pedido dá o mesmo erro.
+
+    scope 'voz' vale só para o speaker daquela voz; 'conta' vale para o lote inteiro.
+    """
+    def __init__(self,message,status=None,code='',scope='voz'):
+        super().__init__(message);self.status=status;self.code=code;self.scope=scope
+
+
+REFUSALS={
+    'voice_not_found':('A voz deste speaker não existe na conta do serviço de voz. Confira o Voice ID copiado em My Voices.','voz'),
+    'voice_does_not_exist':('A voz deste speaker não existe na conta do serviço de voz. Confira o Voice ID copiado em My Voices.','voz'),
+    'model_not_found':('O modelo de voz escolhido não está disponível para esta conta. Troque o modelo em Ajustes → Integrações.','conta'),
+    'invalid_api_key':('A chave do serviço de voz é inválida. Atualize a chave em Ajustes → Integrações.','conta'),
+    'quota_exceeded':('Os créditos do serviço de voz acabaram. Recarregue a conta e tente de novo.','conta'),
+    'payment_required':('A conta do serviço de voz precisa de pagamento ou de um plano que permita esta voz.','conta'),
+    'missing_permissions':('A chave do serviço de voz não tem permissão para gerar fala. Crie uma chave com acesso a Text to Speech.','conta'),
+}
+
+
+def _refusal_code(response):
+    try:data=response.json()
+    except Exception:return '',''
+    detail=data.get('detail') if isinstance(data,dict) else None
+    if isinstance(detail,dict):return str(detail.get('status') or detail.get('code') or ''),str(detail.get('message') or '')
+    if isinstance(detail,str):return '',detail
+    return '',''
+
+
 def response_ok(response,key):
     if not response.ok:
         status=getattr(response,'status_code',0)
         if status==429:raise Transient('Limite de uso do serviço de voz atingido no momento (HTTP 429).',_retry_after(response),status)
         if status>=500:raise Transient(f'Serviço de voz instável (HTTP {status}).',_retry_after(response),status)
-        raise ValueError(f'Falha no serviço de voz (HTTP {status}). Confira chave, permissões, créditos e disponibilidade do modelo.')
+        code,_detail=_refusal_code(response)
+        if code in REFUSALS:
+            text,scope=REFUSALS[code];raise Refused(f'{text} (HTTP {status} · {code})',status,code,scope)
+        if status==401:raise Refused('A chave do serviço de voz é inválida ou expirou (HTTP 401). Atualize a chave em Ajustes → Integrações.',status,code,'conta')
+        if status==402:raise Refused('A conta do serviço de voz precisa de créditos ou de outro plano (HTTP 402).',status,code,'conta')
+        if status==404:raise Refused('O serviço de voz não encontrou a voz deste speaker (HTTP 404). Confira o Voice ID copiado em My Voices.',status,code,'voz')
+        raise Refused(f'Falha no serviço de voz (HTTP {status}{" · "+code if code else ""}). Confira chave, permissões, créditos e disponibilidade do modelo.',status,code,'conta' if status==403 else 'voz')
     return response
 
 def minimax_ok(response,key):
@@ -70,7 +118,7 @@ def retrying(call,job=None,label='Serviço de voz',*,only_rate_limit=False,delay
     """
     for attempt in range(len(delays)+1):
         try:return call()
-        except (Transient,requests.ConnectionError) as error:
+        except (Transient,requests.ConnectionError,requests.Timeout) as error:
             safe=isinstance(error,requests.ConnectTimeout) or getattr(error,'status',None)==429
             if only_rate_limit and not safe:raise
             if attempt==len(delays):
@@ -154,8 +202,9 @@ def validate(out,options):
     if any(not str(mapping.get(s,'')).strip() for s in speakers):
         if not options.get('autoriza_clonagem'):raise ValueError('Confirme que tem autorização para clonar e que ouviu as amostras dos speakers.')
         if any(not mapping.get(s) and s not in plan.get('samples',{}) for s in speakers):raise ValueError('Prepare e ouça as amostras antes de clonar, ou informe um ID de voz para cada speaker.')
-    for voice in mapping.values():
+    for speaker,voice in mapping.items():
         if voice and not re.fullmatch(r'[A-Za-z0-9_-]{1,256}',str(voice)):raise ValueError('ID de voz inválido.')
+        if voice and voice_id_problem(voice):raise ValueError(f'Speaker {speaker}: {voice_id_problem(voice)}. Cole o Voice ID copiado do serviço de voz.')
     return key
 
 def submit(out,options):
@@ -194,9 +243,11 @@ def generate(job,out,options,key):
             if not options.get('regenerar') and audio.get('assinatura')==fingerprint and audio.get('fit') and (Path(out)/audio['fit']).exists():
                 results.append({'id':row['id'],'status':'reutilizado'});progress('Áudio reutilizado',row);continue
             stage = 'preparar_voz'
-            already_blocked = row['speaker'] in blocked
+            already_blocked = row['speaker'] in blocked or '*' in blocked
             try:
                 speaker=row['speaker']
+                # Recusa definitiva já vista: não gasta outra chamada que vai dar o mesmo erro.
+                if '*' in blocked:raise ValueError(blocked['*'])
                 if speaker in blocked:raise ValueError(blocked[speaker])
                 voice=mapping.get(speaker)
                 if not voice:
@@ -218,6 +269,8 @@ def generate(job,out,options,key):
             except M.Cancelled:raise
             except Exception as error:
                 message=str(error).replace(key,'[chave omitida]')
+                if isinstance(error,Refused) and not already_blocked:
+                    blocked['*' if error.scope=='conta' else row['speaker']]=message
                 results.append({'id':row['id'],'speaker':row['speaker'],'erro':message})
                 if not already_blocked:
                     from . import relatorio_ripagem as report

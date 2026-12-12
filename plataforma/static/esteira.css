@@ -247,3 +247,8 @@ html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--ac
 .rm-auto-toggle small{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
 .rm-auto-save{margin-top:14px;padding-top:16px;border-top:1px solid var(--line)}
 @media (prefers-reduced-motion:reduce){.rm-auto-switch,.rm-auto-switch::after{transition:none}}
+/* Comparar vozes: sempre visível no cartão de speakers */
+.rm-rev-compare{margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2,rgba(127,127,127,.06))}
+.rm-rev-compare-t{display:block;font-size:12px;font-weight:600;color:var(--mute);margin-bottom:2px}
+.rm-rev-compare .rm-rev-samples{border-top:0;padding-top:6px}
+.rm-rev-compare .rm-rev-sample{color:var(--ink);font-weight:600}

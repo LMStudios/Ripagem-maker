@@ -159,6 +159,11 @@ def _clean_pref(key, value):
                 not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', str(s)) or not isinstance(v, str)
                 or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', v) for s, v in value.items()):
             raise ValueError('Use um ID de voz por speaker, como A=id_da_voz.')
+        from . import vozes as VOICES
+        for speaker, voice in value.items():
+            problem = VOICES.voice_id_problem(voice)
+            if problem:
+                raise ValueError(f'Speaker {speaker}: {problem}. Cole o Voice ID copiado do serviço de voz.')
         return value
     if key == 'idioma':
         if value not in ('auto', 'en', 'pt', 'es', 'fr', 'de', 'it'):
@@ -172,6 +177,27 @@ def _clean_pref(key, value):
     if key.startswith('pasta_') and value and not Path(value).is_absolute():
         raise ValueError('Informe o caminho completo da pasta.')
     return value
+
+
+def _speaker_sample(out, samples, speaker):
+    """Amostra curta de um speaker para comparar vozes.
+
+    Usa a amostra da clonagem quando existe. Sem ela, escolhe uma fala já
+    separada em SPEAKER_<x>/ com perto de 10 segundos, para ter voz suficiente
+    sem virar um arquivo de vários minutos.
+    """
+    saved = (samples.get(speaker) or {}).get('arquivo', '')
+    if saved:
+        return saved
+    folder = Path(out) / ('SPEAKER_' + speaker)
+    try:
+        clips = sorted((f.stat().st_size, f.name) for f in folder.iterdir() if f.suffix.lower() in ('.mp3', '.wav', '.m4a') and f.stat().st_size > 20000)
+    except OSError:
+        return ''
+    if not clips:
+        return ''
+    # ~10 s de voz em MP3 de 128 kbps: o bastante para reconhecer a pessoa.
+    return 'SPEAKER_' + speaker + '/' + min(clips, key=lambda c: abs(c[0] - 160000))[1]
 
 
 def parse_voices(text):
@@ -1500,7 +1526,7 @@ def review_for(out, message, *, plan=None):
                            'audio': r.get('original_audio') or ''} for r in rows[:40]]}
     speakers_all = [sp for sp in plan.get('speakers') or [] if sp != 'A_CONFIRMAR']
     samples = plan.get('samples') or {}
-    speaker_list = [{'speaker': sp, 'amostra': (samples.get(sp) or {}).get('arquivo', '')} for sp in speakers_all]
+    speaker_list = [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp)} for sp in speakers_all]
     if 'speaker a confirmar' in message.lower():
         rows = [r for r in plan['itens'] if r.get('aprovado') and (r.get('speaker') == 'A_CONFIRMAR' or r.get('speaker_pendente'))]
         if not rows:
@@ -1515,7 +1541,7 @@ def review_for(out, message, *, plan=None):
     if match:
         speakers = [x.strip() for x in match[1].split(',') if x.strip()]
         samples = plan.get('samples') or {}
-        return {'tipo': 'vozes', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.', 'speakers': [{'speaker': sp, 'amostra': (samples.get(sp) or {}).get('arquivo', '')} for sp in speakers]}
+        return {'tipo': 'vozes', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.', 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp)} for sp in speakers]}
     if message.startswith('Um áudio tem alertas'):
         rows = [r for r in plan['itens'] if r.get('aprovado') and isinstance(r.get('audio'), dict) and r['audio'].get('fit')
                 and not r['audio'].get('aprovado') and (r['audio'].get('analise') or {}).get('alertas')]
@@ -1643,6 +1669,11 @@ def apply_review(out, action, body):
                 for k, v in voices.items()):
             raise ValueError('Informe o ID da voz de cada speaker (letras, números, - e _).')
         voices = {k: v.strip() for k, v in voices.items()}
+        from . import vozes as VOICES
+        for speaker, voice in voices.items():
+            problem = VOICES.voice_id_problem(voice)
+            if problem:
+                raise ValueError(f'Speaker {speaker}: {problem}. Cole o Voice ID copiado do serviço de voz (no ElevenLabs, em My Voices).')
         with T.LOCK:
             state = AUTO.load(out)
             if not state:
@@ -1723,7 +1754,10 @@ def board():
     for did, demand in load().items():
         try:
             state = view(did, demand)
-        except (OSError, ValueError):
+        except Exception:
+            # Uma demanda com arquivo danificado não pode esconder as outras.
+            import traceback
+            traceback.print_exc()
             continue
         if state.get('pasta'):
             linked.add(state['pasta'])
@@ -1734,7 +1768,9 @@ def board():
         meta = PROJ.read_meta(Path(project['caminho']))
         try:
             state = project_state(project['caminho'])
-        except (OSError, ValueError, KeyError):
+        except Exception:
+            import traceback
+            traceback.print_exc()
             continue
         cards.append(_public(state) | {'id': 'projeto:' + project['pasta'], 'tipo': 'projeto', 'titulo': project['nome'],
                                        'produto_novo': project.get('produto_novo') or project.get('produto', ''),

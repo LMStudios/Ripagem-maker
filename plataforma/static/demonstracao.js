@@ -51,8 +51,8 @@
  banner.hidden = true;
  const guided = $('guided-fatiador');
  if (guided) guided.prepend(banner);
- $('demo-restart').onclick = () => { if (confirm('Criar uma demonstração nova, do zero? A atual continua salva em Projetos.')) open(true); };
- $('demo-guide').onclick = () => window.GraphiteGuide?.start();
+ banner.querySelector('#demo-restart').onclick = () => { if (confirm('Criar uma demonstração nova, do zero? A atual continua salva em Projetos.')) open(true); };
+ banner.querySelector('#demo-guide').onclick = () => window.GraphiteGuide?.start();
  async function check() {
   const work = current();
   if (work === state.folder) return;
@@ -62,7 +62,8 @@
   if (work !== current()) return;
   state.active = !!d.demonstracao; state.voice = d.voz || '';
   banner.hidden = !state.active;
-  $('demo-banner-text').textContent = state.active
+  const bannerText = banner.querySelector('#demo-banner-text');
+  if (bannerText) bannerText.textContent = state.active
    ? `${d.produto} → ${d.produto_novo}. As falas novas são geradas neste computador, sem créditos${state.voice === 'sintetico' ? ' (este computador não tem voz do sistema: os áudios são sons sintéticos só para praticar)' : ''}. Os takes já estão na pasta do projeto.`
    : '';
   document.body.classList.toggle('demo-on', state.active);
