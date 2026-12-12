@@ -43,6 +43,37 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(d['titulo'], 'VSL 12 - Emagrecimento lead nova')
         self.assertEqual(d['video_local'], '')
 
+    def test_deadline_formats(self):
+        from datetime import date
+        today = date(2026, 12, 11)
+        cases = {'12/12/2026': 1, '11/12': 0, 'hoje': 0, 'Amanhã 18h': 1, '2026-12-10T18:00:00Z': -1, '10/12 às 18h': -1,
+                 '15 de dezembro': 4, '05/01': 25, '': None, 'sem prazo': None, '31/02': None}
+        for text, days in cases.items():
+            self.assertEqual(E.deadline_days(text, today), days, text)
+        self.assertEqual(E.parse_task('VSL X\nProduto novo: A\nData de entrega: 11/12')['prazo'], '11/12')
+
+    def test_free_text_says_the_products(self):
+        cases = {
+            'baixar e começar o projeto da Golden Brain\nhttps://drive.google.com/file/d/x/view': ('Golden Brain', ''),
+            'Trocar o Neurotonix pela Golden Brain': ('Golden Brain', 'Neurotonix'),
+            'VSL da Neurotonix para a Golden Brain': ('Golden Brain', 'Neurotonix'),
+            'Neurotonix -> Golden Brain': ('Golden Brain', 'Neurotonix'),
+            'ripar VSL da Neurotonix': ('', ''),
+            'preciso da VSL 12 com urgência': ('', ''),
+        }
+        for text, (new, old) in cases.items():
+            d = E.parse_task(text)
+            self.assertEqual((d['produto_novo'], d['produto_antigo']), (new, old), text)
+        self.assertEqual(E.parse_task('VSL: https://drive.google.com/file/d/x/view\nProduto novo: Golden Brain')['titulo'], 'VSL Golden Brain')
+
+    def test_download_errors_are_plain(self):
+        import requests
+        response = requests.Response()
+        response.status_code = 403
+        self.assertIn('Qualquer pessoa com o link', M.friendly_error(requests.HTTPError(response=response)))
+        self.assertIn('internet', M.friendly_error(requests.ConnectionError('proxy')))
+        self.assertNotIn('disco', M.friendly_error(requests.ConnectionError('proxy')))
+
     def test_plain_product_is_the_new_product_and_missing_stays_empty(self):
         d = E.parse_task('Produto: Hemoprime\nVSL: https://example.com/v.mp4')
         self.assertEqual(d['produto_novo'], 'Hemoprime')
@@ -102,6 +133,75 @@ class FlowTests(unittest.TestCase):
                 return state
             time.sleep(.05)
         self.fail('preparo não terminou')
+
+    def start_squad_fixture(self, kind, **extra):
+        from plataforma import squad as S
+        from test_squad_fluxo import PEOPLE, row
+
+        task = row(task_type=kind, name='VSL 01 Glycowise', funnel='Glycowise', vsl_number=1,
+                   pitch_time='00:00:03:00', **extra)
+        with patch.object(S, 'raw', return_value=(task, PEOPLE)), patch.object(S, 'save_setup') as setup:
+            state = E.start_squad(task['id'])
+            self.assertEqual(setup.call_count, int(kind != 'ml'))
+        return state, task
+
+    def test_squad_ripagem_prefills_form_offer_and_naming(self):
+        from plataforma import squad as S
+        source = self.root / 'VSL 01 Glycowise.mp4'
+        make_video(source)
+        E.preferences({'pasta_vsls': str(self.root), 'autoriza_consumo': True})
+        state, task = self.start_squad_fixture(
+            'ripagem', creation_obs='Modo de uso: adesivo para cápsulas\nInstrução de uso: Follow the label.',
+            price_table={'quantities': [1, 3, 6], 'unit_prices': [79, 59, 35]})
+        ready = self.wait_prepare(state['id'])
+        self.assertEqual(ready['status'], 'transcrevendo', ready)
+        prod = self.started[0][3]
+        self.assertEqual((prod['product'], prod['novo']), ('Glucovita', 'Glycowise'))
+        self.assertEqual(prod['squad_identidade']['editor'], 'EV12')
+        cfg = prod['automatico']
+        self.assertEqual((cfg['forma']['origem'], cfg['forma']['destino'], cfg['forma']['uso_novo']),
+                         ('patch', 'capsule', 'Follow the label.'))
+        self.assertIn('79-59-35', cfg['demanda'])
+        with patch.object(S, 'raw', return_value=(task, {})), patch.object(S, 'save_setup') as setup:
+            E.start_squad(task['id'])
+            setup.assert_not_called()
+        self.assertEqual(len(self.started), 1)
+
+    def test_squad_microlead_resumes_with_both_ranges_and_delivery(self):
+        from plataforma import demandas as D
+        from types import SimpleNamespace
+
+        job = SimpleNamespace(id='ml-squad-e2e', status='executando', step='Montando', pct=.35)
+        cut = {'start': {'link': 'https://cdn.example.com/a.mp4', 'from': '00:01', 'to': '00:02'},
+               'end': {'link': 'https://cdn.example.com/b.mp4', 'from': '00:03', 'to': '00:05'}}
+        with patch.object(M, 'JOBS', {job.id: job}), patch.object(D, 'submit', return_value=job) as submit:
+            state, _ = self.start_squad_fixture('ml', ml_cut=cut)
+            self.assertEqual((state['status'], state['progresso']), ('processando', 35))
+            plan = submit.call_args.args[0]
+            self.assertEqual(plan['entrega'], 'ambos')
+            self.assertEqual((plan['corte_original'], plan['fim_original']), ('00:03', '00:05'))
+            self.assertEqual((plan['variacoes'][0]['inicio'], plan['variacoes'][0]['fim']), ('00:01', '00:02'))
+            job.status = 'concluido'
+            job.result = {'versoes': [{'arquivo': 'pronta.mp4', 'xml': 'pronta.xml'}]}
+            done = E.view(state['id'])
+            self.assertEqual(done['ml_entrega'], job.result['versoes'])
+            self.assertEqual(done['status'], 'concluida')
+            self.assertFalse(self.started)
+
+    def test_squad_price_optimization_requests_only_second_half(self):
+        from plataforma import kits_otimizacao as K
+        source = self.root / 'VSL 01 Glycowise.mp4'
+        make_video(source)
+        E.preferences({'pasta_vsls': str(self.root), 'autoriza_consumo': True})
+        state, _ = self.start_squad_fixture('otimizacao', price_table={'quantities': [1, 3, 6], 'unit_prices': [79, 59, 35]})
+        ready = self.wait_prepare(state['id'])
+        self.assertEqual(ready['status'], 'transcrevendo', ready)
+        prod = self.started[0][3]
+        self.assertEqual(prod['product'], prod['novo'])
+        self.assertTrue(prod['precos_segunda_metade'])
+        cfg = prod['automatico']
+        self.assertFalse(cfg['forma']['ativo'])
+        self.assertEqual([str(k['unitario']) for k in K.parse_task(cfg['demanda'])['kits']], ['79', '59', '35'])
 
     def test_one_click_needs_authorization_then_starts_with_automatic_config(self):
         vsls = self.root / 'vsls'
@@ -229,6 +329,35 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(state['status'], 'transcrevendo')
             self.assertEqual(len(self.started), 1)
 
+    def test_free_text_task_downloads_while_asking_only_the_product(self):
+        import threading
+        gate = threading.Event()
+        E.preferences({'autoriza_consumo': True})
+        with patch.object(E, 'download_video', self.fake_download(gate)):
+            did = E.add('baixar e começar a VSL 3\nhttps://drive.google.com/file/d/abc123/view')['id']
+            state = E.act(did, 'abrir')
+            self.assertEqual((state['status'], state['acao']['tipo']), ('pendencia', 'dados'), 'a pergunta aparece durante o download')
+            self.assertIn('baixando', state['aviso'])
+            gate.set()
+            state = self.wait_prepare(did)
+            self.assertEqual(state['acao']['tipo'], 'dados')
+            self.assertFalse(self.started, 'sem o produto novo não transcreve')
+            state = E.act(did, 'dados', {'valores': {'produto_novo': 'Golden Brain'}})
+            state = self.wait_prepare(did)
+            self.assertEqual(state['status'], 'transcrevendo')
+            self.assertEqual(self.started[0][3]['novo'], 'Golden Brain')
+
+    def test_known_product_is_suggested(self):
+        takes = self.root / 'takes'
+        (takes / 'Golden Brain').mkdir(parents=True)
+        (takes / 'UGC').mkdir()
+        E.preferences({'pasta_takes': str(takes), 'autoriza_consumo': True})
+        did = E.add('Golden Brain urgente\nhttps://drive.google.com/file/d/abc123/view')['id']
+        with patch.object(E, 'download_video', self.fake_download()):
+            state = E.act(did, 'abrir')
+            self.wait_prepare(did)
+        self.assertEqual(state['acao']['campos'][0].get('sugestao'), 'Golden Brain')
+
     def test_authorizing_during_download_starts_when_download_ends(self):
         import threading
         gate = threading.Event()
@@ -263,6 +392,22 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.started[0][3]['novo'], 'Nova')
         E.preferences({'iniciar_automaticamente': False})
         self.assertEqual(E.auto_candidates(), [])
+
+    def test_old_task_due_today_starts_alone_and_shows_in_today(self):
+        video = self.root / 'v.mp4'
+        make_video(video)
+        inbox = self.root / 'inbox'
+        inbox.mkdir()
+        (inbox / 'antiga.txt').write_text(f'VSL antiga\nProduto novo: Velha\nArquivo: {video}\nPrazo: 01/01/2020', encoding='utf-8')
+        (inbox / 'hoje.txt').write_text(f'VSL de hoje\nProduto novo: Hoje\nArquivo: {video}\nEntrega: hoje', encoding='utf-8')
+        E.preferences({'pasta_demandas': str(inbox), 'autoriza_consumo': True})
+        E.sync_sources(force=True)
+        waiting = E.auto_candidates()
+        self.assertEqual([E.load()[d]['titulo'] for d in waiting], ['VSL de hoje'], 'histórico espera; a entrega do dia começa')
+        cards = {c['titulo']: c for c in E.board()['itens']}
+        self.assertEqual(cards['VSL de hoje']['prazo_dias'], 0)
+        self.assertLess(cards['VSL antiga']['prazo_dias'], 0)
+        self.assertFalse(cards['VSL antiga']['recebida_hoje'], 'primeira leitura da pasta não é "recebida hoje"')
 
     def test_review_on_vsl_screen_uses_studio_rules_and_resumes(self):
         out = self.root / 'projeto'
@@ -301,6 +446,85 @@ class FlowTests(unittest.TestCase):
         (takes / 'Genericos').mkdir()
         self.assertEqual(E.find_takes({'produto_novo': 'Produto Novo'}), '')
 
+    def test_automatic_reviews_stay_on_vsl_when_offer_masks_pending_speaker(self):
+        out = self.root / 'projeto'
+        plan = {'speakers': ['A', 'B'], 'itens': [
+            dict(id='r', original='Old', novo='New', aprovado=True, speaker='A',
+                 speaker_pendente=True, speaker_sugerido='B', inicio_ms=1, fim_ms=900)]}
+        T.write(T.plan_path(out), plan)
+        state = dict(estado='pausado', fase='textos', textos=False,
+                     config={'demanda': 'Valores: 2/3/6 → [79-69-49]'},
+                     mensagem='A VSL oferece o kit de 1, que não está na task (2/3/6).')
+        T.write(A.path(out), state)
+        result = E.project_state(out)
+        self.assertEqual(result['acao']['tipo'], 'speakers')
+        self.assertEqual(result['revisao']['itens'][0]['sugestao'], 'B')
+        with patch.object(A, 'submit'):
+            E.apply_review(out, 'speakers', {'speakers': {'r': 'B'}})
+        self.assertEqual(T.load(out)['itens'][0]['speaker'], 'B')
+        result = E.project_state(out)
+        self.assertEqual(result['acao']['tipo'], 'kits')
+        kits = result['revisao']['kits']
+        self.assertEqual([k['total'] for k in kits], ['158', '207', '294'])
+        for bad in ([], ['1', '3', '0'], ['1', '1', '6']):
+            with self.assertRaises(ValueError):
+                E.apply_review(out, 'kits', dict(originais=bad, kits=kits))
+        self.assertFalse((out / 'trocas/ofertas.json').exists())
+        for message, expected in [('Informe o produto original em Falas.', 'identificar'),
+                                  ('Erro inesperado', 'retomar')]:
+            T.write(A.path(out), dict(state, mensagem=message))
+            self.assertEqual(E.project_state(out)['acao']['tipo'], expected)
+
+    def test_states_that_need_the_editor_do_not_offer_a_blind_retry(self):
+        out = self.root / 'projeto'
+        T.write(T.plan_path(out), {'produto': 'Olacept', 'produto_novo': 'Novo', 'speakers': ['A'], 'itens': []})
+        base = dict(fase='takes', textos=False, config={})
+        # Produto ainda não confirmado para a busca na imagem: pede a confirmação, não "Tentar novamente".
+        T.write(A.path(out), dict(base, estado='pausado', mensagem='Confirme o nome do produto original em Falas antes da busca visual.'))
+        result = E.project_state(out)
+        self.assertEqual(result['acao']['tipo'], 'identificar')
+        self.assertTrue(result['revisao']['so_visual'])
+        with self.assertRaisesRegex(ValueError, 'Olacept'):
+            E.apply_review(out, 'identificar', {'produto': 'Outro', 'aliases': '', 'novo': 'Novo'})
+        # Chave ou créditos do serviço de voz: leva aos Ajustes e mantém a nova tentativa como secundária.
+        T.write(A.path(out), dict(base, estado='pausado', mensagem='A chave do serviço de voz é inválida ou expirou (HTTP 401).'))
+        result = E.project_state(out)
+        self.assertEqual(result['acao']['tipo'], 'ajustes')
+        self.assertEqual(result['secundaria']['tipo'], 'retomar')
+        # Entrega invalidada depois de pronta: não mostra "Entrega pronta" sem arquivo.
+        T.write(A.path(out), dict(base, estado='concluido', entrega={'xml': 'x.xml'}, mensagem='Entrega pronta.'))
+        with patch.object(A, 'view', return_value={'ativo': True, 'estado': 'concluido', 'fase': 'takes', 'entrega': None,
+                                                     'mensagem': 'A montagem ou os arquivos mudaram. Prepare uma nova entrega na etapa Entrega.', 'job': None}):
+            result = E.project_state(out)
+        self.assertEqual(result['status'], 'revisao')
+        self.assertEqual(result['acao']['rotulo'], 'Preparar nova entrega')
+
+    def test_overlap_choice_survives_automatic_selection(self):
+        out = self.root / 'projeto'
+        short = dict(id='curta', original='Old', novo='New', inicio_ms=100, fim_ms=200, aprovado=True)
+        long = dict(id='longa', original='Old deal', novo='New deal', inicio_ms=100, fim_ms=300, aprovado=True)
+        T.write(T.plan_path(out), {'itens': [short, long]})
+        review = E.review_for(out, 'Há frases aprovadas sobrepostas.')
+        self.assertEqual(review['sugestao'], 'longa')
+        with patch.object(A, 'submit'):
+            E.apply_review(out, 'sobreposicao', {'manter': 'longa', 'ids': ['curta', 'longa']})
+        saved = T.load(out)
+        self.assertEqual([r['id'] for r in A.candidates(saved)], ['longa'])
+        self.assertFalse(saved['itens'][0]['aprovado'])
+
+    def test_script_alert_can_create_replacement_for_original_audio(self):
+        from plataforma import coerencia
+        out = self.root / 'projeto'
+        T.write(T.plan_path(out), {'speakers': ['A'], 'itens': [], 'produto_novo': 'New'})
+        T.write(out / 'transcricao_bruta.json', {'words': [{'text': 'Price', 'speaker': 'A', 'start': 100, 'end': 500}]})
+        pending = {'id': 'alerta', 'inicio_ms': 100, 'fim_ms': 500, 'texto': 'Price', 'id_fala': None}
+        with patch.object(coerencia, 'check', return_value={'pendencias': [pending]}), patch.object(A, 'submit'):
+            E.apply_review(out, 'alerta-roteiro', {'alerta': 'alerta', 'decisao': 'editar', 'texto': 'New price'})
+        plan = T.load(out)
+        [row] = plan['itens']
+        self.assertEqual((row['novo'], row['speaker'], row['aprovado']), ('New price', 'A', True))
+        self.assertEqual(plan['recuperadas_visuais'][0]['origem'], 'revisao_roteiro')
+
     def test_speaker_and_audio_review_one_excerpt_at_a_time(self):
         out = self.root / 'projeto'
         audio = {'fit': 'trocas/audio/r2.wav', 'aprovado': False, 'texto_hash': 'h2', 'analise': {'alertas': [{'texto': 'today today'}]}}
@@ -324,9 +548,9 @@ class FlowTests(unittest.TestCase):
             E.apply_review(out, 'speakers', {'speakers': {'r1': 'A', 'r3': 'B'}})
             self.assertEqual(sorted(c.args[1]['speaker'] for c in assign.call_args_list), ['A', 'B'])
             assign.reset_mock()
-            E.apply_review(out, 'audios', {'aprovar': {'r2': 'h2'}, 'speaker': {'r9': 'B'}})
+            E.apply_review(out, 'audios', {'aprovar': {'r2': 'h2'}, 'speaker': {'r3': 'B'}})
             approve.assert_called_once_with(out, 'r2', 'h2')
-            assign.assert_called_once_with(out, {'speaker': 'B', 'ids': ['r9']})
+            assign.assert_called_once_with(out, {'speaker': 'B', 'ids': ['r3']})
             self.assertEqual(submit.call_count, 2)
             for body in ({'speakers': {'r1': 'Z'}}, {'speakers': {'r1': 'A_CONFIRMAR'}}, {}):
                 with self.assertRaises(ValueError):

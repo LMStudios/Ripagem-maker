@@ -70,6 +70,12 @@ def schedule(out,state,seed=None,job=None,preserve=False):
             options=[('ugc',ugc_videos(state)),('produto',product_videos(state)),('generico',generic_videos(state))]
         else:
             options=[('kit',[a for a in videos(state) if a.get('kit')==row.get('kit')]),('generico',generic_videos(state))]
+        if state.get('nomes_livres'):
+            stills = [a for a in state['assets'] if a['kind'] == 'imagem' and a.get('categoria') != 'seta']
+            exact = [a for a in stills if chosen_kit is not None and a.get('kit') == chosen_kit]
+            if exact:
+                options.insert(1, ('imagem', exact))
+            options.append(('imagem', [a for a in stills if a.get('kit') is None]))
         primary=options[0][0]  # o que a fala pedia; se faltar, o substituto fica anotado
         options=[(name,items) for name,items in options if items]
         if not options:
@@ -77,8 +83,15 @@ def schedule(out,state,seed=None,job=None,preserve=False):
                            'error':f'Não há vídeo para o kit {chosen_kit} nem takes sem quantidade (UGC, esteira ou estoque) na pasta.' if row.get('kit') is not None else
                            'A pasta não tem takes UGC, de produto ou de apoio para cobrir este trecho.'});continue
         original_start,original_end=start,end
-        picks=None;used_pool=None;pool=[]
+        picks=None;used_pool=None;pool=[];window=None
         for name,items in options:
+            if name == 'imagem':
+                available = [a for a in items if a['id'] not in (last, next_asset)]
+                if available:
+                    image = min(available, key=lambda a: (usage.get(a['id'], 0), rank[a['id']]))
+                    picks, used_pool, choices, start, end = [image['id']], name, [image], original_start, original_end
+                    break
+                continue
             pool=pool+[a for a in items if a['id'] not in {b['id'] for b in pool}]
             start,end=original_start,original_end
             picks,choices,start,end,window=_attempt(state,pool,start,end,bound,first_frame,segments,fps,last,next_asset,usage,screen,rank,job)
@@ -88,8 +101,8 @@ def schedule(out,state,seed=None,job=None,preserve=False):
         if window:review.append(dict(window,mention=row['id'],kit=chosen_kit,janelas=len(row.get('intervalos_originais',[row['id']]))))
         if used_pool!=primary and not authorized:
             notes.append({'mention':row['id'],'kit_detectado':row.get('kit'),'substituto':used_pool,'motivo':FALLBACK_REASON[used_pool]})
-        generic_fill=used_pool in ('ugc','generico') or used_pool=='produto' and row.get('kit') is None
-        assets={a['id']:a for a in choices};lengths={a['id']:max(1,round(a['duration']*fps)) for a in choices}
+        generic_fill=used_pool in ('ugc','generico','imagem') or used_pool=='produto' and row.get('kit') is None
+        assets={a['id']:a for a in choices};lengths={a['id']:end-start if a['kind']=='imagem' else max(1,round(a['duration']*fps)) for a in choices}
         cursor=start
         for aid in picks:
             asset=assets[aid];length=min(lengths[aid],end-cursor) if state.get('modo_takes')=='encaixar' else lengths[aid];segments.append({'mention':row['id'],'asset':aid,'kit':asset.get('kit') if (random_product or generic_fill) else chosen_kit,'sorteio_produto':random_product or generic_fill,'aleatorio_autorizado':authorized,'kit_detectado':row.get('kit'),'kit_padrao_aplicado':fallback,'substituto':used_pool if used_pool!=primary else None,'start_frame':cursor,'end_frame':cursor+length,'timeline_final':True,'timeline_fechada':state.get('modo_takes')=='inteiro','take_completo':length==lengths[aid]});usage[aid]=usage.get(aid,0)+1;screen[aid]=screen.get(aid,0)+length;cursor+=length;last=aid
@@ -99,6 +112,7 @@ def schedule(out,state,seed=None,job=None,preserve=False):
 FALLBACK_REASON = {
     'ugc': 'Sem take para esta fala: coberta com takes UGC da pasta, sem quantidade.',
     'produto': 'Sem take UGC: coberta com takes de produto de outra quantidade.',
+    'imagem': 'Imagem da pasta usada para cobrir o intervalo.',
     'generico': 'Sem take da quantidade falada: coberta com takes sem quantidade (UGC, esteira ou estoque).',
     'kit': '',
 }
@@ -119,7 +133,10 @@ def ugc_videos(state):
 
 def generic_videos(state):
     """Takes sem quantidade: UGC, esteira, estoque e produto genérico. Seta (gráfico) não cobre fala."""
-    return [a for a in videos(state) if a.get('kit') is None and a.get('categoria') in ('ugc', 'esteira', 'estoque', 'produto')]
+    categories = {'ugc', 'esteira', 'estoque', 'produto'}
+    if state.get('nomes_livres'):
+        categories.add('outro')
+    return [a for a in videos(state) if a.get('kit') is None and a.get('categoria') in categories]
 
 
 def _attempt(state, choices, start, end, bound, first_frame, segments, fps, last, next_asset, usage, screen, rank, job):
@@ -200,8 +217,12 @@ def prepare(job,out,state):
     for index,segment in enumerate(state['segments'],1):
         if job.cancel:raise V.M.Cancelled()
         asset=assets[segment['asset']];file=Path(asset['path']);stamp=[file.stat().st_size,file.stat().st_mtime_ns]
-        if asset['kind']!='video' or stamp!=asset['stamp']:raise ValueError('Um vídeo mudou ou não está disponível. Leia a pasta novamente.')
-        result.append(dict(segment,file=str(file.resolve()),source_original=True,stamp=stamp))
+        if stamp != asset['stamp']:
+            raise ValueError('Um take mudou. Leia a pasta novamente.')
+        if asset['kind'] == 'imagem':
+            result.append(render_still(job, out, segment, asset, file))
+        else:
+            result.append(dict(segment, file=str(file.resolve()), source_original=True, stamp=stamp))
         job.step=f'Referenciando vídeo original {index} de {len(state["segments"])}';job.pct=index/len(state['segments'])
     require_takes(out)
     with T.LOCK:
@@ -209,3 +230,23 @@ def prepare(job,out,state):
         if V.signature(current)!=expected:raise ValueError('O plano mudou. Prepare os takes novamente.')
         current.pop('cobertura_desatualizada',None);current['prepared']={'signature':expected,'segments':result,'previews':{},'timeline_final':True};V.write(out,current)
     return {'segmentos':len(result),'reutilizados':len(result),'midias_originais':True,'originais_completos':all(r.get('take_completo') for r in result)}
+
+
+def render_still(job, out, segment, asset, file):
+    from . import ml_core as M
+    info = T.probe(T.source(out))
+    fps = info['fps']
+    frames = segment['end_frame'] - segment['start_frame']
+    key = T.digest([asset['id'], asset['stamp'], frames, fps, info['width'], info['height']])
+    target = Path(out) / 'trocas' / 'visuais' / ('imagem-' + key + '.mp4')
+    if not target.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.stem + '-' + uuid.uuid4().hex + '.mp4')
+        scale = f"scale={info['width']}:{info['height']}:force_original_aspect_ratio=increase,crop={info['width']}:{info['height']},setsar=1"
+        try:
+            M.run_proc(job, [M.FFMPEG, '-y', '-v', 'error', '-loop', '1', '-framerate', str(fps), '-i', str(file),
+                             '-frames:v', str(frames), '-an', '-vf', scale, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(temporary)])
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return dict(segment, file=target.relative_to(out).as_posix(), render_key=key)

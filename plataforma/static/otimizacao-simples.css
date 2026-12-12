@@ -1,0 +1,42 @@
+/* Otimização simples: entrada com a task e revisão antes → depois. Só apresentação. */
+
+/* Entrada: arquivo + task + Otimizar. O resto da configuração fica fora da tela. */
+.optimize-task{display:grid;gap:8px;margin:18px 0 6px}
+.optimize-task[hidden]{display:none}
+.optimize-task label{font-weight:600}
+.optimize-task textarea,.optimize-review textarea{width:100%;font-family:var(--mono);font-size:13px;line-height:1.5;resize:vertical}
+.optimize-kits ul,.optimize-kits-review{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:6px}
+.optimize-kits li,.optimize-kits-review li{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:8px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel-2)}
+.optimize-kits li b,.optimize-kits-review li b{min-width:72px}
+.optimize-kits-review li em{margin-left:auto;font-style:normal;font-size:12px;color:var(--mute)}
+.optimize-kits-review li.changed{border-color:var(--acc-line)}
+.optimize-kits-review li.changed em{color:var(--acc)}
+.optimize-kits-review li.new{border-color:var(--ok);background:var(--ok-soft)}
+.optimize-kits-review li.new em{color:var(--ok)}
+.optimize-kits-review del{color:var(--mute)}
+.optimize-entry .guide-fields,.optimize-entry .guide-advanced,.optimize-entry #optimize-card{display:none!important}
+
+/* Revisão: a etapa Falas mostra só o painel da otimização até o editor aprovar ou abrir o editor completo. */
+.optimize-review{display:grid;gap:12px}
+.optimize-review[hidden]{display:none}
+.optimize-review h3{margin:0}
+.optimize-review-done{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--mute)}
+body.optimize-review #wizard-slot-3>:not(#optimize-review){display:none!important}
+body.optimize-review [data-w-panel="3"]>p.meta,body.optimize-review #optimize-banner{display:none!important}
+body.optimize-review #sl-actions .sl-primary{display:none!important}
+.optimize-changes{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.optimize-changes>li{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel-2)}
+.optimize-changes .optimize-time{grid-column:1/-1}
+.optimize-time{font-family:var(--mono);font-size:12px;color:var(--mute)}
+.optimize-before b,.optimize-after b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin-bottom:4px}
+.optimize-before p,.optimize-after p{margin:0;line-height:1.55}
+.optimize-before del{color:var(--err);background:var(--err-soft);text-decoration:line-through;border-radius:3px;padding:0 2px}
+.optimize-after ins{color:var(--ok);background:var(--ok-soft);text-decoration:none;border-radius:3px;padding:0 2px}
+.optimize-edit{margin-top:6px;padding:2px 10px;font-size:12px}
+.optimize-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.optimize-notes{border:1px solid var(--warn);background:var(--warn-soft);border-radius:var(--r-sm);padding:8px 12px}
+.optimize-notes summary{cursor:pointer;color:var(--warn)}
+.optimize-notes ul{margin:8px 0 0;padding-left:18px;display:grid;gap:6px}
+@media (max-width:760px){.optimize-changes>li{grid-template-columns:1fr}}
+html body .optimize-review button.sl-primary{background:var(--acc-strong)!important;background-image:none!important;border:1px solid var(--acc-strong)!important;color:#fff!important;font-weight:600}
+html body .optimize-review button.sl-primary:not(:disabled):hover{background:var(--acc-hover)!important}

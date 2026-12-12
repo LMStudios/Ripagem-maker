@@ -8,7 +8,7 @@ assert.strictEqual(scripts[scripts.length - 1], 'studio-layout.js', 'o layout pr
 assert.ok(fatiador.includes('/static/studio-layout.css'), 'estilo do layout ausente');
 
 const final = read('plataforma/static/finalizacao.js');
-assert.ok(final.includes('nav.insertBefore(captions,delivery)'), 'Legendas (6) deve vir antes de Entrega (7)');
+assert.ok(final.includes('nav.insertBefore(delivery,captions)'), 'Entrega (6) deve vir antes de Legenda opcional (7)');
 
 const guided = read('plataforma/static/fluxo-guiado.js');
 assert.ok(/\]\.filter\(Boolean\)\)/.test(guided), 'elementos ausentes não podem virar o texto "null"');

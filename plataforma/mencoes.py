@@ -57,7 +57,7 @@ _STOP = frozenset("i a an and are as at be but by can for from has have in is it
 # Contrações e palavras de ligação não podem disputar a identificação de uma marca,
 # mesmo sem o dicionário opcional do sistema (por exemplo, no Windows).
 _SPEECH_WORDS = _STOP | frozenset("""
-because however therefore although though while whether about also actually really
+what why how where whom whose because however therefore although though while whether about also actually really
 well even enough instead everything something nothing anything someone everyone
 yes no okay hello thanks thank please dont doesnt didnt cannot cant couldnt
 wouldnt shouldnt wont wasnt werent isnt arent havent hasnt hadnt mustnt lets
@@ -93,6 +93,17 @@ def is_common_speech_word(value):
     return token in _SPEECH_WORDS or token in _CONTRACTIONS
 
 
+_GENERIC_INGREDIENTS = frozenset(map(compact, (
+    'olive oil', 'coconut oil', 'fish oil', 'castor oil', 'essential oil',
+    'olive leaf', 'olive leaves', 'olive extract', 'olive leaf extract',
+    'azeite de oliva', 'óleo de coco', 'óleo de peixe', 'aceite de oliva',
+)))
+
+
+def is_generic_ingredient(value):
+    return compact(value) in _GENERIC_INGREDIENTS
+
+
 _BEFORE_NAME = re.compile(
     r"\b(?:(?:product|brand|formula|supplement|produto|f[oó]rmula|marca|producto) (?:called|named|chamado|chamada|llamado|llamada)"
     r"|(?:bottles?|jars?|capsules?|frasco|potes?|frascos?|botellas?) (?:of|de|do|del))$")
@@ -125,6 +136,15 @@ def _speech_key(word):
     return word[:-1] if len(word) >= 5 and word.endswith('e') else word
 
 
+@lru_cache(maxsize=8192)
+def _skeleton(word):
+    """Consoantes do som: peak/pick/pique/peek → pk. Só é usado com a outra palavra do nome exata."""
+    word = word.replace('ph', 'f').replace('ck', 'k').replace('qu', 'k').replace('c', 'k').replace('x', 'ks')
+    word = re.sub(r'e$', '', word) if len(word) > 3 else word
+    word = re.sub(r'([a-z])\1+', r'\1', word)
+    return word[:1] + re.sub(r'[aeiouy]', '', word[1:])
+
+
 def _compound(candidate, target, context):
     if len(candidate) != len(target) or len(target) < 2:
         return False
@@ -137,6 +157,10 @@ def _compound(candidate, target, context):
         return False
     phonetic = _speech_key(a) == _speech_key(b)
     if phonetic:
+        return True
+    # Mesma sequência de consoantes, vogal trocada pela transcrição ("Soda Peak" → "Soda Pick").
+    # Vai para revisão (confiança < 1), nunca é trocada sem o editor conferir.
+    if a[0] == b[0] and len(_skeleton(b)) >= 2 and _skeleton(a) == _skeleton(b) and abs(len(a) - len(b)) <= 2:
         return True
     if _one_edit(a,b):
         return (min(len(a),len(b)) >= 4 and a[0] == b[0]) or context
@@ -195,7 +219,7 @@ def spans(tokens, terms, *, approximate=True):
             if text in exact:
                 precise.append((i, size, 1.0))
                 continue
-            if not approximate or not text.isalpha():
+            if not approximate or not text.isalpha() or is_generic_ingredient(text):
                 continue
             local = tuple(part for parts in token_parts[i:i+size] for part in parts)
             if any(_compound(local, target, context) for target in compounds):
@@ -207,7 +231,8 @@ def spans(tokens, terms, *, approximate=True):
             for root, suffix in roots:
                 ending = ''.join(suffix)
                 core = text[:-len(ending)] if ending and text.endswith(ending) else text
-                if len(core) >= 6 and _similar(core, root):
+                if len(core) >= 6 and (_similar(core, root) or (core[:3] == root[:3] and _skeleton(core) == _skeleton(root)
+                                                                 and abs(len(core) - len(root)) <= 2)):
                     # Não captura uma palavra extra cuja única contribuição é um sufixo genérico alheio.
                     suggestions.append((i, size, .9 if core == root else .85))
                     break
@@ -220,8 +245,55 @@ def spans(tokens, terms, *, approximate=True):
     return sorted(result)
 
 
+def bridged_spans(words, terms, *, field='w', time='s', end='e', max_pause=.85):
+    """Nome exato dito em partes, separadas por ponto ou pausa (ex.: “Gluco. Trust. Pro.”).
+
+    Só aceita a grafia exata de um nome conhecido. Duas partes: mesma pessoa, sem fim de
+    frase e pausa de até 1,75× o limite normal. Três ou mais partes: pontuação e pausas de
+    até 3× o limite, mesmo que a diarização troque o speaker no meio (comum em avatares). Retorna apenas o que
+    atravessa uma divisão; o restante já é coberto pela busca dentro de cada frase."""
+    entries = [_parts(n) for n in terms if compact(n)]
+    exact = {''.join(parts) for parts in entries if len(''.join(parts)) >= 6}
+    if not exact or len(words) < 2:
+        return []
+    max_size = max(4, max(len(parts) + 1 for parts in entries))
+    tokens = [''.join(_parts(w[field])) for w in words]
+    result = []
+    for i in range(len(words)):
+        text, crossed = '', False
+        for size in range(1, min(max_size, len(words) - i) + 1):
+            k = i + size - 1
+            if not tokens[k]:
+                break
+            if size > 1:
+                prev, curr = words[k - 1], words[k]
+                gap = curr[time] - prev.get(end, prev[time])
+                if gap > max_pause * 3:
+                    break
+                strong = (curr.get('speaker') != prev.get('speaker') or gap > max_pause * 1.75
+                          or re.search(r'[.!?][\"\')\]]*$', str(prev[field])))
+                if strong:
+                    crossed = 'strong'
+                elif gap > max_pause and not crossed:
+                    crossed = 'pause'
+            text += tokens[k]
+            if text in exact and crossed and size >= 2:
+                # Duas partes só atravessam uma pausa curta da mesma pessoa, sem fim de frase.
+                if size == 2 and crossed == 'strong':
+                    continue
+                result.append((i, size, 1.0))
+                break
+    occupied, kept = set(), []
+    for i, size, score in sorted(result, key=lambda hit: (-hit[1], hit[0])):
+        if not occupied.intersection(range(i, i + size)):
+            occupied.update(range(i, i + size))
+            kept.append((i, size, score))
+    return sorted(kept)
+
+
 def timed_spans(words, terms, *, approximate=True, field='w', time='s', end='e', max_pause=.85):
-    """Não costura nomes entre frases, speakers ou pausas longas na auditoria."""
+    """Não costura nomes entre frases, speakers ou pausas longas na auditoria,
+    exceto a grafia exata de um nome dito em partes (ver bridged_spans)."""
     result, start = [], 0
     for i in range(1, len(words) + 1):
         if i < len(words):
@@ -233,4 +305,14 @@ def timed_spans(words, terms, *, approximate=True, field='w', time='s', end='e',
         if i > start:
             result.extend((start + a, size, score) for a, size, score in spans([w[field] for w in words[start:i]], terms, approximate=approximate))
         start = i
-    return result
+    occupied = {k for a, size, _ in result for k in range(a, a + size)}
+    for a, size, score in bridged_spans(words, terms, field=field, time=time, end=end, max_pause=max_pause):
+        span = set(range(a, a + size))
+        if span & occupied:
+            # Uma parte isolada (ex.: “Pro.”) cede lugar ao nome completo.
+            if any(size <= s2 or not set(range(b, b + s2)) <= span for b, s2, _ in result if set(range(b, b + s2)) & span):
+                continue
+            result = [hit for hit in result if not set(range(hit[0], hit[0] + hit[1])) & span]
+        result.append((a, size, score))
+        occupied |= span
+    return sorted(result)

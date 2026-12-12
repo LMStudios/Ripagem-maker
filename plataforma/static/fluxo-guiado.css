@@ -18,7 +18,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
-.guide-entry-actions { margin-top: 32px; }
+.guide-entry-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 24px; }
 .guide-entry-actions button {
   display: grid; gap: 5px; align-content: center;
   min-height: 102px; padding: 18px; border-radius: 16px; text-align: left;
@@ -27,8 +27,9 @@
 .guide-entry-actions button span { font-weight: 400; font-size: 13px; }
 .guided-ripagem #guided-fatiador > .sub,
 .guided-ripagem #guided-fatiador[data-entry="new"] .wizard-nav,
+.guided-ripagem #guided-fatiador[data-entry="optimize"] .wizard-nav,
 .guided-ripagem #guided-fatiador[data-entry="resume"] .wizard-nav { display: none; }
-.guided-ripagem #guided-fatiador[data-entry="new"]:has(#prog:not(.hidden)) .wizard-nav { display: grid; }
+.guided-ripagem #guided-fatiador:is([data-entry="new"], [data-entry="optimize"]):has(#prog:not(.hidden)) .wizard-nav { display: grid; }
 .guided-ripagem [data-w-panel="1"], .guided-ripagem [data-w-panel="2"] { max-width: 760px; margin-inline: auto; }
 .guide-back, .guide-work-back { margin: 8px 0 14px; }
 .guide-fields { margin-bottom: 16px; }

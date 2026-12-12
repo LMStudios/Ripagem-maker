@@ -65,6 +65,13 @@ class FallbackTests(unittest.TestCase):
         self.assertTrue({s['asset'] for s in state['segments']} <= {'k3', 'k6'})
         self.assertEqual(state['fallbacks'][0]['substituto'], 'produto')
 
+    def test_folder_with_a_freely_named_still_covers_the_requested_window(self):
+        asset_image = dict(asset('DSC_0007', 'outro'), kind='imagem')
+        state = self.run_schedule([asset_image], [mention('m1', 1000, 4000)], nomes_livres=True)
+        self.assertFalse(state['issues'])
+        self.assertEqual([(s['asset'], s['start_frame'], s['end_frame']) for s in state['segments']],
+                         [('DSC_0007', 10, 40)])
+
     def test_nothing_to_cover_stays_an_issue_without_inventing(self):
         state = self.run_schedule([asset('seta', 'seta', uso='apoio'), asset('k3', 'potes', kit=3)], [mention('m6', 1000, 3000, kit=6)])
         self.assertEqual([i['mention'] for i in state['issues']], ['m6'])

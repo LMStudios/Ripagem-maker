@@ -131,7 +131,7 @@ class ChoiceAndXmlTests(Base):
              patch('plataforma.conferencia_mencoes.require', return_value={'itens': [], 'pendencias': []}), \
              patch('plataforma.conferencia_mencoes.verify_xml', return_value={}):
             first = T.export_xml(self.out)
-            tracks = ET.parse(self.out / first['xml']).getroot().findall('sequence/media/video/track')
+            tracks = ET.parse(self.out / first['xml']).getroot().findall('project/children/sequence/media/video/track')
             self.assertEqual(len(tracks), 1)
             self.fake_candidate('yt-old', phrase='500')
             state = B.load(self.out)
@@ -141,7 +141,7 @@ class ChoiceAndXmlTests(Base):
             B.choose(self.out, '3700', 'yt-abc')
             second = T.export_xml(self.out)
         root = ET.parse(self.out / second['xml']).getroot()
-        tracks = root.findall('sequence/media/video/track')
+        tracks = root.findall('project/children/sequence/media/video/track')
         self.assertEqual(len(tracks), 3)  # V1 original, V2 vazia (sem takes), V3 b-roll
         self.assertEqual(len(tracks[1].findall('clipitem')), 0)
         clip = tracks[2].find('clipitem')

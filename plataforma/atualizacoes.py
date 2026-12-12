@@ -12,7 +12,31 @@ def allowed(name):
 def version(root=None):
  p=Path(root or ROOT)/'VERSION'
  return p.read_text().strip() if p.exists() else '2.1.0'
-def status(runtime=None):return {'versao':version(),'versao_em_execucao':runtime,'reinicio_necessario':PENDING or bool(runtime and runtime!=version()),'formato':'ripagem-update-v1'}
+def novidades(installed, root=None):
+    root=Path(root or ROOT)
+    backups=[]
+    for directory in (root/'.atualizacoes').glob('antes-*'):
+        try:
+            saved=version(directory)
+            if (directory/'VERSION').is_file() and number(saved)<number(installed):
+                backups.append((directory.stat().st_mtime_ns,saved))
+        except (ValueError,OSError):
+            continue
+    previous=max(backups,default=(0,None))[1]
+    if not previous:return []
+    notes=root/'plataforma/static/notas-versao.html'
+    if not notes.is_file():notes=root/'CHANGELOG.md'
+    try:content=notes.read_text(encoding='utf-8')
+    except OSError:content=''
+    sections=re.split(r'^## (\d+\.\d+\.\d+)\s*$',content,flags=re.M)
+    return [{'versao':label,'mudancas':[line[2:].strip() for line in body.splitlines() if line.startswith('- ')]}
+            for label,body in zip(sections[1::2],sections[2::2]) if number(previous)<number(label)<=number(installed)][:8]
+
+def status(runtime=None):
+ installed=version()
+ pending=PENDING or bool(runtime and runtime!=installed)
+ return {'versao':installed,'versao_em_execucao':runtime,'reinicio_necessario':pending,
+         'formato':'ripagem-update-v1','novidades':[] if pending else novidades(installed)}
 def number(value):
  if not isinstance(value,str) or not re.fullmatch(r'\d+\.\d+\.\d+',value):raise ValueError('Versão do pacote inválida.')
  return tuple(map(int,value.split('.')))

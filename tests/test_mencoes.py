@@ -17,6 +17,12 @@ class MentionTests(unittest.TestCase):
         self.assertEqual(found[1]['novo'], "That's why Brainrecall comes with this.")
         self.assertIn('Busca parcial', summary)
 
+    def test_olive_oil_does_not_match_olive_tide_as_an_approximation(self):
+        raw = self.transcript('Try olive oil today. I spent 4 months on Olive Tide.')
+        found, _ = find_phrases(raw, 'Olive Tide', novo='GlucoPril')
+        self.assertEqual([row['text'] for row in found], ['I spent 4 months on Olive Tide.'])
+        self.assertEqual(spans(['olive', 'oil'], ['Olive Oil']), [(0, 2, 1)])
+
     def test_short_generic_name_does_not_expand_approximately(self):
         self.assertEqual(spans(['the', 'sizes', 'fit', 'well'], ['Size']), [])
         self.assertEqual(spans(['Size', 'Fix'], ['Size', 'Size Fix']), [(0, 2, 1)])
@@ -87,7 +93,7 @@ class MentionTests(unittest.TestCase):
         from unittest.mock import patch
         from app import detect_product
         with patch('app.DICT', set()), patch('app.NAMES', set()):
-            for phrase in ("That's Why", "It's Just", "There’s Something", "This Really"):
+            for phrase in ("That's Why", "It's Just", "There’s Something", "This Really", "What", "What Really"):
                 with self.subTest(phrase=phrase):
                     self.assertIsNone(detect_product(self.transcript(('Well, ' + phrase + ' helpful. ') * 10)))
 
@@ -122,3 +128,28 @@ class MentionTests(unittest.TestCase):
             plan=T.save(out,[{'id':'a','mencao_descartada':False}])
             self.assertEqual(plan['itens'][0]['novo'],row['novo'])
             self.assertFalse(plan['itens'][0]['aprovado'])
+
+
+class SplitNameTests(unittest.TestCase):
+    """Avatares falam o nome do produto em partes, com pausas e pontos entre elas."""
+    @staticmethod
+    def raw(items):
+        return {'words': [dict(text=w, start=t, end=t + 300, speaker=s) for w, t, s in items]}
+
+    def test_three_parts_with_periods_and_pauses_are_one_mention(self):
+        d = self.raw([('Try', 0, 'A'), ('Gluco.', 400, 'A'), ('Trust.', 1800, 'A'), ('Pro.', 3200, 'A'), ('It', 5000, 'A'), ('works.', 5400, 'A')])
+        found, _ = find_phrases(d, 'Gluco Trust Pro', novo='Neuro Calm')
+        self.assertEqual([(r['text'], r['novo']) for r in found], [('Try Gluco. Trust. Pro.', 'Try Neuro Calm.')])
+
+    def test_diarization_flip_inside_the_name_keeps_majority_speaker(self):
+        d = self.raw([('Gluco', 0, 'A'), ('Trust', 500, 'B'), ('Pro.', 1000, 'A')])
+        found, _ = find_phrases(d, 'GlucoTrust Pro', novo='X')
+        self.assertEqual([(r['novo'], r['speaker']) for r in found], [('X.', 'A')])
+
+    def test_syllables_of_a_single_word_name(self):
+        found, _ = find_phrases(self.raw([('Glu.', 0, 'A'), ('Co.', 900, 'A'), ('Trust.', 1800, 'A')]), 'GlucoTrust', novo='X')
+        self.assertEqual([r['novo'] for r in found], ['X.'])
+
+    def test_parts_far_apart_or_only_similar_are_not_joined(self):
+        self.assertEqual(find_phrases(self.raw([('Gluco.', 0, 'A'), ('Trust.', 1800, 'A'), ('Pro.', 6000, 'A')]), 'Gluco Trust Pro')[0], [])
+        self.assertEqual(find_phrases(self.raw([('Glucose.', 0, 'A'), ('Trust.', 900, 'A'), ('Pro.', 1800, 'A')]), 'Gluco Trust Pro')[0], [])

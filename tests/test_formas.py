@@ -96,6 +96,24 @@ class FullAdaptationTests(unittest.TestCase):
   for text in ('Transdermal absorption.','Wear it for 24 hours.','Apply the patch to your skin.'):
    new,notes=F.adapt(text,self.config());self.assertEqual(new,text);self.assertTrue(F.pending(notes))
 
+ def test_usage_does_not_replace_questions_testimonials_or_offer(self):
+  c=self.config('powder','capsule',uso_novo='Follow the confirmed capsule instructions.')
+  for original in ('Did you mix it with water?', 'I mixed the powder with water.',
+                   'Mix the powder with water, and order a bottle for $49.'):
+   with self.subTest(original=original):
+    revised,notes=F.adapt(original,c)
+    self.assertEqual(revised,original);self.assertTrue(F.pending(notes))
+  self.assertIn('valores',F.rewrite_issue(original,c['uso_novo'],c))
+
+ def test_confirmation_accepts_exact_usage_and_rejects_facts_not_in_it(self):
+  c=self.config('dropper','spray',via_uso='sublingual',uso_novo='Spray once under the tongue.')
+  original= 'Squeeze the rubber bulb and place the drops under the tongue.'
+  self.assertEqual(F.rewrite_issue(original,c['uso_novo'],c),'')
+  self.assertEqual(F.rewrite_issue(original,'This is for sublingual use.',c),'')
+  self.assertIn('frequência',F.rewrite_issue(original,'Spray twice under the tongue.',c))
+  self.assertIn('original',F.rewrite_issue(original,c['uso_novo']+' Squeeze the rubber bulb.',c))
+  self.assertIn('mecanismo',F.rewrite_issue(original,c['uso_novo']+' This improves absorption.',c))
+
 class PendingPlanTests(unittest.TestCase):
  job=base.FlowTests.job
  approve=base.FlowTests.approve
@@ -137,8 +155,47 @@ class PendingPlanTests(unittest.TestCase):
   row.update(forma_detectada=True,forma_pendente=True,novo='Just 2 drops per day.',base_novo='Just 2 drops per day.')
   T.write(T.plan_path(self.out),plan)
   before=T.plan_path(self.out).read_bytes()
+  # Aprovação em lote não libera texto com a instrução original.
   with self.assertRaisesRegex(ValueError,'modo de uso original'):
-   T.save(self.out,[{'id':row['id'],'forma_confirmada':True,'novo':' Just 2 drops per day. '}])
+   T.save(self.out,[{'id':row['id'],'forma_confirmada':True,'forma_texto_esperado':'Just 2 drops per day.'}])
   self.assertEqual(T.plan_path(self.out).read_bytes(),before)
-  updated=T.save(self.out,[{'id':row['id'],'forma_confirmada':True,'novo':'It comes in capsule form.'}])
+  # "Revisei a frase e confirmo" na própria frase é decisão do editor, mesmo sem mudar o texto.
+  updated=T.save(self.out,[{'id':row['id'],'forma_confirmada':True}])
   self.assertTrue(updated['itens'][0]['forma_confirmada'])
+  self.assertTrue(T.load(self.out)['itens'][0]['forma_confirmada'])
+
+ def test_discard_form_suggestion_restores_text(self):
+  plan=T.load(self.out);row=plan['itens'][0]
+  row.update(forma_detectada=True,forma_pendente=True,novo='No drop, nothing.',base_novo='No drop, nothing.',forma_sem_adaptacao='No pill, nothing.')
+  T.write(T.plan_path(self.out),plan)
+  item=T.save(self.out,[{'id':row['id'],'forma_descartada':True}])['itens'][0]
+  self.assertEqual(item['novo'],'No pill, nothing.');self.assertTrue(item['forma_confirmada'])
+  self.assertTrue(T.load(self.out)['itens'][0]['forma_confirmada'])
+  item=T.save(self.out,[{'id':row['id'],'forma_descartada':False}])['itens'][0]
+  self.assertEqual(item['novo'],'No drop, nothing.');self.assertFalse(item['forma_confirmada'])
+
+
+class FormaMantidaTests(unittest.TestCase):
+    def setUp(self):
+        from plataforma import formas
+        self.F=formas
+        self.c=formas.normalize({'ativo':True,'origem':'capsule','destino':'dropper','uso_novo':'Use one dropper daily.'})
+
+    def test_negated_and_competitor_forms_are_kept(self):
+        for text in ("No pill, nothing.","I never trusted those blue pills.","No more pills for me.","Nunca mais tomei comprimido."):
+            new,notes=self.F.adapt(text,self.c)
+            self.assertEqual(new,text)
+            self.assertIn(self.F.KEPT,notes)
+            self.assertFalse(self.F.pending(notes))
+
+    def test_product_form_still_swaps(self):
+        self.assertEqual(self.F.adapt("These capsules changed my life.",self.c)[0],"These droppers changed my life.")
+
+
+class FormaRevisadaTests(unittest.TestCase):
+    def test_explicit_review_confirms_unchanged_text(self):
+        from plataforma import trocas
+        row={'id':'a','original':'No pill.','base_novo':'No pill.','novo':'No pill.','forma_pendente':True}
+        self.assertFalse(trocas.form_ready(row,'No pill.'))
+        row['forma_revisada_texto']='No pill.'
+        self.assertTrue(trocas.form_ready(row,'No pill.'))

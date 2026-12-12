@@ -1,36 +1,317 @@
 # Notas de versão
 
-## 3.17.2
+## 3.30.5
+- Ouça a fala original e localize o arquivo isolado na pasta pela tela de falhas de voz.
+- Quando três ou mais falas falham, confirme o pulo em lote. O XML conserva o áudio original e marca cada pendência.
+- O relatório local registra decisões editoriais, timecodes e falhas recorrentes de geração de voz.
+- Comparações explícitas de preço são preservadas. O cartão da fala mostra tentativas com falha e quantas falas receberam o mesmo erro HTTP.
 
-- Revisão humana trecho a trecho na tela da VSL: menções duvidosas, quem fala e áudios com alerta aparecem um trecho por vez, com Anterior / Próximo e setas do teclado. Escolher uma opção já leva ao próximo trecho.
-- Tela da revisão no visual do protótipo: player próprio com a onda real do áudio e o tempo (um toca por vez e para ao trocar de trecho), amostras de cada speaker lado a lado, opções maiores, "Sem palpite" quando o app não reconhece a voz, atalhos do teclado na tela, o trecho que falta pisca com o aviso ao lado do botão, o foco vai para **Confirmar e continuar** quando tudo foi respondido e o aviso final resume as escolhas ("4 trocados, 2 mantidos"). Enquanto o app trabalha, o card diz "O que está acontecendo".
-- Novo: confirmar o speaker ("Há speaker a confirmar") e dizer que um áudio é de outro speaker direto na tela da VSL. A fala é gerada de novo com a voz certa.
-- Takes sem gargalo, num clique ou sozinho: fala sem quantidade usa takes UGC sorteados; quantidade sem take na pasta usa takes sem quantidade (UGC, esteira, estoque); aparições do produto antigo na imagem são cobertas automaticamente; sem nenhum material, o trecho vira marcador para o Premiere e a montagem segue.
-- Produto sem pasta própria de takes usa a pasta de UGC/genéricos da raiz.
-- Montagem do áudio funciona com FFmpeg 6 ou mais antigo (antes falhava com "Option not found"; o FFmpeg 7+ segue igual).
-- Limpeza de cópias duplicadas: fora do Mac (sem clonagem do APFS), nada é trocado e o app avisa, em vez de parar com erro no Windows.
-- Takes cobertos só por marcadores para o Premiere agora preparam e exportam.
-- Testes: vídeos sintéticos são gerados quando `tests/fixtures` falta; testes que dependem de casos reais de clientes são pulados sem eles.
+## 3.30.4
+- Em Regerar VSL, duplique com as edições ou recomece do zero usando o vídeo já baixado. O trabalho original é preservado.
+- Crie um novo speaker pela tela simplificada. A próxima letra aparece nas falas seguintes.
+- Mantenha a fala original durante a revisão da oferta ou confirme um alerta do roteiro com um clique.
+- Importe um áudio e passe para a próxima falha sem repetir a geração em lote. Você também pode aceitar o áudio original e marcar a pendência no XML.
 
-## 3.17.1
+## 3.30.3
+- Quando duas falas ocuparem o mesmo trecho, compare os textos e escolha qual fica na própria VSL.
+- Edite ou confirme com justificativa os alertas do roteiro na tela simplificada. A checagem volta a rodar antes de continuar.
 
-- Demanda que chega pela pasta ou pelo endereço do squad começa sozinha, com a lista aberta: lê o produto novo, baixa a VSL do link da task e transcreve. O que já estava na pasta na primeira leitura espera um clique.
-- O download da VSL começa antes da autorização de créditos. Autorizou durante o download, a transcrição começa sozinha no fim.
-- Links da task: o app escolhe o de vídeo (nunca uma pasta do Drive), aceita Dropbox e tenta páginas de player. `Produto: Antigo -> Novo` preenche os dois.
-- Menções com grafia parecida, voz de speaker e áudio com alerta são resolvidos no centro da tela da VSL, com um único botão **Confirmar e continuar**. "Retomar após revisar" saiu: ao voltar do estúdio, o app continua sozinho.
-- **Mais ferramentas** só aparece para quem ligar em Ajustes → Automação.
-- Ajuda ao passar o mouse em botões, campos, etapas e cards, no painel e no estúdio.
+## 3.30.2
+- Resolva as pendências de texto, identificação e speakers na própria VSL. O estúdio completo fica em Mais ferramentas.
+- Em Usar sugestões restantes, o app preenche apenas os speakers sem resposta. Confira e clique em Confirmar speakers para continuar.
+- Quando a oferta divergir, confira os três kits originais e revise as frases com os novos preços antes de gerar áudio.
+
+## 3.30.1
+- A busca visual em segundo plano deixa as falas avançarem. A edição reaproveita os quadros já lidos quando chega aos takes.
+- A conferência de falas inclui sugestões de grafias semelhantes do produto. Projetos interrompidos antes da aprovação podem recuperar as sugestões usando a transcrição salva.
+- A ação Corrigir identificação abre os campos de produto e grafias diretamente no estúdio.
+
+## 3.30.0
+- Abra uma demanda atribuída pelo Squad em VSL / Demandas para aproveitar a identificação, a nomenclatura e os dados já preenchidos na task.
+- Na troca de potes, confira as falas que pedem decisão. A busca visual começa em paralelo quando o produto original já é conhecido. Escolha uma pasta de takes e confira no Premiere os intervalos marcados no XML.
+- A microlead usa os dois recortes informados no Squad. A otimização de valores analisa os preços na segunda metade e preserva a imagem por padrão.
+- As opções do estúdio ficam em Mais ferramentas. Salvar o XML encerra a medição do projeto. A legenda segue opcional.
+
+## 3.29.0
+- Revise menções, speakers e alertas de áudio trecho a trecho em VSL / Demandas. Ouça a frase com a forma de onda, compare as vozes e confirme as escolhas para seguir.
+- Novas demandas da pasta ou do feed começam a ser preparadas enquanto o painel está aberto. O download pode começar antes da autorização de créditos, que continua necessária para transcrever e gerar falas.
+- A cobertura tenta takes genéricos quando falta material do kit e marca os intervalos restantes para ajuste no Premiere.
+- A montagem de áudio é compatível com FFmpeg 6. O app explica quando a limpeza de cópias depende do macOS.
+
+## 3.28.0
+- VSL / Demandas reúne o andamento dos projetos e aponta a próxima ação do editor. A lista avisa quando uma VSL fica pronta, requer revisão ou encontra um erro.
+- Importe uma demanda colando o texto, configurando uma pasta compartilhada ou usando um endereço JSON. O fluxo pode localizar a VSL e avançar após autorização, respeitando os limites de transcrição.
+- O menu principal reúne VSL / Demandas, Ajustes e Ferramentas avulsas. O painel tem acesso direto às Demandas do Squad.
+- Em Ajustes → Automação e demandas, configure as pastas, as vozes, o idioma e os limites de transcrição.
+
+## 3.27.0
+- Em Demandas do Squad, prepare microleads, otimizações e ripagens a partir dos dados da task. Acompanhe o andamento no mesmo painel.
+- Monte a microlead com os dois trechos da task e exporte o vídeo, o XML ou os dois. O app pode detectar o pitch no vídeo final.
+- Abra a otimização com a tabela de preços da task e busque valores na segunda metade da VSL.
+- Confira os nomes previstos para a entrega e os dados ainda pendentes no Squad. Os nomes de arquivo são adaptados aos caracteres aceitos pelo Windows.
+
+## 3.26.0
+- Compare o áudio original e o novo de cada fala com alguns segundos de contexto.
+- Transcrições enviadas ao serviço podem ser retomadas, e o Whisper local reaproveita o modelo carregado.
+- Exporte XMLs do Premiere com a mesma base de geração e use a pasta vigiada para conferência do vídeo e tratamento de SRT.
+- Veja gráficos de produtividade nos relatórios da equipe e gerencie os perfis do produto, incluindo a regra de meses por kit.
+- O Microlead’s detecta o pitch da VSL base. Falhas passageiras de geração de voz recebem novas tentativas automáticas.
+
+## 3.25.0
+- Projeto de demonstração com VSL, takes e falas geradas no computador, sem chave ou créditos.
+- A etapa Falas mostra o número de áudios por gerar, os caracteres e o custo estimado quando o preço do serviço está configurado.
+- Entrega concentra a geração do XML. Prévia fica opcional e a legenda pode ser feita depois, com opção de baixar o pacote XML + SRT.
+- A navegação da Troca de potes dá acesso ao Painel e aos Projetos. A paleta Ctrl/⌘ K ganhou atalhos para as ações do projeto aberto.
+
+## 3.24.0
+- A otimização pode preencher os valores dos kits a partir da task do Squad e mostra as falas antes e depois para revisão.
+- A otimização continua limitada à segunda metade da VSL. A troca manual de valores está disponível quando o projeto começa sem task.
+- Avatar HeyGen agora funciona como ferramenta avulsa e em Speaker em cena. Takes aprovados entram no XML com o áudio da fala separado.
+- Inclui as correções da 3.23.1 na entrada do fluxo, na revisão dos speakers, na busca visual e nas novas tentativas do Gemini.
+
+## 3.23.1
+- Quando o Gemini está sobrecarregado (HTTP 503), o app tenta de novo sozinho até 3 vezes antes de avisar. Antes, essas falhas passageiras interrompiam a adaptação do modo de uso.
+- A atualização online passa a conferir se o motor do Mac tem todos os módulos que o código usa. Isso evita falhas como a de Preparar áudio e espaço na timeline, que parou 9 vezes seguidas por falta de um módulo. Os próximos instaladores incluem esses módulos.
+- O relatório de uso separa as paradas para o editor resolver, como falta de vídeo de um kit ou uma seleção que mudou, das falhas de verdade.
+- Continuar ripagem e Iniciar otimização não geram mais erro ao abrir. Na otimização, o botão mostra Buscar preços na segunda metade, e o modo automático e os campos avançados ficam ocultos, como previsto.
+- Conferir speakers ganhou seleção em lote. Marque as frases (Shift+clique marca uma sequência) e confirme como estão ou troque todas para um speaker, inclusive um speaker novo.
+- Quando a busca do produto na imagem é pedida, a leitura em segundo plano do mesmo projeto é interrompida e a busca começa na hora. Os minutos já lidos são reaproveitados. Antes, a busca podia esperar até 12 minutos na fila.
+- O relatório de uso passa a registrar o arquivo, a linha e a mensagem dos erros da interface, e o tipo e o local das falhas das tarefas. Trechos entre aspas e caminhos são removidos. Pedidos interrompidos ao sair da página e o teste da placa de vídeo não contam mais como lentidão.
+
+## 3.23.0
+- Nova logo em preto e azul Miami, com o símbolo do Ripagem Maker no app e nos instaladores.
+- A troca de forma distingue a apresentação do produto de comparações e críticas. O Gemini usa o contexto do roteiro e exemplos de correções anteriores.
+- A nova checagem de roteiro aponta contradições na forma do produto, nos preços e nos kits antes de gerar o XML.
+- A demanda pode preencher a forma, o modo de uso, as vantagens e os dados de oferta. Preço cheio, economia, desconto e custo por dia usam a tabela nova quando os dados necessários estão confirmados.
+- O classificador local aproveita correções do editor quando elas passam pela validação do app.
+
+## 3.22.0
+- A busca visual distribui a leitura e o ajuste das bordas entre processos conforme os recursos disponíveis.
+- A leitura em segundo plano prioriza a segunda metade durante a transcrição e reaproveita os quadros já lidos.
+- A aceleração por GPU é opcional. O app mantém a CPU se o teste local detectar diferenças ou se a GPU não for mais rápida.
+
+## 3.21.0
+
+- Equipe ganhou um dashboard para administradores com volume de ripagens, produtos, etapas, recursos usados e alertas.
+- O dashboard tem filtros e exportação em CSV. Editar acessos e Relatórios continuam disponíveis na tela Equipe.
+- O app sincroniza também os resumos de projetos em andamento e atualiza os dados na entrega.
+
+## 3.20.0
+
+- Modo de uso: o texto final de cada frase adaptada, editada ou vinda do Gemini é conferido antes de liberar a voz. Sinais da instrução antiga bloqueiam a confirmação, a menos que haja uma justificativa registrada.
+- Mais frases de uso detectadas sem a palavra da forma ("cola na pele", misturar em bebidas, gotas em água, tomar por dia, mastigar). Sabor, textura e quantidade por embalagem ficam pendentes em vez de troca automática.
+- Conferência final do modo de uso no roteiro inteiro, inclusive nos trechos que ficariam com o áudio original. O XML só é gerado quando cada trecho estiver substituído ou descartado com motivo. Varredura opcional com o Gemini.
+- Ficha do produto novo no perfil do produto (forma, via, instrução, descrição, embalagem e sabor).
+- Relatório do modo de uso em HTML, também gerado junto de cada XML.
+- Etapas de Prévia e Legendas desativadas no fluxo guiado: depois de Takes, o fluxo segue para a Entrega.
+- Nova ferramenta avulsa para gerar áudios em lote com voz existente ou clonagem autorizada.
+- Ripagem automática entrega o XML sem gerar legendas.
+- Os instaladores incluem a correção do diálogo Salvar como. O download começa depois da escolha do destino.
+
+## 3.19.1
+
+- "Revisei a frase e confirmo a adaptação" na própria frase agora sempre libera, mesmo mantendo o texto (a aprovação em lote continua exigindo a adaptação pronta).
+- Novo "Descartar sugestão · manter a forma original": volta a frase ao texto sem a troca de forma (só com o nome novo) e libera a geração. Dá para reconsiderar depois.
+- Conferir speakers: cada linha mostra o trecho original e, ao lado, a amostra da voz do speaker escolhido para comparar; trocar o speaker na lista troca a amostra. Nova opção "Nenhum destes · novo speaker…" cria um speaker novo para a frase. Quando o trecho original não estiver pronto, o botão "Preparar trecho original" gera na hora.
+- Relatório: é enviado assim que o XML de entrega é gerado, sem depender de salvar a cópia.
+- Windows: ffmpeg, OCR e os demais processos de preparo (como a preparação de takes) não abrem mais janelas de console; o andamento aparece só no app.
+- Salvar uma cópia no Windows: o instalador completo tenta uma cópia direta quando o Windows recusa renomear o arquivo temporário.
+
+## 3.19.0
+
+- Modo de uso: frases que negam a forma antiga ("No pill, nothing.", "nunca mais tomar comprimido") ou que falam de outro produto ("those blue pills", "sleeping pills", "tried every pill") ficam como estão, com o aviso "Mantida", em vez de virar a forma nova.
+- "Revisei a frase e confirmo a adaptação" agora libera a frase mesmo quando você decide manter o texto original.
+- Nova aba **3.0 Conferir speakers** em Falas: uma tabela só com as frases de speaker a conferir, com o trecho original, a frase nova, a sugestão de voz e o botão Confirmar lado a lado. "Aceitar as sugestões" confirma todas de uma vez.
+- Lista de falas, vozes e conferência de speakers podem ser redimensionadas (puxe o canto para baixo ou para o lado) e o conteúdo se ajusta à largura sem quebrar.
+- Preços e kits são detectados ao abrir o projeto. Numa demanda do Squad, quando os kits e preços da VSL batem com a tabela da task, as frases com os valores novos já são geradas automaticamente.
+
+## 3.18.1
+
+- Ao trocar de projeto, o app remove o aviso e o preenchimento de preços da demanda anterior.
+- Se a transcrição da demanda falhar ou for interrompida, o editor pode usar o material baixado para tentar novamente.
+- Se já houver um projeto ligado à demanda, o app oferece abrir o existente. Criar outra ripagem com a mesma VSL passa a exigir uma ação explícita.
+- Quando o link da VSL muda no Squad, o cartão avisa e oferece baixar a versão nova.
+
+## 3.18.0
+
+- Conectar ao Squad ganhou uma tela de entrada com o mesmo peso da tela de login do app: marca, o que a integração faz e o botão em degradê do Squad.
+- Iniciar edição já monta o projeto da demanda: nome da task como nome do projeto, funil e produto novo (o que vem depois do " - " no nome), produto antigo, tipo (Ripagem ou Otimização), prazo, obs do gestor e tabela de preço.
+- Logo depois de iniciar, o app pergunta se pode baixar a VSL. Enquanto baixa, a demanda aparece em Projetos recentes como "Baixando material…"; ao terminar, fica pronta para ripar.
+- Sem link da VSL, ou se o download falhar, "Usar VSL baixada por fora" abre a Troca de potes com a mesma configuração da task para escolher o arquivo do computador.
+- A Troca de potes aberta por uma demanda já vem com os produtos preenchidos e mostra a task (produtos, prazo, tabela e obs) em todas as etapas. Na etapa de preços e kits, a tabela da task preenche os valores e quantidades novos; na Otimização, a solicitação de preços já vem com os kits novos.
+- O projeto fica ligado à task: aparece com o nome da demanda e o selo Squad, e o cartão da demanda passa a mostrar Abrir projeto.
 
 ## 3.17.0
 
-- O app abre em **VSL / Demandas**: um clique na demanda do squad cria ou retoma o projeto. O app localiza ou baixa a VSL, transcreve e segue no modo automático até a entrega, pausando só quando há uma decisão do editor.
-- Demandas chegam coladas, por uma pasta compartilhada do squad ou por um endereço JSON. O app lê VSL, produto novo e antigo, oferta, modo de uso, prazo, squad e instruções, sem inventar o que falta.
-- Cada VSL mostra o andamento real (transcrição, produto, speakers, menções, textos, falas, takes e entrega) e uma única próxima ação, com no máximo três botões na etapa.
-- Navegação principal com três seções: VSL / Demandas, Ajustes e Ferramentas avulsas. Projetos, Microlead’s, Nomenclatura, Experiência Studio e Equipe foram para dentro dessas seções. A busca Ctrl/⌘ K saiu.
-- Nova aba **Ajustes → Automação e demandas**: pasta de demandas, pasta das VSLs, pasta raiz dos takes, vozes padrão, idioma, autorização de consumo e limites de minutos de transcrição.
-- Com a lista de VSL / Demandas aberta, um aviso aparece quando uma VSL fica pronta, passa a precisar do editor ou para com erro.
-- Ferramentas avulsas ganham busca e reúnem Microlead’s, Nomenclatura VTurb e a troca de potes manual.
-- Detalhes em [LEIA-ME-ESTEIRA.md](LEIA-ME-ESTEIRA.md).
+- Integração com o Squad Ripagens: o editor entra com a conta do Squad (a sessão fica no cofre do computador) e vê as próprias tasks em Demandas do Squad e no topo do Painel, por prazo, com atrasadas e as do dia em destaque.
+- Baixar material: a VSL do link da task (CDN, HLS .m3u8 ou arquivo compartilhado do Drive) é baixada para Ferramentas/Demandas do Squad. Se o link mudar no Squad, o cartão avisa para baixar a versão nova.
+- Começar ripagem abre a Troca de potes já com a VSL baixada, sem reenviar o arquivo pelo navegador.
+- Botões de etapa iguais aos do site: Iniciar edição (previsão), Corrigir previsão, Enviar p/ revisão, Concluí as alterações e Subir no VTURB, com as mesmas validações e confirmação. A gravação só acontece se a task ainda estiver na etapa mostrada, para não sobrescrever mudanças feitas no site.
+- Ajustes → Aparência: novo tema **Squad**, com o visual do Squad Ripagens (fundo com brilhos, cartões de vidro, menu e botões principais em degradê violeta → ciano). Os temas claro e escuro continuam disponíveis; a escolha fica salva no computador e vale para o Painel e a Troca de potes.
+- As etiquetas de etapa das demandas usam as cores de status do Squad.
+
+## 3.16.30
+
+- Ajustes tem uma limpeza rápida com conferência dos caches e materiais de projetos antigos. A limpeza mantém os dois projetos mais recentes e verifica novamente se a mídia está em uso antes de movê-la.
+- Os projetos exibem o nome automaticamente no formato Produto antigo → Produto novo. A busca visual pode começar enquanto o app transcreve.
+- O pitch automático usa o primeiro preço falado. Quando o preço cai numa fala regravada, o app sinaliza que o horário na montagem é aproximado.
+- Esta atualização também inclui as melhorias de identificação de produto, busca visual e relatório de uso da 3.16.29.
+
+## 3.16.29
+
+- A identificação do produto antigo funciona igual no Mac e no Windows. Nomes de pessoas (como Ford ou Tom), nacionalidades e lugares não são mais escolhidos como produto, e grafias erradas do mesmo nome são somadas. Quando a escolha não é clara, o app pede confirmação.
+- O botão Corrigir nome abre uma caixa no próprio lugar. Digite o nome certo e clique em Buscar com este nome.
+- A busca de menções encontra grafias com a vogal trocada pela transcrição, como Soda Pick ou Soda Pique para Soda Peak. Elas aparecem para revisão e só são trocadas depois da sua confirmação.
+- No Windows, a busca visual usa mais processos quando há memória livre. O painel mostra quanto tempo falta, medido pela velocidade real do computador.
+- O app passa a registrar o uso para melhorar as próximas versões: botões clicados, tempo em cada etapa, duração das tarefas, erros e dados do computador (sistema, processador, memória). Não registra textos das falas, o que você digita, chaves nem caminhos de arquivos. Os administradores veem o resultado em Equipe → Relatório de uso detalhado.
+
+## 3.16.28
+
+- No Windows, o preparo dos takes aguarda quando outro processo bloqueia temporariamente o plano visual. Se o bloqueio persistir, o aviso identifica o arquivo e o último plano salvo é preservado.
+
+## 3.16.27
+
+- A entrega aponta a primeira menção pendente. Revise e trate a fala, volte à montagem ou salve o XML de revisão com a pendência sinalizada.
+- A revisão distingue nomes exatos de grafias aproximadas. Na cobertura, preços como $79 ficam separados da quantidade de potes, e cada janela sem encaixe pode ser marcada para ajuste no Premiere.
+- A busca visual exibe aparições preliminares e a comparação lado a lado permite conferir a entrada e a saída dos takes.
+- Confira o nome previsto do XML antes de salvar e alterne o tema no próprio fluxo.
+- Nos novos instaladores, o salvamento do XML usa o transporte HTTP nativo e mostra onde a cópia foi salva.
+
+## 3.16.26
+
+- O botão Abrir espaço e preparar áudio volta a funcionar no app instalado. Use a gravação que já foi importada e aprove o áudio depois de ouvir.
+
+## 3.16.25
+
+- Nas novas otimizações, o app abre espaço automaticamente para falas mais longas e mantém a velocidade natural.
+- Se uma gravação já importada exceder a duração da fala, clique em Abrir espaço e preparar áudio para reaproveitá-la sem gastar créditos.
+- O título e as três opções iniciais ficam centralizados na área de edição, considerando o menu lateral.
+
+## 3.16.24
+
+- Na entrada, escolha Continuar ripagem, Iniciar ripagem ou Iniciar otimização.
+- Na otimização, o app transcreve a segunda metade da VSL e abre os preços em Falas. Informe os valores novos e confira os textos antes de aprovar.
+- O corte permanece ao reabrir o projeto. As quantidades dos kits, o nome do produto e o modo de uso são preservados.
+
+## 3.16.23
+
+- O modo de uso reconhece instruções que citam só a marca, grafias alternativas e frequências abreviadas. Preserva referências a objetos como cápsulas de café e gotas de chuva.
+- Se a pontuação separar uma instrução do mesmo speaker, o app reúne o trecho para revisão. Quando o recorte de uma menção é ampliado, gravações anteriores ficam no histórico.
+- A conferência de texto distingue negações reais de frases de oferta e sinaliza procedimentos sem orientação confirmada antes da geração de áudio.
+
+## 3.16.22
+
+- O modo de uso encontra instruções sem o nome do produto nas sete formas disponíveis. Falas ligadas a estudo, depoimento ou oferta vão para revisão com o contexto original.
+- Antes de gerar voz, o app confere se ficou alguma instrução da forma antiga ou se o texto acrescentou uma dose, frequência ou mecanismo sem confirmação.
+
+## 3.16.21
+
+- Em Takes, informe o horário em que o produto é apresentado. O app preserva as cenas anteriores e começa a colocar o pote a partir desse ponto.
+- Uma menção encontrada na legenda gravada vira indicação para revisão. Ela não adianta sozinha a entrada do produto nos takes automáticos.
+
+## 3.16.20
+
+- Ao abrir o Ripagem Maker após uma atualização, você vê o que mudou e como usar as novidades.
+- Se você pulou versões, o aviso reúne as mudanças desde a versão anterior.
+
+## 3.16.19
+
+- Permite atualizar, após aprovação, o WAV vinculado ao XML da última entrega compatível.
+- Mantém a duração e o formato, guarda o WAV anterior no histórico e registra a troca no relatório. A nova gravação também pode ser mantida como arquivo separado.
+
+## 3.16.18
+
+- Confere speakers antes do lote, destaca vozes parecidas e permite corrigir falas selecionadas em conjunto.
+- Marca blocos de modo de uso e aparições contínuas de mais de um minuto para revisão em Takes e no XML.
+- Apara silêncios nas bordas dos áudios, preserva a gravação anterior no histórico e registra a substituição no relatório do XML.
+
+## 3.16.17
+
+- Reúne o estudo e as falas dependentes na revisão de modo de uso, preservando tempos e speakers.
+- Mostra o contexto e o motivo da pendência em Falas e aponta cenas para conferir em Takes.
+- Permite gerar apenas os áudios aprovados de modo de uso que ainda faltam.
+
+## 3.16.16
+
+- Refina o tema escuro com superfícies pretas e azul Miami nas ações, seleção e foco.
+
+## 3.16.15
+
+- Adiciona temas Claro e Escuro em Ajustes e guarda a escolha entre telas e sessões.
+
+## 3.16.14
+
+- Adota um tema claro com verde nas ações principais e simplifica o Painel de edição.
+- Destaca pendências de speaker e modo de uso e permite alternar entre lista e editor em janelas estreitas.
+- Atualiza a ação principal conforme a etapa, destaca a busca na imagem e dá acesso direto a Salvar XML quando o arquivo está pronto.
+
+## 3.16.13
+
+- Detecta resquícios de adesivo e contradições sobre cápsulas ao adaptar modo de uso.
+- Converte caixas comerciais em frascos no pitch e FAQ, preservando quantidades, preços e objetos da cena.
+- Valida sugestões do Gemini antes de aplicar e sinaliza passagens com transcrição incoerente ou speakers misturados.
+
+## 3.16.12
+
+- Começa a busca visual pelo nome confirmado em Falas e reaproveita quadros ao corrigir o produto.
+- Mostra a busca na imagem com nome, progresso e atalho para a conferência em Takes.
+- Mostra a importação de áudio na frase, com opção de substituição e preservação da gravação pronta quando o novo arquivo falha.
+- Informa o resultado da aprovação em lote e leva à geração ou à escuta conforme os áudios já disponíveis.
+
+## 3.16.11
+
+- Mostra o nome do produto antigo com exemplos da transcrição e pede confirmação nas detecções ambíguas.
+- Preserva adaptações confirmadas ao repetir o Gemini e reforça a conferência de alegações do adesivo na troca para cápsulas.
+- Permite adaptar uma fala ou todas as pendências na própria ficha e mostra os áudios a gerar e a aprovar.
+- Exibe o nome pesquisado em Takes e oferece um atalho para corrigir a identificação.
+
+## 3.16.10
+
+- Oferece um rascunho neutro para instruções de adesivo incompatíveis com a apresentação em cápsulas.
+
+- Mostra quais tarefas adiam a instalação e encerra a tentativa após dois minutos de espera.
+
+## 3.16.9
+
+- Organiza as mídias do XML da Troca de potes em pastas do painel Projeto do Premiere.
+
+## 3.16.8
+
+- Abre a escolha do destino antes de iniciar a cópia para evitar falhas do Electron ao salvar o XML.
+
+## 3.16.7
+
+- Distingue referências a uma rotina diária de instruções de frequência no modo de uso.
+
+## 3.16.6
+
+- Inicia a adaptação dos alertas pelo Gemini direto da fala quando o envio já foi autorizado. Permite tentar novamente sugestões que ficaram pendentes.
+
+## 3.16.5
+
+- Aplica todas as sugestões prontas do Gemini de uma vez para conferência em Falas.
+
+## 3.16.4
+
+- Inicia a leitura visual junto da transcrição e dá destaque à revisão do produto antigo na etapa Takes.
+- Envia alertas de modo de uso ao Gemini com autorização do editor e traz as sugestões para conferência antes de gerar voz.
+
+## 3.16.3
+
+- A busca visual tenta quadros vizinhos quando o FFmpeg não consegue extrair um quadro. Os pontos sem leitura ficam indicados para revisão e o restante da busca é salvo.
+
+## 3.16.2
+
+- Ativa o login da equipe no aplicativo para Mac, inclusive em instalações novas.
+
+## 3.16.1
+
+- Corrige a ordem dos takes quando uma aparição aprovada precede a primeira menção falada do produto.
+
+- Nome do produto dito em partes, com pausas ou pontos entre elas ("Gluco. Trust. Pro."), agora entra nas falas a trocar. Com três partes ou mais, vale mesmo quando a transcrição troca o speaker no meio do nome, comum em avatares.
+- Conferência de voz: ao preparar as amostras, cada fala é comparada com a voz de cada speaker. Se soar como outra pessoa (ex.: outra mulher marcada como a principal), a fala fica com o speaker a confirmar na etapa Falas, com a sugestão de quem parece ser.
+- Amostras para clonagem mais limpas: ficam de fora falas que não soam como o speaker, as bordas seguem as palavras, as emendas são suaves e o volume é uniformizado. O ElevenLabs recebe o pedido de remover o ruído de fundo ao criar a voz.
+- Detecção do produto na imagem até 2× mais rápida em vídeos com avatar: entre as leituras completas, só a área do quadro que mudou é relida, na mesma escala.
 
 ## 3.16.0
 

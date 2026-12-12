@@ -1,5 +1,6 @@
 """Rotas da esteira de produção (VSL / Demandas). Ligadas ao servidor do app.py."""
 import json
+import threading
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import esteira as E
@@ -19,12 +20,31 @@ def _body(handler, limit=64_000):
 
 
 # Ações que podem criar um projeto novo: o perfil da equipe é conferido online, como no envio manual.
-STARTS = {'abrir', 'autorizar', 'dados', 'reiniciar', 'video_local', 'mencoes', 'vozes', 'audios', 'speakers'}
+STARTS = {'abrir', 'autorizar', 'dados', 'reiniciar', 'video_local', 'montar-ml', 'regenerar'} | E.REVIEWS
 
 
 def _fresh_profile(handler):
     from . import equipe_auth as auth
     return auth.require_active(online=True)
+
+
+_AUTO = threading.Lock()
+
+
+def _auto_start_in_background(waiting, handler):
+    """Demanda nova vinda do squad começa sozinha, com as mesmas permissões do clique do editor.
+    Fora da resposta da lista: conferir a sessão online e procurar o vídeo em pastas grandes não pode travar a tela."""
+    if not _AUTO.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            E.auto_start(waiting, _fresh_profile(handler))
+        except Exception:  # noqa: BLE001 - sem sessão ativa a demanda espera o clique
+            pass
+        finally:
+            _AUTO.release()
+    threading.Thread(target=run, name='esteira-auto', daemon=True).start()
 
 
 def handle(handler, method, path):
@@ -37,12 +57,17 @@ def handle(handler, method, path):
             E.sync_sources()
             waiting = E.auto_candidates()
             if waiting:
-                # Demanda nova vinda do squad começa sozinha, com as mesmas permissões do clique do editor.
-                try:
-                    E.auto_start(waiting, _fresh_profile(handler))
-                except Exception:  # noqa: BLE001 - sem sessão ativa a demanda espera o clique; a lista não pode cair
-                    pass
+                _auto_start_in_background(waiting, handler)
             _send(handler, 200, E.board())
+        elif method == 'GET' and path == '/api/esteira/squad':
+            from .squad import SquadError
+            try:
+                _send(handler, 200, E.squad_inbox())
+            except SquadError as error:
+                _send(handler, 200, {'demandas': [], 'conexao': error.state})
+        elif method == 'POST' and path == '/api/esteira/squad':
+            body = _body(handler)
+            _send(handler, 200, E.start_squad(body.get('id'), _fresh_profile(handler)))
         elif method == 'GET' and path == '/api/esteira/item':
             _send(handler, 200, E.detail(query.get('id', [''])[0]))
         elif method == 'GET' and path == '/api/esteira/ajustes':
@@ -59,6 +84,9 @@ def handle(handler, method, path):
         elif method == 'POST' and path == '/api/esteira/sincronizar':
             warning = E.sync_sources(force=True)
             _send(handler, 200, E.board() | {'aviso': warning})
+        elif method == 'POST' and path == '/api/esteira/original-fala':
+            body = _body(handler)
+            _send(handler, 200, E.reveal_original_speech(str(body.get('id', '')), str(body.get('trecho', ''))))
         elif method == 'POST' and path == '/api/esteira/acao':
             body = _body(handler)
             action = str(body.get('acao', ''))
@@ -86,4 +114,3 @@ def handle(handler, method, path):
         else:
             raise
     return True
-

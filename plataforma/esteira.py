@@ -10,6 +10,7 @@ Este módulo só decide o que fazer a seguir e quando o editor precisa agir:
 
 Nunca inventa dado ausente: o que a demanda não informa fica vazio e vira pendência quando for indispensável.
 """
+from functools import lru_cache
 import hashlib
 import json
 import re
@@ -18,7 +19,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import armazenamento as STORAGE
@@ -45,7 +46,7 @@ DEFAULTS = {
     'idioma': 'auto',
     'vozes': {},                   # speaker -> ID da voz padrão
     'renderizar_video': False,
-    'mostrar_ferramentas': False,  # "Mais ferramentas" na tela da VSL: só para quem pedir
+    'mostrar_ferramentas': True,
 }
 AUTO_STARTS_PER_SYNC = 1           # demandas novas iniciadas sozinhas a cada leitura das fontes
 MAX_RUNNING_STARTS = 3             # não inicia outra se já houver estas em download ou transcrição
@@ -62,10 +63,6 @@ STAGES = [
     ('takes', 'Takes montados', 15),
     ('entrega', 'XML e legenda prontos', 10),
 ]
-# Pendência do modo automático -> etapa do estúdio de revisão.
-STUDIO_STEP = {'textos': 3, 'vozes': 3, 'takes': 4, 'legendas': 7, 'entrega': 6}
-ACTION_LABEL = {'textos': 'Revisar textos', 'vozes': 'Revisar falas', 'takes': 'Revisar takes',
-                'legendas': 'Revisar legenda', 'entrega': 'Revisar entrega'}
 PRIORITY = {'pendencia': 0, 'revisao': 1, 'erro': 2, 'transcrevendo': 3, 'baixando': 3, 'preparando': 3, 'processando': 3,
             'nova': 4, 'concluida': 5}
 
@@ -80,11 +77,30 @@ def _usage_file():
 
 
 def _read(path, default):
+    path = Path(path)
     try:
-        data = json.loads(Path(path).read_text(encoding='utf-8'))
+        data = json.loads(path.read_text(encoding='utf-8'))
         return data if isinstance(data, type(default)) else default
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return default
+    except (OSError, UnicodeDecodeError):
+        return default
+    except ValueError:
+        pass
+    # Arquivo danificado (gravação interrompida, disco cheio): separa o arquivo ruim e volta à
+    # última versão boa. Voltar ao padrão vazio faria a próxima gravação apagar as demandas.
+    try:
+        path.replace(path.with_name(path.name + '.ilegivel-' + time.strftime('%Y%m%d-%H%M%S')))
+    except OSError:
+        pass
+    try:
+        data = json.loads(path.with_name(path.name + '.bak').read_text(encoding='utf-8'))
+        if isinstance(data, type(default)):
+            _write(path, data)
+            return data
+    except (OSError, ValueError):
+        pass
+    return default
 
 
 def _write(path, data):
@@ -94,6 +110,10 @@ def _write(path, data):
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
         tmp.replace(path)
+        try:
+            shutil.copyfile(path, path.with_name(path.name + '.bak'))  # cópia da última versão boa
+        except OSError:
+            pass
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -162,6 +182,11 @@ def _clean_pref(key, value):
                 not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', str(s)) or not isinstance(v, str)
                 or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', v) for s, v in value.items()):
             raise ValueError('Use um ID de voz por speaker, como A=id_da_voz.')
+        from . import vozes as VOICES
+        for speaker, voice in value.items():
+            problem = VOICES.voice_id_problem(voice)
+            if problem:
+                raise ValueError(f'Speaker {speaker}: {problem}. Cole o Voice ID copiado do serviço de voz.')
         return value
     if key == 'idioma':
         if value not in ('auto', 'en', 'pt', 'es', 'fr', 'de', 'it'):
@@ -175,6 +200,27 @@ def _clean_pref(key, value):
     if key.startswith('pasta_') and value and not Path(value).is_absolute():
         raise ValueError('Informe o caminho completo da pasta.')
     return value
+
+
+def _speaker_sample(out, samples, speaker):
+    """Amostra curta de um speaker para comparar vozes.
+
+    Usa a amostra da clonagem quando existe. Sem ela, escolhe uma fala já
+    separada em SPEAKER_<x>/ com perto de 10 segundos, para ter voz suficiente
+    sem virar um arquivo de vários minutos.
+    """
+    saved = (samples.get(speaker) or {}).get('arquivo', '')
+    if saved:
+        return saved
+    folder = Path(out) / ('SPEAKER_' + speaker)
+    try:
+        clips = sorted((f.stat().st_size, f.name) for f in folder.iterdir() if f.suffix.lower() in ('.mp3', '.wav', '.m4a') and f.stat().st_size > 20000)
+    except OSError:
+        return ''
+    if not clips:
+        return ''
+    # ~10 s de voz em MP3 de 128 kbps: o bastante para reconhecer a pessoa.
+    return 'SPEAKER_' + speaker + '/' + min(clips, key=lambda c: abs(c[0] - 160000))[1]
 
 
 def parse_voices(text):
@@ -205,9 +251,10 @@ LABELS = [
     (r'squad|time|equipe', 'squad'),
     (r'id|demanda|task|tarefa|ticket|card|codigo', 'demanda'),
     (r'titulo|nome da vsl|vsl', 'titulo'),
-    (r'prazo|deadline|data de entrega|entrega ate|entregar ate', 'prazo'),
+    (r'prazo|deadline|due(?: date)?|data (?:de entrega|limite|final)|entrega(?: ate| para)?|entregar(?: ate)?|vencimento|para quando', 'prazo'),
     (r'ofertas?|precos?|kits?|valores', 'oferta'),
     (r'modo de uso|forma(?: de uso)?|troca de forma', 'modo_uso'),
+    (r'uso novo|instrucao de uso(?: nova| confirmada)?|como usar o produto novo', 'uso_novo'),
     (r'instrucoes|instrucao|observacoes|observacao|obs|notas?|briefing', 'instrucoes'),
     (r'nicho', 'nicho'),
     (r'numero da vsl|vsl n', 'numero_vsl'),
@@ -274,7 +321,7 @@ def parse_task(text):
             except ValueError:
                 raw = None
     fields = {k: '' for k in ('titulo', 'demanda', 'squad', 'produto_novo', 'produto_antigo', 'vsl_url',
-                              'video_local', 'prazo', 'oferta', 'modo_uso', 'instrucoes', 'nicho', 'numero_vsl', 'copy')}
+                              'video_local', 'prazo', 'oferta', 'modo_uso', 'uso_novo', 'instrucoes', 'nicho', 'numero_vsl', 'copy')}
     if raw is not None:
         if not isinstance(raw, dict):
             raise ValueError('A demanda em JSON precisa ser um objeto.')
@@ -331,6 +378,8 @@ def parse_task(text):
     if pair and len(pair[1]) <= 60 and len(pair[2]) <= 60:
         fields['produto_novo'] = pair[2]
         fields['produto_antigo'] = fields['produto_antigo'] or pair[1]
+    if not fields['produto_novo'] and raw is None:
+        _free_products(fields, [l for l in (source or '').splitlines() if l.strip()])
     all_text = source
     if not fields['vsl_url']:
         fields['vsl_url'] = video_url([fields['titulo'], all_text])
@@ -355,9 +404,38 @@ def parse_task(text):
             fields['oferta'] = ' '.join(triples)
     for key in fields:
         fields[key] = re.sub(r'[ \t]+', ' ', str(fields[key])).strip()[:4000]
-    fields['titulo'] = URL.sub('', fields['titulo']).strip(' -–|') or fields['titulo']
+    fields['titulo'] = URL.sub('', fields['titulo']).strip(' -–|:') or ('VSL ' + fields['produto_novo'] if fields['produto_novo'] else '')
     fields['forma'] = form_change(fields['modo_uso']) if fields['modo_uso'] else {}
     return fields
+
+
+# Texto livre sem rótulos ("trocar Neurotonix por Golden Brain", "projeto da Golden Brain"): só o que está escrito.
+_NAME = r"([A-Z0-9][\w'’&.+-]*(?: [A-Z0-9][\w'’&.+-]*){0,3})"
+_FREE_PAIR = [
+    re.compile(r'(?:trocar|troca|substituir|ripar|rippar|ripagem)(?: (?:d[aoe]s?|[oa]))?(?: produto)? ' + _NAME + r' (?:por|para|pelo|pela|->|→|=>) (?:[oa] )?' + _NAME, re.I),
+    re.compile(r'\bd[aoe]s? ' + _NAME + r' (?:para|->|→|=>) (?:[oa] )?' + _NAME),
+    re.compile(r'^\s*' + _NAME + r' ?(?:->|→|=>) ?' + _NAME + r'\s*$'),
+]
+_FREE_NEW = re.compile(r'(?:projeto|produto|demanda|edi[cç][aã]o|pote|oferta)s? (?:d[aoe]s? |para (?:[oa] )?|pr[oa] )' + _NAME)
+
+
+def _free_products(fields, lines):
+    for line in lines[:12]:
+        line = URL.sub(' ', line).strip()
+        for rx in _FREE_PAIR:
+            pair = rx.search(line)
+            if pair and pair[1].strip().lower() != pair[2].strip().lower():
+                fields['produto_antigo'] = fields['produto_antigo'] or pair[1].strip(' .,;')
+                fields['produto_novo'] = pair[2].strip(' .,;')
+                return
+    names = set()
+    for line in lines[:12]:
+        for found in _FREE_NEW.finditer(URL.sub(' ', line)):
+            name = found[1].strip(' .,;')
+            if not re.fullmatch(r'(?:VSL|ID|Squad|Drive|Link|\d+)', name, re.I):
+                names.add(name)
+    if len(names) == 1:
+        fields['produto_novo'] = names.pop()
 
 
 def _label_field(label):
@@ -371,7 +449,9 @@ def _label_field(label):
 def missing_fields(demand):
     """Só o que é indispensável para o pipeline andar sozinho."""
     missing = []
-    if not demand.get('produto_novo') and not demand.get('oferta'):
+    if demand.get('tipo_trabalho') == 'otimizacao' and not demand.get('oferta'):
+        missing.append({'campo': 'oferta', 'rotulo': 'Preços dos kits (1/3/6 → [79-59-35])'})
+    elif not demand.get('produto_novo') and not demand.get('oferta'):
         missing.append({'campo': 'produto_novo', 'rotulo': 'Produto novo'})
     return missing
 
@@ -402,6 +482,96 @@ def add(text, origem='colada', chave=None):
         demands[did] = record
         save(demands)
         return record
+
+
+def squad_inbox():
+    from . import squad as S
+    assigned = S.demands()['tasks']
+    imported = set(load())
+    return {'demandas': [{'id': row['id'], 'titulo': row.get('name'), 'tipo': row.get('tipo_nome'),
+                          'prazo': row.get('deadline')}
+                         for row in assigned if row.get('task_type') in ('ripagem', 'otimizacao', 'ml')
+                         and row.get('status') in ('a_iniciar', 'em_edicao', 'em_ajustes')
+                         and 'squad-' + row['id'] not in imported]}
+
+
+def start_squad(task_id, profile=None):
+    """Converte os dados da task em uma demanda local estável antes de iniciar."""
+    from . import squad as S, squad_fluxo as SF
+    row, people = S.raw(task_id)
+    did = 'squad-' + row['id']
+    kind = row.get('task_type')
+    if kind not in ('ripagem', 'otimizacao', 'ml'):
+        raise ValueError('A task precisa indicar ripagem, otimização ou ML.')
+    setup, identity = S.project_setup(row), SF.identity(row, people)
+    with LOCK:
+        existing = load().get(did)
+        if not existing:
+            fields = {'titulo': row.get('name'), 'produto_novo': setup['produto_novo'],
+                      'produto_antigo': setup['produto_antigo'], 'link da vsl': S.material_url(row),
+                      'prazo': row.get('deadline'), 'numero da vsl': row.get('vsl_number'),
+                      'copy': identity['copy'], 'modo de uso': row.get('modo_uso'),
+                      'description': row.get('creation_obs') or ''}
+            if kind != 'ml':
+                S.save_setup(row)
+            add(fields, 'squad', did)
+            update(did, squad_identidade=identity, tipo_trabalho=kind, iniciado_epoch=time.time())
+            if kind == 'ml':
+                update(did, ml_task={'ml_cut': row.get('ml_cut'), 'name': row.get('name')})
+            else:
+                from .squad_fluxo import price_task
+                offer = price_task(setup.get('tabela'))
+                if offer:
+                    set_fields(did, {'oferta': offer})
+    if kind == 'ml':
+        return _public(start_ml(did, row, people))
+    return _public(open_demand(did, profile=profile))
+
+
+def start_ml(did, row=None, people=None, cuts=None):
+    from . import demandas as D, ml_core as M, squad as S, squad_fluxo as SF
+    with LOCK:
+        demand = load().get(did)
+        if not demand or demand.get('tipo_trabalho') != 'ml':
+            raise ValueError('Demanda de microlead não encontrada.')
+        previous = M.JOBS.get(demand.get('ml_job'))
+        if previous and previous.status in ('na_fila', 'executando', 'concluido'):
+            return view(did, demand)
+        if row is None:
+            row, people = S.raw(demand['squad_identidade']['id'])
+        saved = demand.get('ml_task') or {}
+        edited = cuts if isinstance(cuts, dict) else saved.get('ml_cut')
+        if isinstance(edited, dict):
+            original = row.get('ml_cut') or {}
+            row = dict(row, ml_cut={key: {**(original.get(key) or {}),
+                                         **{field: str((edited.get(key) or {}).get(field, '')).strip()[:20]
+                                            for field in ('from', 'to')}}
+                                     for key in ('start', 'end')})
+        update(did, ml_task={'ml_cut': row.get('ml_cut'), 'name': row.get('name')})
+        try:
+            plan = SF.ml_plan(row, people, {'entrega': 'ambos'})
+            job = D.submit(plan)
+        except ValueError as error:
+            return _block(did, 'ml', str(error))
+        update(did, ml_job=job.id, bloqueio=None)
+        return view(did)
+
+
+def ml_view(demand, info):
+    from . import ml_core as M
+    job = M.JOBS.get(demand.get('ml_job'))
+    base = info | {'etapas': [], 'progresso': 0, 'ml_cortes': (demand.get('ml_task') or {}).get('ml_cut')}
+    if job and job.status in ('na_fila', 'executando'):
+        return base | {'status': 'processando', 'mensagem': job.step, 'progresso': round(100 * job.pct),
+                       'acao': None}
+    if job and job.status == 'concluido':
+        result = (job.result or {}).get('versoes') or []
+        return base | {'status': 'concluida', 'mensagem': 'Microlead pronta.', 'progresso': 100,
+                       'ml_entrega': [{k: row[k] for k in ('arquivo', 'xml', 'aviso_pitch', 'erro_validacao') if row.get(k)}
+                                      for row in result], 'acao': {'tipo': 'salvar-ml', 'rotulo': 'Salvar vídeo'}}
+    error = (demand.get('bloqueio') or {}).get('mensagem') or (job.error if job else '')
+    return base | {'status': 'pendencia' if error else 'nova', 'mensagem': error or 'Monte a microlead com os trechos da task.',
+                   'acao': {'tipo': 'montar-ml', 'rotulo': 'Montar microlead'}}
 
 
 def set_fields(did, values):
@@ -514,9 +684,17 @@ def auto_candidates():
             continue
         if status in ('baixando', 'preparando', 'transcrevendo'):
             running += 1
-        elif status == 'nova' and demand.get('auto') and not demand.get('bloqueio'):
+        elif status == 'nova' and not demand.get('bloqueio') and (demand.get('auto') or _due_soon(demand)):
             waiting.append(did)
+    # A entrega mais próxima começa primeiro.
+    waiting.sort(key=lambda did: _deadline_key(demands[did].get('prazo')))
     return waiting[:max(0, min(AUTO_STARTS_PER_SYNC, MAX_RUNNING_STARTS - running))]
+
+
+def _due_soon(demand):
+    """Prazo entre ontem e amanhã: mesmo vinda da primeira leitura da pasta, não é histórico, é o trabalho do dia."""
+    days = deadline_days(demand.get('prazo'))
+    return days is not None and -1 <= days <= 1
 
 
 def auto_start(ids, profile=None):
@@ -565,6 +743,23 @@ def _words(text):
     return [w for w in re.findall(r'[a-z0-9]+', _norm(text)) if len(w) > 1]
 
 
+def _media_files(folder, max_depth=3, max_entries=20000, max_seconds=4.0):
+    """Vídeos da pasta de VSLs, com limite de profundidade, de itens e de tempo: pasta do Drive ou da rede não trava o app."""
+    import os
+    found, seen, start = [], 0, time.monotonic()
+    base = Path(folder)
+    for current, dirs, names in os.walk(base, onerror=lambda _e: None):
+        depth = len(Path(current).relative_to(base).parts)
+        dirs[:] = [] if depth >= max_depth else [d for d in dirs if not d.startswith('.')]
+        for name in names:
+            seen += 1
+            if not name.startswith('.') and Path(name).suffix.lower() in MEDIA:
+                found.append(Path(current) / name)
+        if seen >= max_entries or len(found) >= 5000 or time.monotonic() - start > max_seconds:
+            break
+    return found
+
+
 def find_video(demand, prefs=None):
     """Caminho informado na task ou arquivo da pasta de VSLs cujo nome contém o código ou o título da demanda."""
     local = demand.get('video_local')
@@ -578,10 +773,7 @@ def find_video(demand, prefs=None):
     if not keys:
         return None
     best, score = None, 0
-    try:
-        files = [p for p in Path(folder).rglob('*') if p.suffix.lower() in MEDIA and p.is_file() and not p.name.startswith('.')][:5000]
-    except OSError:
-        return None
+    files = _media_files(folder)
     for file in files:
         name = _norm(file.stem)
         for index, key in enumerate(keys):
@@ -634,16 +826,16 @@ def automatic_config(demand, prefs):
     from . import formas as FORMS
     form = demand.get('forma') or {}
     try:
-        form = FORMS.normalize({'ativo': True, **form}) if form.get('origem') and form.get('destino') else {'ativo': False}
+        form = FORMS.normalize({'ativo': True, 'uso_novo': str(demand.get('uso_novo') or '')[:1000], **form}) if form.get('origem') and form.get('destino') else {'ativo': False}
     except ValueError:
         form = {'ativo': False}
-    return {'pasta': demand.get('pasta_takes') or find_takes(demand, prefs), 'demanda': demand.get('oferta', ''),
+    return {'fluxo_squad': bool(demand.get('squad_identidade')), 'pasta': demand.get('pasta_takes') or ('' if demand.get('tipo_trabalho') == 'otimizacao' else find_takes(demand, prefs)), 'demanda': demand.get('oferta', ''),
             'forma': form, 'vozes': dict(prefs['vozes']), 'autoriza': True,
             'renderizar_video': prefs['renderizar_video'], 'pasta_opcional': True}
 
 
 def prices_only(demand):
-    return bool(demand.get('oferta')) and not demand.get('produto_novo')
+    return demand.get('tipo_trabalho') == 'otimizacao' or (bool(demand.get('oferta')) and not demand.get('produto_novo'))
 
 
 def _block(did, kind, message, **extra):
@@ -666,7 +858,13 @@ def open_demand(did, authorize=False, profile=None):
         prefs = preferences()
         missing = missing_fields(demand)
         if missing:
-            return _block(did, 'dados', 'Falta ' + ', '.join(m['rotulo'].lower() for m in missing) + ' na demanda.', campos=missing)
+            guess = product_suggestion(demand, prefs)
+            missing = [m | ({'sugestao': guess} if m['campo'] == 'produto_novo' and guess else {}) for m in missing]
+            # Baixar não depende do produto: a VSL já desce enquanto o editor responde.
+            if demand.get('vsl_url') and not find_video(demand, prefs) and current['status'] not in ('baixando', 'preparando'):
+                start_prepare(did, url=demand['vsl_url'], profile=profile)
+            return _block(did, 'dados', 'Qual é o produto novo desta VSL?' if [m['campo'] for m in missing] == ['produto_novo']
+                          else 'Falta ' + ', '.join(m['rotulo'].lower() for m in missing) + ' na demanda.', campos=missing)
         if not prefs['iniciar_automaticamente'] and not (authorize or demand.get('autorizado')):
             return _block(did, 'iniciar', 'A automação está configurada para começar só quando você pedir.')
         video = find_video(demand, prefs)
@@ -698,6 +896,33 @@ def may_spend(demand, prefs=None):
     return bool(prefs['autoriza_consumo'] or demand.get('autorizado'))
 
 
+def product_suggestion(demand, prefs=None):
+    """Produto que o app já conhece (pasta de takes ou outra demanda) citado no título ou no texto da task. Só um: senão, nenhum."""
+    prefs = prefs or preferences()
+    text = ' ' + re.sub(r'[^a-z0-9]+', ' ', _norm(URL.sub(' ', ' '.join([demand.get('titulo', ''), demand.get('texto', '')])))) + ' '
+    known = set()
+    root = prefs.get('pasta_takes')
+    try:
+        if root and Path(root).is_dir():
+            known.update(f.name for f in Path(root).iterdir() if f.is_dir() and not f.name.startswith('.'))
+    except OSError:
+        pass
+    known.update(d.get('produto_novo', '') for d in load().values())
+    known.update(d.get('produto_antigo', '') for d in load().values())
+    found = {}
+    for name in known:
+        key = re.sub(r'[^a-z0-9]+', ' ', _norm(name)).strip()
+        if len(key) >= 3 and not re.fullmatch(r'(?:takes? )?(?:ugc|genericos?|gerais?|geral|apoio|depoimentos?)', key) and ' ' + key + ' ' in text:
+            found.setdefault(key, name.strip())
+    # Um nome que contém outro ("Golden Brain Pro" e "Golden Brain") fica com o mais longo.
+    keys = [k for k in found if not any(k != o and k in o for o in found)]
+    return found[keys[0]] if len(keys) == 1 else ''
+
+
+def _ready(demand):
+    return may_spend(demand) and not missing_fields(demand)
+
+
 def _resume_if_possible(state):
     """Projeto pausado sem pendência humana (app fechado no meio): continua sozinho."""
     out = state.get('_out')
@@ -720,16 +945,17 @@ def start_prepare(did, video=None, url=None, profile=None):
             meta = M.read_meta(vid) or {}
             try:
                 source = M.vdir(vid) / meta.get('arquivo', 'original.mp4')
-                if may_spend(load().get(did) or {}):
+                if _ready(load().get(did) or {}):
                     start_from_file(did, source, copy=False, profile=profile, job=job)
                 else:
-                    # Sem autorização ainda: o vídeo fica guardado e a transcrição começa no clique de autorizar.
+                    # Sem autorização ou sem o produto novo ainda: o vídeo fica guardado e a transcrição começa
+                    # quando o editor responder.
                     keep = ROOT / 'videos' / (did + (source.suffix.lower() or '.mp4'))
                     keep.parent.mkdir(parents=True, exist_ok=True)
                     shutil.move(str(source), str(keep))
                     demand = load().get(did) or {}
                     update(did, video_local=str(keep), editados=dict(demand.get('editados') or {}, video_local=True))
-                    if may_spend(load().get(did) or {}):
+                    if _ready(load().get(did) or {}):
                         start_from_file(did, keep, copy=True, profile=profile, job=job)
             finally:
                 shutil.rmtree(M.vdir(vid), ignore_errors=True)
@@ -828,19 +1054,29 @@ def start_from_file(did, source, copy=True, profile=None, job=None, name=None):
     product = demand.get('produto_antigo') or ''
     prod = {'product': product or (demand['produto_novo'] if only_prices else ''), 'aliases': '',
             'novo': demand.get('produto_novo') or product, 'cut': True, 'auto_visual': True,
-            'otimizacao': only_prices, 'automatico': automatic, 'editor_profile': profile, 'esteira': did}
+            'otimizacao': only_prices, 'precos_segunda_metade': only_prices, 'automatico': automatic, 'editor_profile': profile,
+            'esteira': did, 'studio_started': demand.get('iniciado_epoch')}
+    identity = demand.get('squad_identidade')
+    if identity:
+        prod.update(squad=identity['id'], squad_identidade=identity)
     if only_prices:
-        prod['product'] = prod['product'] or 'Otimização de preços'
+        prod['product'] = demand.get('produto_novo') or prod['product'] or 'Otimização de preços'
         prod['novo'] = prod['product']
     number = demand.get('numero_vsl') or ''
     try:
         prod['nomenclatura'] = ID.for_new_project({'numero_vsl': number if re.fullmatch(r'\d{1,3}', number) else '',
-                                                   'copy': demand.get('copy', '')[:80]}, profile)
+                                                   'copy': demand.get('copy', '')[:80],
+                                                   'editor': (identity or {}).get('editor') or '',
+                                                   'pitch_manual': (identity or {}).get('pitch') or ''}, profile)
     except ValueError:
         prod['nomenclatura'] = ID.for_new_project({}, profile)
-    jid = STARTER(dest, name or source.name, prefs['idioma'], prod)
+    try:
+        jid = STARTER(dest, name or source.name, prefs['idioma'], prod)
+    except (ValueError, RuntimeError, OSError):
+        dest.unlink(missing_ok=True)
+        raise
     record_usage(minutes)
-    update(did, transcricao_job=jid, bloqueio=None, iniciada=_now(), video_origem=str(source) if copy else demand.get('vsl_url', ''))
+    update(did, transcricao_job=jid, bloqueio=None, iniciada=_now(), duracao_minutos=round(minutes, 1), video_origem=str(source) if copy else demand.get('vsl_url', ''))
     return view(did)
 
 
@@ -983,19 +1219,23 @@ def _base_stages(video=False, transcribing_pct=None):
     return rows
 
 
-def view(did, demand=None):
+def view(did, demand=None, *, detailed=False):
     demand = demand or load().get(did)
     if not demand:
         raise ValueError('Demanda não encontrada.')
     demand = _link_project(did, demand)
     info = {k: demand.get(k, '') for k in ('id', 'titulo', 'demanda', 'squad', 'produto_novo', 'produto_antigo', 'prazo',
                                             'oferta', 'modo_uso', 'instrucoes', 'vsl_url', 'video_local', 'origem', 'pasta', 'criado', 'atualizado')}
-    info.update(arquivada=bool(demand.get('arquivada')), tipo='demanda')
+    info.update(arquivada=bool(demand.get('arquivada')), tipo='demanda',
+                tipo_trabalho=demand.get('tipo_trabalho'), funil=(demand.get('squad_identidade') or {}).get('tarefa', {}).get('funnel'),
+                duracao_minutos=demand.get('duracao_minutos'))
+    if demand.get('tipo_trabalho') == 'ml':
+        return ml_view(demand, info)
     out = project_dir(demand)
     info['pasta_existe'] = bool(out)
     block = demand.get('bloqueio')
     if out:
-        return info | project_state(out)
+        return info | project_state(out, detailed=detailed)
     job = _transcription(demand)
     if job and job.get('status') == 'running':
         rows = _base_stages(True)
@@ -1013,6 +1253,10 @@ def view(did, demand=None):
         rows = _base_stages(False)
         downloading = prep.title.startswith('Baixando')
         waiting = (block or {}).get('tipo') == 'autorizacao' and not may_spend(demand)
+        if (block or {}).get('tipo') == 'dados' and missing_fields(demand):
+            return info | {'status': 'pendencia', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': round(5 * (prep.pct or 0)),
+                           'acao': {'tipo': 'dados', 'rotulo': 'Continuar', 'campos': block.get('campos') or []},
+                           'aviso': 'A VSL já está baixando. Responda e o app continua sozinho.'}
         return info | {'status': 'baixando' if downloading else 'preparando', 'mensagem': prep.step or prep.title, 'etapas': rows,
                        'progresso': round(5 * (prep.pct or 0)),
                        'acao': {'tipo': 'autorizar', 'rotulo': 'Autorizar transcrição'} if waiting else None,
@@ -1030,7 +1274,13 @@ def view(did, demand=None):
             'interrompida': {'tipo': 'reiniciar', 'rotulo': 'Retomar transcrição'},
         }.get(block.get('tipo'), {'tipo': 'reiniciar', 'rotulo': 'Tentar novamente'})
         if block.get('tipo') == 'erro':
-            return info | {'status': 'erro', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': 0, 'acao': action,
+            text = block.get('mensagem', '')
+            if 'ID de voz' in text or 'Voice ID' in text:
+                # As vozes da demanda vêm de Ajustes → Automação. Repetir sem corrigir dá o mesmo erro.
+                return info | {'status': 'erro', 'mensagem': text, 'etapas': rows, 'progresso': 0,
+                               'acao': {'tipo': 'ajustes', 'rotulo': 'Corrigir vozes em Ajustes'},
+                               'secundaria': {'tipo': 'reiniciar', 'rotulo': 'Tentar novamente'}}
+            return info | {'status': 'erro', 'mensagem': text, 'etapas': rows, 'progresso': 0, 'acao': action,
                            'secundaria': {'tipo': 'video', 'rotulo': 'Selecionar outro vídeo'}}
         return info | {'status': 'pendencia', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': 0, 'acao': action}
     return info | {'status': 'nova', 'mensagem': 'Pronta para começar.', 'etapas': rows, 'progresso': 0,
@@ -1044,41 +1294,213 @@ def project_state(out, detailed=False):
     raw = AUTO.load(out)
     auto = AUTO.view(out) if raw else {'ativo': False}
     rows = stages(out, raw)
+    plan = _plan(out)
     result = {'pasta': out.name, '_out': out, 'etapas': rows, 'progresso': _progress(rows), 'automatico': auto.get('ativo', False)}
+    if detailed:
+        result['estimativa'] = estimates(out, plan)
     if auto.get('ativo'):
         phase = auto.get('fase') or 'textos'
         if auto['estado'] in ('preparando', 'executando') and auto.get('job'):
             return result | {'status': 'processando', 'mensagem': auto['job'].get('passo') or auto['mensagem'], 'acao': {'tipo': 'pausar', 'rotulo': 'Pausar'}}
+        if auto['estado'] == 'concluido' and not auto.get('entrega'):
+            # A montagem mudou depois da entrega: não mostrar "Entrega pronta" sem arquivo para baixar.
+            return result | {'status': 'revisao', 'fase': phase, 'retomavel': False, 'revisao': None, 'secundaria': None,
+                             'mensagem': auto.get('mensagem') or 'A montagem mudou. Prepare uma nova entrega.',
+                             'acao': {'tipo': 'estudio', 'rotulo': 'Preparar nova entrega', 'etapa': 6}}
         if auto['estado'] == 'concluido':
-            return result | {'status': 'concluida', 'mensagem': 'Entrega pronta.', 'entrega': auto.get('entrega'), 'progresso': 100,
+            delivery = auto.get('entrega') or {}
+            report = _read(out / delivery['json'], {}) if detailed and delivery.get('json') else {}
+            markers = [{'inicio_ms': row.get('start', 0), 'motivo': row.get('motivo', 'Ajuste de cobertura')}
+                       for row in report.get('ajustes_manuais_autorizados') or []]
+            markers += [{'inicio_ms': row.get('inicio_ms', 0), 'motivo': 'Áudio original mantido · corrigir no Premiere'}
+                        for row in report.get('pendencias_audio_aceitas') or []]
+            markers += [{'inicio_ms': round(row['premiere_inicio_s'] * 1000) if isinstance(row.get('premiere_inicio_s'), (int, float)) else row.get('inicio_ms', 0),
+                         'motivo': 'Produto antigo visível'} for row in report.get('pendencias_visuais') or []]
+            return result | {'marcacoes': markers} | {'status': 'concluida', 'mensagem': 'Entrega pronta.', 'entrega': auto.get('entrega'), 'progresso': 100,
                              'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
         message = auto.get('mensagem') or ''
         takes_folder = phase == 'takes' and 'pasta dos takes' in message.lower()
         # Interrompida sem pendência humana (app fechado no meio): pode continuar sozinha.
         resumable = message.startswith('A execução foi interrompida') and not raw.get('pausa_manual')
         review = None if takes_folder or resumable or raw.get('pausa_manual') else review_for(out, message)
-        action = ({'tipo': 'takes', 'rotulo': 'Usar esta pasta'} if takes_folder else
-                  {'tipo': 'retomar', 'rotulo': 'Continuar'} if resumable or raw.get('pausa_manual') else
-                  {'tipo': review['tipo'], 'rotulo': 'Confirmar e continuar'} if review else
-                  {'tipo': 'estudio', 'rotulo': ACTION_LABEL.get(phase, 'Revisar'), 'etapa': STUDIO_STEP.get(phase, 3)})
-        # Sem "Retomar após revisar": a revisão feita aqui continua sozinha, e a feita no estúdio continua ao voltar.
-        return result | {'status': 'revisao', 'mensagem': review.pop('titulo') if review else message, 'fase': phase, 'acao': action,
-                         'retomavel': resumable, 'revisao': review, 'secundaria': None}
-    plan = _plan(out)
+        if not review and phase in ('textos', 'vozes') and not (resumable or raw.get('pausa_manual')):
+            # A mensagem pode descrever outra falha (ex. kits divergentes). Use o plano salvo.
+            if plan:
+                for key in ('grafia aproximada', 'modo de uso pendentes', 'speaker a confirmar'):
+                    review = review_for(out, key, plan=plan)
+                    if review:
+                        break
+            if not review and phase == 'textos':
+                review = _kit_review(raw)
+                if review and (out / 'trocas/ofertas.json').exists():
+                    review = None
+                if review:
+                    source = out / 'transcricao_bruta.json'
+                    if source.is_file():
+                        review['originais'] = _original_kits(source, source.stat().st_mtime_ns)
+                if not review and not plan.get('somente_valores') and (
+                        'produto original em falas' in message.lower() or 'nenhuma fala para trocar' in message.lower()):
+                    review = {'tipo': 'identificar', 'titulo': 'Confira o nome do produto na VSL.',
+                              'produto': plan.get('produto') or raw.get('produto', ''),
+                              'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', '')}
+        if not review and phase == 'takes' and 'produto original em falas' in message.lower() and not plan.get('somente_valores'):
+            review = {'tipo': 'identificar', 'titulo': 'Confirme o nome do produto antigo para a busca na imagem.',
+                      'produto': plan.get('produto') or raw.get('produto', ''),
+                      'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', ''), 'so_visual': True}
+        # Erros que só o editor resolve nos Ajustes: repetir sozinho dá o mesmo erro.
+        account = not review and any(k in message for k in (
+            'chave do serviço de voz', 'créditos do serviço de voz', 'conta do serviço de voz precisa',
+            'modelo de voz escolhido não está disponível', 'não tem permissão para gerar fala'))
+        labels = {'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Buscar menções'}
+        action = ({'tipo': 'takes', 'rotulo': 'Escolher takes'} if takes_folder else
+                  {'tipo': 'ajustes', 'rotulo': 'Abrir Ajustes → Integrações'} if account else
+                  {'tipo': 'regenerar', 'rotulo': 'Regenerar trecho'} if review and review['tipo'] == 'falha-voz' else
+                  {'tipo': review['tipo'], 'rotulo': labels.get(review['tipo'], 'Confirmar e continuar')} if review else
+                  {'tipo': 'retomar', 'rotulo': 'Continuar' if resumable or raw.get('pausa_manual') else 'Tentar novamente'})
+        return result | {'status': 'revisao', 'mensagem': review.pop('titulo') if review else message, 'fase': phase,
+                         'acao': action, 'retomavel': resumable, 'revisao': review,
+                         'secundaria': {'tipo': 'retomar', 'rotulo': 'Tentar novamente'} if account else None}
     delivery = plan.get('entrega') if isinstance(plan.get('entrega'), dict) else {}
     if delivery.get('xml'):
         return result | {'status': 'concluida', 'mensagem': 'Entregue.', 'progresso': 100, 'entrega': delivery,
                          'acao': {'tipo': 'estudio', 'rotulo': 'Abrir entrega', 'etapa': 6}}
     step = 3 if plan else 2
     return result | {'status': 'revisao', 'mensagem': 'Projeto aberto no modo manual. Continue de onde parou.',
-                     'acao': {'tipo': 'estudio', 'rotulo': 'Continuar', 'etapa': step}}
+                     'acao': {'tipo': 'estudio', 'rotulo': 'Abrir estúdio completo', 'etapa': step}}
 
 
-def review_for(out, message):
+def estimates(out, plan):
+    # Faixas de planejamento independentes do relógio da edição.
+    from . import automatico as AUTO
+    source = _read(Path(out) / 'resumo.json', {})
+    duration = (source.get('recorte_transcricao') or {}).get('duracao_original_s')
+    selected = AUTO.candidates(plan) if plan.get("itens") else []
+    missing_audio = sum(not row.get('audio', {}).get('fit') for row in selected)
+    pending = sum(bool(row.get('speaker_pendente') or row.get('speaker') == 'A_CONFIRMAR'
+                       or (row.get('forma_pendente') and not row.get('forma_confirmada'))
+                       or (row.get('mencoes_revisar') and not row.get('aprovado'))) for row in selected)
+    process = [max(1, round(missing_audio / 10)), max(2, round(missing_audio / 3))] if missing_audio else None
+    return {'duracao_minutos': round(duration / 60, 1) if isinstance(duration, (int, float)) else None,
+            'mencoes': sum(bool(row.get('mencoes') or row.get('mencoes_revisar') or
+                                (plan.get('produto') and re.search(r'(?<!\w)' + re.escape(plan['produto']) + r'(?!\w)', row['original'], re.I)))
+                           for row in selected),
+            'falas': len(selected), 'gerar': missing_audio, 'pendencias': pending,
+            'processamento_min': process, 'revisao_min': [max(1, (pending + 2) // 3), max(2, pending)] if pending else None}
+
+
+@lru_cache(maxsize=32)
+def _original_kits(source, modified):
+    """Use only explicit offer blocks as suggestions. Single-bottle price comparisons can be misleading."""
+    from . import ofertas, valores
+    try:
+        blocks = ofertas.blocks(json.loads(source.read_text()), valores.RX_PRICE, valores.price_key)
+        amounts = sorted({b['quantidade'] for b in blocks})
+        return amounts if len(amounts) == 3 else []
+    except (OSError, KeyError, TypeError, ValueError):
+        return []
+
+
+def _kit_review(state):
+    from . import kits_otimizacao as kits
+    message = state.get('mensagem', '')
+    if not message.startswith('A VSL oferece ') or 'não está na task' not in message:
+        return None
+    try:
+        task = kits.parse_task(state['config']['demanda'])
+    except (KeyError, ValueError):
+        return None
+    if len(task['kits']) != 3:
+        return None
+    return {'tipo': 'kits', 'titulo': 'Quais kits da VSL correspondem à nova oferta?',
+            'aviso': 'Uma referência a preço por unidade pode indicar outro kit. Confira as quantidades antes de aplicar a oferta.', 'kits': task['kits'],
+            'moeda': task.get('moeda_informada') or ''}
+
+
+def _confirm_kits(out, body):
+    from . import automatico as auto, ofertas, otimizacao, valores
+    state = auto.load(out)
+    review = _kit_review(state)
+    if (not review or state.get('estado') != 'pausado' or auto.active(out)
+            or (out / 'trocas/ofertas.json').exists() or body.get('kits') != review['kits']):
+        raise ValueError('A oferta mudou. Atualize a VSL antes de confirmar.')
+    old = body.get('originais')
+    if not isinstance(old, list) or len(old) != 3 or not all(re.fullmatch(r'[1-9][0-9]?', str(q)) for q in old):
+        raise ValueError('Informe as três quantidades originais, de 1 a 99.')
+    def column(name):
+        return '/'.join(('' if name == 'quantidade' else review['moeda']) + str(k[name]) for k in review['kits'])
+    demand = ('/'.join(map(str, old)) + ' para ' + column('quantidade') +
+              ' (' + column('unitario') + ' - ' + column('total') + ')')
+    combined = not otimizacao.active(out)
+    result = ofertas.preview(out, dict(state['config'], demanda=demand), valores.RX_PRICE, valores.price_key, combined=combined)
+    ofertas.apply(out, result, combined=combined)
+
+
+def _overlap(plan):
+    selected = sorted((r for r in plan.get('itens', []) if r.get('aprovado')), key=lambda r: r['inicio_ms'])
+    return next(((a, b) for a, b in zip(selected, selected[1:]) if a['fim_ms'] > b['inicio_ms']), None)
+
+
+def _resolve_overlap(out, body):
+    from . import trocas as T
+    plan = T.load(out)
+    pair = _overlap(plan)
+    if not pair or body.get('ids') != [row['id'] for row in pair]:
+        raise ValueError('As falas sobrepostas mudaram. Atualize a VSL.')
+    keep = next((row for row in pair if row['id'] == body.get('manter')), None)
+    if keep is None:
+        raise ValueError('Escolha qual fala deve ficar.')
+    other = next(row for row in pair if row is not keep)
+    other.update(aprovado=False, sobreposicao_resolvida=True)
+    plan['revisao'] = None
+    plan.pop('previa', None)
+    T.write(T.plan_path(out), plan)
+
+
+def _resolve_script_alert(out, body):
+    from . import coerencia as CO, editorial, trocas as T
+    plan = T.load(out)
+    alert = next((row for row in CO.check(out, plan)['pendencias'] if row['id'] == body.get('alerta')), None)
+    if alert is None:
+        raise ValueError('O alerta mudou. Atualize a VSL.')
+    if body.get('decisao') == 'manter':
+        reason = str(body.get('motivo') or 'Trecho mantido pelo editor na revisão da VSL.').strip()
+        if not 10 <= len(reason) <= 300:
+            raise ValueError('Explique em 10 a 300 caracteres por que o trecho pode ficar.')
+        CO.ignore(out, alert['id'], reason)
+        return
+    text = str(body.get('texto') or '').strip()
+    if body.get('decisao') != 'editar' or not text or len(text) > 8000 or text == alert['texto']:
+        raise ValueError('Edite o texto ou confirme por que o trecho pode ficar.')
+    if alert['id_fala']:
+        T.save(out, [{'id': alert['id_fala'], 'novo': text}])
+        return
+    start, end = alert['inicio_ms'], alert['fim_ms']
+    raw = json.loads((out / 'transcricao_bruta.json').read_text())
+    speaker, pending, notice = editorial.speaker_info({'start': start, 'end': end}, raw)
+    if speaker not in plan['speakers']:
+        speaker = 'A_CONFIRMAR'
+        plan['speakers'].append(speaker)
+    row = {'id': T.digest([start, end, alert['texto'], 'revisao_roteiro']), 'inicio_ms': start, 'fim_ms': end,
+           'original': alert['texto'], 'novo': text, 'base_novo': text, 'speaker': speaker,
+           'speaker_pendente': pending or speaker == 'A_CONFIRMAR', 'speaker_aviso': notice,
+           'origem': 'revisao_roteiro', 'aprovado': True, 'duracao_s': (end - start) / 1000}
+    plan['itens'].append(row)
+    plan.setdefault('recuperadas_visuais', []).append({
+        'start': start, 'end': end, 'text': alert['texto'], 'novo': text, 'speaker': speaker,
+        'origem': 'revisao_roteiro', 'produto_novo': plan.get('produto_novo'),
+    })
+    plan['itens'].sort(key=lambda item: item['inicio_ms'])
+    plan['revisao'] = None
+    plan.pop('previa', None)
+    T.write(T.plan_path(out), plan)
+
+
+def review_for(out, message, *, plan=None):
     """Pendências comuns que o editor resolve na própria tela da VSL, sem abrir o estúdio."""
     from . import automatico as AUTO, trocas as T
     try:
-        plan = T.load(out)
+        if plan is None:
+            plan = T.load(out)
     except (OSError, ValueError):
         return None
     source = ''
@@ -1086,6 +1508,57 @@ def review_for(out, message):
         source = str(Path(T.source(out)).relative_to(out))
     except (OSError, ValueError, AttributeError):
         pass
+    if 'frases aprovadas sobrepostas' in message.lower():
+        pair = _overlap(plan)
+        if pair:
+            suggested = max(pair, key=lambda row: row['fim_ms'] - row['inicio_ms'])
+            return {'tipo': 'sobreposicao', 'titulo': 'Duas falas ocupam o mesmo trecho.', 'fonte': source,
+                    'sugestao': suggested['id'] if all(suggested['inicio_ms'] <= r['inicio_ms'] and
+                                                       suggested['fim_ms'] >= r['fim_ms'] for r in pair) else '',
+                    'itens': [{key: r.get(key) for key in ('id', 'inicio_ms', 'fim_ms', 'novo', 'original_audio')}
+                              for r in pair]}
+    if 'a checagem final encontrou' in message.lower():
+        from . import coerencia as CO
+        pending = CO.check(out, plan)['pendencias']
+        if pending:
+            alert = pending[0]
+            current = next((r for r in plan['itens'] if r['id'] == alert['id_fala']), None)
+            return {'tipo': 'alerta-roteiro', 'titulo': f'Confira os alertas do roteiro ({len(pending)} restantes).',
+                    'fonte': source, 'itens': [alert | {'original': (current or {}).get('original', alert['texto']),
+                                                       'audio': (current or {}).get('original_audio') or ''}]}
+    if message.startswith('Não foi possível gerar esta fala'):
+        state = AUTO.load(out)
+        failures = AUTO.pending_voice_failures(out, plan, state.get('falhas_voz') or {})
+        rows = sorted((row for row in plan['itens'] if row['id'] in failures), key=lambda row: row['inicio_ms'])
+        if rows:
+            row = rows[0]
+            from . import relatorio_ripagem as report
+            recent = report.voice_failure_events(out)
+            current_failures = [event for event in recent if event['id_fala'] == row['id']]
+            http = re.search(r'HTTP\s+(\d{3})', failures[row['id']])
+            affected = sum(bool(re.search(r'HTTP\s+' + http[1] + r'\b', error))
+                           for error in failures.values()) if http else 0
+            return {'tipo': 'falha-voz', 'titulo': 'Uma fala precisa de gravação.', 'fonte': source,
+                    'total_falhas': len(rows), 'lote': T.digest(sorted(failures)),
+                    'tentativas_com_falha': len(current_failures),
+                    'http': http[1] if http else None, 'falas_mesmo_erro': affected, 'itens': [
+                {'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
+                 'original': row['original'], 'audio': _original_audio(out, row),
+                 'novo': row['novo'], 'erro': failures[row['id']]}]}
+    if 'oferta requer conferência' in message.lower():
+        rows = [row for row in AUTO.candidates(plan) if AUTO.offer_row(plan, row) and not row.get('aprovado')]
+        if rows:
+            return {'tipo': 'oferta', 'titulo': 'Confira os preços nos trechos da oferta.', 'fonte': source,
+                    'itens': [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
+                               'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or ''}
+                              for row in rows if not row.get('aprovado')][:30]}
+    if 'modo de uso pendentes' in message.lower() or 'modo de uso requer' in message.lower():
+        pending = [row for row in AUTO.candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')]
+        if pending:
+            return {'tipo': 'modo-uso', 'titulo': 'Confira a adaptação de modo de uso.', 'fonte': source,
+                    'itens': [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
+                               'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or ''}
+                              for row in pending[:30]]}
     if 'grafia aproximada' in message:
         rows = [r for r in AUTO.candidates(plan) if r.get('mencoes_revisar') and not r.get('aprovado') and not r.get('mencao_descartada')]
         if not rows:
@@ -1097,22 +1570,22 @@ def review_for(out, message):
                            'audio': r.get('original_audio') or ''} for r in rows[:40]]}
     speakers_all = [sp for sp in plan.get('speakers') or [] if sp != 'A_CONFIRMAR']
     samples = plan.get('samples') or {}
-    speaker_list = [{'speaker': sp, 'amostra': (samples.get(sp) or {}).get('arquivo', '')} for sp in speakers_all]
+    speaker_list = [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp)} for sp in speakers_all]
     if 'speaker a confirmar' in message.lower():
         rows = [r for r in plan['itens'] if r.get('aprovado') and (r.get('speaker') == 'A_CONFIRMAR' or r.get('speaker_pendente'))]
-        if not rows or not speakers_all:
+        if not rows:
             return None
         count = len(rows)
         return {'tipo': 'speakers', 'titulo': f'Confirme quem fala em {count} trecho{"s" if count > 1 else ""}.', 'fonte': source,
-                'speakers': speaker_list,
+                'speakers': speaker_list, 'novos_disponiveis': _next_speakers(speakers_all, min(count, 60)),
                 'itens': [{'id': r['id'], 'inicio_ms': r['inicio_ms'], 'fim_ms': r['fim_ms'], 'original': r['original'],
-                           'sugestao': r['speaker'] if r.get('speaker') in speakers_all else '', 'aviso': r.get('speaker_aviso') or '',
+                           'sugestao': next((sp for sp in (r.get('speaker_sugerido'), r.get('speaker')) if sp in speakers_all), ''), 'aviso': r.get('speaker_aviso') or '',
                            'audio': r.get('original_audio') or ''} for r in rows[:60]]}
     match = re.match(r'Defina a voz para speaker (.+?) em ', message)
     if match:
         speakers = [x.strip() for x in match[1].split(',') if x.strip()]
         samples = plan.get('samples') or {}
-        return {'tipo': 'vozes', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.', 'speakers': [{'speaker': sp, 'amostra': (samples.get(sp) or {}).get('arquivo', '')} for sp in speakers]}
+        return {'tipo': 'vozes', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.', 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp)} for sp in speakers]}
     if message.startswith('Um áudio tem alertas'):
         rows = [r for r in plan['itens'] if r.get('aprovado') and isinstance(r.get('audio'), dict) and r['audio'].get('fit')
                 and not r['audio'].get('aprovado') and (r['audio'].get('analise') or {}).get('alertas')]
@@ -1129,11 +1602,117 @@ def review_for(out, message):
 def apply_review(out, action, body):
     """Grava a revisão feita na tela da VSL com as mesmas regras do estúdio e retoma o modo automático."""
     from . import automatico as AUTO, trocas as T
-    if action == 'mencoes':
+    if action in ('pular-fala', 'pular-falhas'):
+        with T.LOCK:
+            state = AUTO.load(out)
+            review = review_for(out, state.get('mensagem', ''))
+            if (body.get('aceita_audio_original') is not True or AUTO.active(out)
+                    or not review or review['tipo'] != 'falha-voz'
+                    or body.get('trecho') != review['itens'][0]['id']):
+                raise ValueError('Confirme a pendência exibida antes de pular.')
+            plan = T.load(out)
+            failures = AUTO.pending_voice_failures(out, plan, state.get('falhas_voz') or {})
+            ids = {body['trecho']}
+            if action == 'pular-falhas':
+                if len(failures) < 3 or body.get('lote') != T.digest(sorted(failures)):
+                    raise ValueError('As falhas pendentes mudaram. Atualize a VSL e confira a lista.')
+                ids = failures.keys()
+            for row in plan['itens']:
+                if row['id'] in ids:
+                    row.update(aprovado=False, falha_voz_aceita=failures[row['id']])
+            plan['revisao'] = None
+            plan.pop('previa', None)
+            T.write(T.plan_path(out), plan)
+            for rid in ids:
+                state['falhas_voz'].pop(rid, None)
+            state.pop('repetir_fala', None)
+            T.write(AUTO.path(out), state)
+    elif action in ('sobreposicao', 'alerta-roteiro'):
+        with T.LOCK:
+            if AUTO.active(out):
+                raise ValueError('Aguarde o processamento terminar.')
+            if action == 'sobreposicao':
+                _resolve_overlap(out, body)
+            else:
+                _resolve_script_alert(out, body)
+    elif action == 'identificar':
+        from . import deteccao_visual as visual, otimizacao
+        product, aliases, new = (str(body.get(k) or '').strip() for k in ('produto', 'aliases', 'novo'))
+        if not product or not new or product.casefold() == new.casefold() or max(map(len, (product, aliases, new))) > 400:
+            raise ValueError('Confira os nomes original e novo.')
+        with T.LOCK:
+            state = AUTO.load(out)
+            if not state or state.get('fase') not in ('textos', 'takes') or AUTO.active(out) or otimizacao.active(out):
+                raise ValueError('A etapa mudou. Atualize a VSL.')
+            if state.get('fase') == 'takes':
+                # Falas já prontas: só libera a busca na imagem, sem refazer o plano das falas.
+                current = (_plan(out).get('produto') or state.get('produto') or '').strip()
+                if current and product.casefold() != current.casefold():
+                    raise ValueError('As falas já foram feitas com o produto ' + current + '. Para trocar o nome, volte às falas no estúdio.')
+                visual.confirm_product(out, product, aliases)
+            else:
+                raw = json.loads((out / 'transcricao_bruta.json').read_text())
+                SEARCH_PRODUCT(out, raw, product, aliases, new, False, 0)
+                T.build(out, product, _plan(out).get('incluir_precos', False))
+                visual.confirm_product(out, product, aliases)
+                state.update(produto=product, textos=False)
+                T.write(AUTO.path(out), state)
+    elif action == 'kits':
+        with T.LOCK:
+            _confirm_kits(out, body)
+    elif action == 'mencoes':
         decisions = body.get('decisoes')
         if not isinstance(decisions, dict) or not decisions or not all(isinstance(v, bool) for v in decisions.values()):
             raise ValueError('Marque, em cada trecho, se é o produto antigo ou não.')
-        T.save(out, [{'id': rid, 'aprovado': True} if keep else {'id': rid, 'mencao_descartada': True} for rid, keep in decisions.items()])
+        plan = T.save(out, [{'id': rid, 'aprovado': True} if keep else {'id': rid, 'mencao_descartada': True} for rid, keep in decisions.items()])
+        from . import relatorio_ripagem as report
+        report.record_review_decisions(out, [
+            {'id': row['id'], 'etapa': 'mencoes', 'decisao': 'manter_original',
+             'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'], 'texto': row['original'],
+             'sugestao': row.get('base_novo'), 'termos_sugeridos': row.get('mencoes_revisar', []),
+             'motivo_registrado': 'Editor indicou que a menção não corresponde ao produto.'}
+            for row in plan['itens'] if decisions.get(row['id']) is False
+        ])
+        if any(decisions.values()) and plan.get('produto'):
+            from . import deteccao_visual as DV
+            if DV.load(out).get('nome_confirmado') is False:
+                DV.confirm_product(out, plan['produto'], plan.get('produto_aliases', ''))
+    elif action == 'oferta':
+        with T.LOCK:
+            if AUTO.active(out):
+                raise ValueError('Aguarde o processamento terminar.')
+            review = review_for(out, 'oferta requer conferência')
+            texts, keep = body.get('textos'), body.get('manter', [])
+            if (not review or not isinstance(texts, dict) or not isinstance(keep, list)
+                    or not all(isinstance(rid, str) for rid in keep) or not (texts or keep)
+                    or texts.keys() & set(keep)):
+                raise ValueError('Escolha entre aplicar a adaptação ou manter o original.')
+            available = {row['id']: row['original'] for row in review['itens']}
+            if (texts.keys() | set(keep)) - available.keys():
+                raise ValueError('A revisão da oferta mudou. Atualize a VSL.')
+            updates = [{'id': rid, 'novo': text, 'aprovado': True} for rid, text in texts.items()]
+            updates.extend({'id': rid, 'novo': available[rid], 'aprovado': False} for rid in keep)
+            plan = T.save(out, updates)
+            for row in plan['itens']:
+                if row['id'] in keep:
+                    row['oferta_original_mantida'] = True
+            if keep:
+                T.write(T.plan_path(out), plan)
+                from . import relatorio_ripagem as report
+                report.record_review_decisions(out, [
+                    {'id': row['id'], 'etapa': 'oferta', 'decisao': 'manter_original',
+                     'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'], 'texto': row['original'],
+                     'sugestao': row['novo'], 'motivo_registrado': 'Editor escolheu manter o áudio original.'}
+                    for row in review['itens'] if row['id'] in keep
+                ])
+    elif action == 'modo-uso':
+        texts = body.get('textos')
+        if not isinstance(texts, dict) or not texts or not all(isinstance(text, str) and text.strip() for text in texts.values()):
+            raise ValueError('Confira o texto de cada adaptação para continuar.')
+        review = review_for(out, 'modo de uso pendentes')
+        if not review or texts.keys() - {row['id'] for row in review['itens']}:
+            raise ValueError('A revisão de modo de uso mudou. Atualize a VSL.')
+        T.save(out, [{'id': rid, 'novo': text, 'forma_confirmada': True} for rid, text in texts.items()])
     elif action == 'vozes':
         voices = body.get('vozes')
         if not isinstance(voices, dict) or not voices or any(
@@ -1141,6 +1720,11 @@ def apply_review(out, action, body):
                 for k, v in voices.items()):
             raise ValueError('Informe o ID da voz de cada speaker (letras, números, - e _).')
         voices = {k: v.strip() for k, v in voices.items()}
+        from . import vozes as VOICES
+        for speaker, voice in voices.items():
+            problem = VOICES.voice_id_problem(voice)
+            if problem:
+                raise ValueError(f'Speaker {speaker}: {problem}. Cole o Voice ID copiado do serviço de voz (no ElevenLabs, em My Voices).')
         with T.LOCK:
             state = AUTO.load(out)
             if not state:
@@ -1161,29 +1745,52 @@ def apply_review(out, action, body):
         chosen = body.get('speakers')
         if not isinstance(chosen, dict) or not chosen:
             raise ValueError('Escolha quem fala em cada trecho.')
-        _assign_speakers(out, chosen)
+        _assign_speakers(out, chosen, body.get('novos', []))
     else:
         raise ValueError('Ação inválida.')
-    try:
-        AUTO.submit(out)
-    except ValueError:
-        pass
+    AUTO.submit(out)
 
 
-def _assign_speakers(out, chosen):
-    """Confirma quem fala; trocar o speaker descarta o áudio daquela fala e o modo automático gera de novo."""
+def _next_speakers(speakers, count):
+    def number(label):
+        value = 0
+        for char in label:
+            value = value * 26 + ord(char) - ord('A') + 1
+        return value
+
+    def label(value):
+        chars = []
+        while value:
+            value, remainder = divmod(value - 1, 26)
+            chars.append(chr(ord('A') + remainder))
+        return ''.join(reversed(chars))
+
+    last = max((number(sp) for sp in speakers if re.fullmatch(r'[A-Z]{1,3}', sp)), default=0)
+    return [label(last + offset) for offset in range(1, count + 1)]
+
+
+def _assign_speakers(out, chosen, new=None):
+    """Confirma os speakers e preserva no histórico o áudio de uma voz substituída."""
     from . import editorial as ED, trocas as T
-    speakers = [sp for sp in T.load(out).get('speakers') or [] if sp != 'A_CONFIRMAR']
-    groups = {}
-    for rid, speaker in chosen.items():
-        if speaker not in speakers:
-            raise ValueError('Escolha um dos speakers desta VSL.')
-        groups.setdefault(speaker, []).append(rid)
-    for speaker, ids in groups.items():
-        ED.assign(out, {'speaker': speaker, 'ids': ids})
+    new = [] if new is None else new
+    with T.LOCK:
+        plan = T.load(out)
+        existing = [sp for sp in plan.get('speakers') or [] if sp != 'A_CONFIRMAR']
+        if not isinstance(new, list) or len(new) > 60 or new != _next_speakers(existing, len(new)):
+            raise ValueError('A lista de speakers mudou. Atualize a VSL antes de confirmar.')
+        if chosen.keys() - {row['id'] for row in plan['itens']}:
+            raise ValueError('Há uma frase desconhecida.')
+        groups = {}
+        for rid, speaker in chosen.items():
+            if speaker not in existing + new:
+                raise ValueError('Escolha um dos speakers desta VSL.')
+            groups.setdefault(speaker, []).append(rid)
+        for speaker, ids in groups.items():
+            ED.assign(out, {'speaker': speaker, 'ids': ids})
 
 
-REVIEWS = {'mencoes', 'vozes', 'audios', 'speakers'}
+SEARCH_PRODUCT = None
+REVIEWS = {'pular-fala', 'pular-falhas', 'sobreposicao', 'alerta-roteiro', 'identificar', 'kits', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta'}
 
 
 def _public(state):
@@ -1198,7 +1805,10 @@ def board():
     for did, demand in load().items():
         try:
             state = view(did, demand)
-        except (OSError, ValueError):
+        except Exception:
+            # Uma demanda com arquivo danificado não pode esconder as outras.
+            import traceback
+            traceback.print_exc()
             continue
         if state.get('pasta'):
             linked.add(state['pasta'])
@@ -1209,13 +1819,25 @@ def board():
         meta = PROJ.read_meta(Path(project['caminho']))
         try:
             state = project_state(project['caminho'])
-        except (OSError, ValueError, KeyError):
+        except Exception:
+            import traceback
+            traceback.print_exc()
             continue
         cards.append(_public(state) | {'id': 'projeto:' + project['pasta'], 'tipo': 'projeto', 'titulo': project['nome'],
                                        'produto_novo': project.get('produto_novo') or project.get('produto', ''),
                                        'demanda': meta.get('demanda_codigo', ''), 'squad': meta.get('squad', ''), 'prazo': '',
                                        'atualizado': datetime.fromtimestamp(project['atualizado']).isoformat(timespec='seconds'),
                                        'arquivada': bool(meta.get('arquivado')), 'em_uso': project['em_uso']})
+    today = date.today()
+    demands = load()
+    for card in cards:
+        found = deadline_date(card.get('prazo'), today)
+        card['prazo_data'] = found.isoformat() if found else ''
+        card['prazo_dias'] = None if found is None else (found - today).days
+        # Chegou hoje e não é histórico da primeira leitura da pasta: entra no "Hoje" mesmo sem prazo escrito.
+        demand = demands.get(card['id']) or {}
+        card['recebida_hoje'] = bool(demand) and str(demand.get('criado', ''))[:10] == today.isoformat() and (
+            demand.get('origem') == 'colada' or bool(demand.get('auto')))
     cards.sort(key=lambda c: (c.get('arquivada', False), PRIORITY.get(c['status'], 9), _deadline_key(c.get('prazo')),
                               -_timestamp(c.get('atualizado'))))
     return {'itens': cards, 'aviso': warning, 'fontes': {k: bool(preferences()[k]) for k in ('pasta_demandas', 'feed_url')}}
@@ -1228,13 +1850,61 @@ def _timestamp(value):
         return 0
 
 
+MONTHS = {'jan': 1, 'fev': 2, 'mar': 3, 'abr': 4, 'mai': 5, 'jun': 6, 'jul': 7, 'ago': 8, 'set': 9, 'out': 10, 'nov': 11, 'dez': 12,
+          'feb': 2, 'apr': 4, 'may': 5, 'aug': 8, 'sep': 9, 'oct': 10, 'dec': 12}
+
+
+def deadline_date(value, today=None):
+    """Data do prazo escrito na task: 12/12, 12/12/2026, 2026-12-12, 12 de dezembro, hoje, amanhã. Sem data clara: None."""
+    today = today or date.today()
+    text = _norm(value)
+    if not text:
+        return None
+    for word, delta in (('anteontem', -2), ('depois de amanha', 2), ('amanha', 1), ('ontem', -1), ('hoje', 0)):
+        if re.search(r'\b' + word + r'\b', text):
+            return today + timedelta(days=delta)
+    found = None
+    match = re.search(r'\b(\d{4})-(\d{1,2})-(\d{1,2})', text)
+    if match:
+        found = (int(match[3]), int(match[2]), int(match[1]))
+    else:
+        match = re.search(r'\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b', text)
+        if match:
+            found = (int(match[1]), int(match[2]), match[3] and int(match[3]))
+        else:
+            match = re.search(r'\b(\d{1,2})(?: de)? ([a-z]{3})[a-z]*\.?(?: de)?(?: (\d{4}))?', text)
+            if match and match[2] in MONTHS:
+                found = (int(match[1]), MONTHS[match[2]], match[3] and int(match[3]))
+    if not found:
+        return None
+    day, month, year = found
+    if year and year < 100:
+        year += 2000
+    try:
+        if year:
+            return date(year, month, day)
+        guess = date(today.year, month, day)
+    except ValueError:
+        return None
+    # Sem ano: "05/01" lido em dezembro é o janeiro que vem, não um prazo de onze meses atrás.
+    if (today - guess).days > 60:
+        try:
+            guess = date(today.year + 1, month, day)
+        except ValueError:
+            return None
+    return guess
+
+
+def deadline_days(value, today=None):
+    """Dias até o prazo: 0 é hoje, negativo é atrasado, None sem prazo."""
+    today = today or date.today()
+    found = deadline_date(value, today)
+    return None if found is None else (found - today).days
+
+
 def _deadline_key(value):
-    match = re.search(r'(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?', str(value or ''))
-    if not match:
-        return '9999'
-    day, month, year = int(match[1]), int(match[2]), match[3]
-    year = int(year) + (2000 if year and len(year) == 2 else 0) if year else datetime.now().year
-    return f'{year:04d}-{month:02d}-{day:02d}'
+    found = deadline_date(value)
+    return found.isoformat() if found else '9999'
 
 
 def detail(card_id):
@@ -1249,12 +1919,129 @@ def detail(card_id):
         return _public(state) | {'id': card_id, 'tipo': 'projeto', 'titulo': summary['nome'], 'mostrar_ferramentas': preferences()['mostrar_ferramentas'],
                                  'produto_novo': summary.get('produto_novo') or summary.get('produto', ''),
                                  'demanda': meta.get('demanda_codigo', ''), 'squad': meta.get('squad', ''), 'prazo': ''}
-    return _public(view(card_id)) | {'mostrar_ferramentas': preferences()['mostrar_ferramentas']}
+    return _public(view(card_id, detailed=True)) | {'mostrar_ferramentas': preferences()['mostrar_ferramentas']}
+
+
+def _original_audio(out, row):
+    relative = row.get('original_audio')
+    if relative:
+        root = Path(out).resolve()
+        path = (root / relative).resolve()
+        if path.is_relative_to(root) and path.is_file():
+            return path.relative_to(root).as_posix()
+    return ''
+
+
+def reveal_original_speech(card_id, row_id):
+    import subprocess
+    import tempfile
+    from . import ml_core as M, sistema, trocas as T
+
+    out = (STORAGE.job_folder(card_id.split(':', 1)[1]) if card_id.startswith('projeto:')
+           else project_dir(load().get(card_id) or {}))
+    if not out or not STORAGE.is_job(out):
+        raise ValueError('Projeto não encontrado.')
+    row = next((r for r in T.load(out)['itens'] if r['id'] == row_id), None)
+    if not row:
+        raise ValueError('Fala não encontrada.')
+    relative = _original_audio(out, row)
+    if relative:
+        target = out / relative
+    else:
+        source = T.source(out)
+        start, end = row['inicio_ms'], row['fim_ms']
+        if not 0 <= start < end:
+            raise ValueError('O intervalo desta fala está inválido.')
+        folder = out / 'trocas' / 'originais'
+        folder.mkdir(parents=True, exist_ok=True)
+        signature = T.digest([start, end, T.source_identity(source)])
+        target = folder / f'Original_{start // 60000:02d}-{start // 1000 % 60:02d}_{signature}.wav'
+        if not target.is_file():
+            with tempfile.NamedTemporaryFile(dir=folder, suffix='.wav', delete=False) as temp:
+                temporary = Path(temp.name)
+            try:
+                subprocess.run([M.FFMPEG, '-nostdin', '-y', '-v', 'error', '-ss', str(start / 1000),
+                                '-i', str(source), '-t', str((end - start) / 1000),
+                                '-map', '0:a:0', '-c:a', 'pcm_s16le', str(temporary)],
+                               capture_output=True, check=True, timeout=45)
+                if temporary.stat().st_size <= 80:
+                    raise ValueError('O trecho original não contém áudio.')
+                temporary.replace(target)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                raise ValueError('Não foi possível extrair o áudio original deste trecho.') from error
+            finally:
+                temporary.unlink(missing_ok=True)
+    sistema.abrir(target, revelar=True)
+    return {'arquivo': target.relative_to(out).as_posix()}
+
+
+def regenerate_vsl(card_id, mode, profile=None):
+    """Cria uma nova VSL sem reutilizar o identificador nem modificar o trabalho de origem."""
+    from . import automatico as AUTO, projetos as PROJ, squad as SQ, trocas as T
+    if mode not in ('duplicar', 'recomecar'):
+        raise ValueError('Escolha duplicar ou recomeçar.')
+    original = {} if card_id.startswith('projeto:') else load().get(card_id) or {}
+    out = STORAGE.job_folder(card_id.split(':', 1)[1]) if card_id.startswith('projeto:') else project_dir(original)
+    if not out or not STORAGE.is_job(out):
+        raise ValueError('Projeto não encontrado.')
+    source = T.source(out)
+    plan, state = _plan(out), AUTO.load(out)
+    config = state.get('config') or {}
+    meta = PROJ.read_meta(out)
+    did = uuid.uuid4().hex[:12]
+    name = (original.get('titulo') or meta.get('nome') or out.name) + (
+        ' · Cópia' if mode == 'duplicar' else ' · Novo início')
+    demand = {key: original[key] for key in ('oferta', 'modo_uso', 'forma', 'uso_novo', 'pasta_takes',
+                                               'numero_vsl', 'copy', 'tipo_trabalho') if key in original}
+    demand.update(id=did, titulo=name, origem='local', criado=_now(), atualizado=_now(),
+                  produto_antigo=plan.get('produto') or original.get('produto_antigo') or meta.get('produto', ''),
+                  produto_novo=plan.get('produto_novo') or original.get('produto_novo') or meta.get('produto_novo', ''),
+                  video_local=str(source), autorizado=False)
+    if config.get('demanda'):
+        demand['oferta'] = config['demanda']
+    if plan.get('somente_valores'):
+        demand['tipo_trabalho'] = 'otimizacao'
+    form = plan.get('forma') or config.get('forma') or {}
+    if form.get('ativo'):
+        demand.update(forma=form, uso_novo=form.get('uso_novo', ''))
+    if mode == 'recomecar':
+        with LOCK:
+            save(load() | {did: demand | {'bloqueio': {'tipo': 'autorizacao', 'mensagem': AUTH_MESSAGE}}})
+        return _public(view(did))
+
+    clone = out.with_name(out.name[:120] + '_copia_' + did)
+    with T.LOCK:
+        if AUTO.jobs_for(out):
+            raise ValueError('Aguarde o processamento terminar antes de duplicar a VSL.')
+        try:
+            shutil.copytree(out, clone, ignore=shutil.ignore_patterns('*.xml', '*.prproj', SQ.SETUP, 'squad_task.json'))
+            PROJ._rewrite_paths(clone, out, clone)
+            PROJ.write_meta(clone, nome=name, criado=_now(), demanda=did, demanda_codigo='', squad='', arquivado=False)
+            copied_plan = _plan(clone)
+            if copied_plan:
+                for key in ('entrega', 'entrega_revisao', 'previa'):
+                    copied_plan.pop(key, None)
+                T.write(T.plan_path(clone), copied_plan)
+            copied_auto = AUTO.load(clone)
+            if copied_auto:
+                copied_auto.update(estado='pausado', pausa_manual=True, entrega=None,
+                                   mensagem='Cópia criada. Continue quando quiser.')
+                copied_auto.pop('repetir_fala', None)
+                T.write(AUTO.path(clone), copied_auto)
+            demand.update(pasta=clone.name, video_local=str(T.source(clone)))
+            with LOCK:
+                save(load() | {did: demand})
+        except BaseException:
+            shutil.rmtree(clone, ignore_errors=True)
+            raise
+    return _public(view(did))
 
 
 def act(card_id, action, body=None, profile=None):
     """Ações da tela da VSL. Cada uma resolve uma pendência e devolve o novo estado."""
     body = body or {}
+    if action == 'regerar-vsl':
+        return regenerate_vsl(card_id, body.get('modo'), profile)
     if card_id.startswith('projeto:'):
         from . import automatico as AUTO
         out = STORAGE.job_folder(card_id.split(':', 1)[1])
@@ -1272,6 +2059,22 @@ def act(card_id, action, body=None, profile=None):
         else:
             raise ValueError('Ação indisponível para este projeto.')
         return detail(card_id)
+    if action == 'montar-ml':
+        return _public(start_ml(card_id, cuts=body.get('cortes')))
+    if action == 'regenerar':
+        from . import automatico as AUTO, trocas as T
+        out = project_dir(load().get(card_id) or {})
+        if not out or AUTO.active(out):
+            raise ValueError('Aguarde o processamento desta VSL terminar.')
+        with T.LOCK:
+            review = review_for(out, 'Não foi possível gerar esta fala')
+            if not review or review['itens'][0]['id'] != body.get('trecho'):
+                raise ValueError('A fala pendente mudou. Atualize a VSL.')
+            state = AUTO.load(out)
+            state['repetir_fala'] = body['trecho']
+            T.write(AUTO.path(out), state)
+        AUTO.submit(out)
+        return _public(view(card_id))
     if action in ('abrir', 'reiniciar'):
         if action == 'reiniciar':
             update(card_id, transcricao_job=None, preparo_job=None, bloqueio=None)

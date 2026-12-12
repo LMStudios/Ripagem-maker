@@ -1,6 +1,7 @@
 """Casos editoriais independentes: formas simples, idiomas, uso e mecanismo."""
 from itertools import permutations
 NOUNS={
+ 'spray':{'en':('spray','sprays'),'pt':('spray','sprays'),'es':('spray','sprays')},
  'patch':{'en':('patch','patches'),'pt':('adesivo','adesivos'),'es':('parche','parches')},
  'dropper':{'en':('dropper','droppers'),'pt':('conta-gotas','conta-gotas'),'es':('gotero','goteros')},
  'capsule':{'en':('capsule','capsules'),'pt':('cápsula','cápsulas'),'es':('cápsula','cápsulas')},
@@ -8,6 +9,7 @@ NOUNS={
  'gummy':{'en':('gummy','gummies'),'pt':('goma','gomas'),'es':('gomita','gomitas')},
  'liquid':{'en':('liquid','liquid'),'pt':('líquido','líquido'),'es':('líquido','líquido')}}
 USE={
+ 'spray':('Press the spray pump twice daily.','Borrife o spray duas vezes ao dia.','Presiona el spray dos veces al día.'),
  'patch':('Wear one patch on your skin for 24 hours.','Aplique um adesivo na pele todos os dias.','Aplica un parche en la piel cada día.'),
  'dropper':('Put two drops under your tongue twice daily.','Pingue duas gotas embaixo da língua por dia.','Pon dos gotas debajo de la lengua cada día.'),
  'capsule':('Swallow two capsules with water every day.','Engula duas cápsulas com água por dia.','Traga dos cápsulas con agua cada día.'),
@@ -15,6 +17,7 @@ USE={
  'gummy':('Chew two gummies every day.','Mastigue duas gomas todos os dias.','Mastica dos gomitas cada día.'),
  'liquid':('Drink 5 ml of liquid every day.','Beba 5 ml de líquido por dia.','Bebe 5 ml de líquido cada día.')}
 MECHANISM={
+ 'spray':('The spray releases compounds into the bloodstream.','O spray libera compostos na corrente sanguínea.','El spray libera compuestos en el torrente sanguíneo.'),
  'patch':('The patch uses transdermal absorption.','O adesivo usa absorção transdérmica.','El parche usa absorción transdérmica.'),
  'dropper':('The dropper uses sublingual absorption.','O conta-gotas usa absorção sublingual.','El gotero usa absorción sublingual.'),
  'capsule':('The capsule bypasses the digestive tract.','A cápsula evita o trato digestivo.','La cápsula evita el tracto digestivo.'),
@@ -22,6 +25,18 @@ MECHANISM={
  'gummy':('The gummy releases compounds into the bloodstream.','A goma libera compostos na corrente sanguínea.','La gomita libera compuestos en el torrente sanguíneo.'),
  'liquid':('The liquid uses sublingual absorption.','O líquido usa absorção sublingual.','El líquido usa absorción sublingual.')}
 LANGS=('en','pt','es')
+
+# Evidência editorial independente dos padrões do app. Nenhum caso repete o nome da forma.
+IMPLICIT_USE = {
+ 'spray': ('Press the nozzle.', 'Pressione a válvula.', 'Presiona la boquilla.'),
+ 'patch': ('Peel off the protective backing.', 'Retire a película protetora.', 'Quita la protección adhesiva.'),
+ 'dropper': ('Squeeze the rubber bulb.', 'Aperte a pipeta.', 'Aprieta la pera de goma.'),
+ 'capsule': ('Swallow it whole.', 'Engula sem mastigar.', 'Trágala sin masticar.'),
+ 'powder': ('Dissolve it in water.', 'Dissolva em água.', 'Disuélvelo en agua.'),
+ 'gummy': ('Chew it thoroughly.', 'Mastigue bem.', 'Mastícala despacio.'),
+ 'liquid': ('Pour it into the dosing cup.', 'Meça a dose com o copo dosador.', 'Mide la dosis con el vaso dosificador.'),
+}
+
 def cases():
  rows=[]
  def add(source,target,kind,text,expected,pending=False,lang='en',**config):rows.append(dict(source=source,target=target,kind=kind,lang=lang,text=text,expected=expected,pending=pending,config=dict(ativo=True,origem=source,destino=target,**config)))
@@ -38,6 +53,9 @@ def cases():
    original=USE[source][LANGS.index(lang)]
    add(source,target,'usage_missing',original,original,True,lang)
    add(source,target,'usage_confirmed',original,usage,False,lang,uso_novo=usage)
+   implicit=IMPLICIT_USE[source][LANGS.index(lang)]
+   add(source,target,'implicit_missing',implicit,implicit,True,lang)
+   add(source,target,'implicit_confirmed',implicit,usage,False,lang,uso_novo=usage)
    original=MECHANISM[source][LANGS.index(lang)]
    add(source,target,'mechanism_missing',original,original,True,lang,uso_novo=usage)
    add(source,target,'mechanism_confirmed',original,description,False,lang,descricao_nova=description)

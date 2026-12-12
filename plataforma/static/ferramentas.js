@@ -7,9 +7,12 @@
 
  function projectRows(list, compact) {
   if (!list.length) return '<div class="empty">Nenhum projeto ainda. Comece pelo fluxo completo ou pela transcrição.</div>';
+  if (compact) return `<div class="rm-project-list">${list.map(p => `<article class="home-project"><div><b>${esc(p.nome)}</b>${p.squad ? ' <span class="chip sq-chip">Squad</span>' : ''}
+    <span class="meta small">${esc(p.etapa || 'Arquivo')}${p.em_uso ? ' · Em processamento' : ''}${p.produto ? ' · '+esc(p.produto) : ''}</span></div>
+    <a class="btn sm" href="${deep(p.pasta)}" aria-label="Continuar ${esc(p.nome)}">Continuar <span aria-hidden="true">→</span></a></article>`).join('')}</div>`;
   return `<div class="rm-project-list"><table class="t rm-project-table"><tr><th></th><th>Projeto</th><th>Produto</th><th>Etapa</th><th>Atualizado</th><th></th></tr>${list.map(p => `<tr>
    <td><button class="ghost btn sm" data-fav="${esc(p.pasta)}" data-on="${p.favorito ? 1 : 0}" aria-pressed="${p.favorito}" title="${p.favorito ? 'Favorito (protegido da limpeza)' : 'Marcar como favorito'}">${p.favorito ? '★' : '☆'}</button></td>
-   <td><b>${esc(p.nome)}</b>${compact ? '' : `<div class="small mute mono">${esc(p.caminho)}</div>`}${p.em_uso ? ' <span class="chip run">em processamento</span>' : ''}</td>
+   <td><b>${esc(p.nome)}</b>${p.squad ? ' <span class="chip sq-chip">Squad</span>' : ''}${compact ? '' : `<div class="small mute mono">${esc(p.caminho)}</div>`}${p.em_uso ? ' <span class="chip run">em processamento</span>' : ''}</td>
    <td>${esc(p.produto || '—')}</td><td class="small">${esc(p.etapa)}</td><td class="small">${date(p.atualizado)}</td>
    <td style="text-align:right;white-space:nowrap"><a class="btn sm pri" href="${deep(p.pasta)}">Continuar</a> <button class="btn sm" data-rm-open="${esc(p.caminho)}">Abrir pasta</button> <button class="btn sm" data-rm-copy="${esc(p.caminho)}">Copiar caminho</button><span role="status" class="small mute"></span></td></tr>`).join('')}</table></div>`;
  }
@@ -25,18 +28,19 @@
   const active = jobs.filter(j => ['na_fila', 'executando'].includes(j.status));
   const interrupted = jobs.filter(j => j.status === 'erro' && j.step === 'Interrompida').slice(0, 3);
   $('#view').innerHTML = `
-   <div class="page-h clean-home-heading"><div><p class="clean-eyebrow">SEU ESTÚDIO</p><h1>Vamos editar?</h1><p>Comece uma ripagem ou continue de onde parou.</p></div></div>
+   <div class="page-h clean-home-heading"><div><h1>Painel de edição</h1></div></div>
    ${interrupted.length ? `<details class="clean-interrupted"><summary><span role="status">${interrupted.length} tarefa(s) interrompida(s) · arquivos salvos preservados</span><span class="small">Ver detalhes</span></summary>${interrupted.map(j => `<p class="small">${esc(j.title)}: ${esc(j.error)}</p>`).join('')}</details>` : ''}
    <section class="card clean-home-start" aria-labelledby="home-start-title">
-    <div><span class="clean-eyebrow">TROCA DE POTES</span><h2 id="home-start-title">Do vídeo à entrega.</h2><p>Textos, vozes e takes no mesmo fluxo, com seu trabalho salvo a cada etapa.</p>
-     <div class="clean-home-actions"><a class="btn pri" href="/fatiador?inicio=novo">Nova ripagem <span aria-hidden="true">→</span></a><a class="btn ghost" href="/fatiador?inicio=continuar">Continuar projeto</a></div>
+    <div><h2 id="home-start-title">Ripagem e otimização</h2><p>Adapte uma VSL ou atualize os preços na segunda metade de um vídeo pronto.</p>
+     <div class="clean-home-actions"><a class="btn ghost" href="/fatiador?inicio=continuar">Continuar ripagem</a><a class="btn pri" href="/fatiador?inicio=novo">Iniciar ripagem</a><a class="btn" href="/fatiador?inicio=otimizacao">Iniciar otimização</a></div>
     </div>
-    <ol class="clean-home-steps" aria-label="Etapas da ripagem"><li><span>01</span> Importar vídeo</li><li><span>02</span> Revisar falas e takes</li><li><span>03</span> Entregar para o Premiere</li></ol>
    </section>
-   <a class="clean-tool-shortcut" href="#/ferramentas"><span class="clean-shortcut-icon" aria-hidden="true">▦</span><span><b>Precisa de uma tarefa avulsa?</b><small>Transcrição, áudio, takes e legendas.</small></span><span class="clean-shortcut-link">Ver ferramentas <span aria-hidden="true">→</span></span></a>
-   <section id="home-jobs" class="card" ${active.length ? '' : 'hidden'}><h2>Em andamento</h2><div id="home-jobs-list"></div></section>
-   <section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Projetos recentes</h2><a class="small" href="#/projetos">Ver todos →</a></div>${projectRows(data.projetos.slice(0, 6), true)}</section>
-   <nav class="clean-home-utilities" aria-label="Mais recursos"><a href="#/demanda">Microlead’s</a><a href="#/nomes">Nomenclatura VTurb</a><a href="#/ajustes">Ajustes</a></nav>`;
+   <div class="home-overview">
+    <section class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Projetos recentes</h2><a class="small" href="#/projetos">Ver todos →</a></div>${projectRows(data.projetos.slice(0, 6), true)}</section>
+    <section id="home-jobs" class="card"><h2>Em andamento</h2><div id="home-jobs-list">${active.length ? '' : '<p class="small mute">Nenhuma tarefa em andamento.</p>'}</div></section>
+   </div>
+   <a class="clean-tool-shortcut" href="#/ferramentas"><span><b>Ferramentas avulsas</b><small>Transcrição, áudio, takes e legendas.</small></span><span class="clean-shortcut-link">Ver ferramentas <span aria-hidden="true">→</span></span></a>
+   <nav class="clean-home-utilities" aria-label="Mais recursos"><a href="#/demanda">Microlead’s</a><a href="#/nomes">Nomenclatura VTurb</a><a href="#/validacao">Validar produto e pitch</a><a href="#/ajustes">Ajustes</a></nav>`;
   const list = $('#home-jobs-list');
   active.slice(0, 4).forEach(j => { const box = document.createElement('div'); list.append(box); R.watch(j.id, box, {onDone: () => ''}); });
  };
@@ -56,24 +60,26 @@
 
  /* ------------------------------------------------------------------ ferramentas avulsas */
  const toolGroups = [
-  {name: 'Texto e transcrição', items: [
-   ['transcricao', 'Transcrever arquivo', 'Transforme áudio ou vídeo em texto por pessoa.', 'text'],
+  {name: 'Texto e transcrição', tone: 'text', items: [
+   ['transcricao', 'Transcrever arquivo', 'Transforme áudio ou vídeo em texto por pessoa.', 'transcribe'],
    ['mencoes', 'Encontrar menções', 'Localize e revise as falas sobre o produto antigo.', 'search'],
-   ['adaptacao', 'Adaptar produto e modo de uso', 'Reescreva as falas para o novo produto.', 'edit'],
+   ['adaptacao', 'Adaptar produto e modo de uso', 'Reescreva as falas para o novo produto.', 'swap'],
   ]},
-  {name: 'Voz e áudio', items: [
+  {name: 'Voz e áudio', tone: 'voice', items: [
    ['falas', 'Gerar falas por voz', 'Crie áudios para as frases aprovadas, por pessoa.', 'voice'],
-   ['tratamento', 'Limpar áudio', 'Apare o silêncio das bordas e reduza o ruído.', 'audio'],
+   ['tratamento', 'Limpar áudio', 'Apare o silêncio das bordas e reduza o ruído.', 'clean'],
    ['separacao', 'Separar voz e trilha', 'Extraia voz e música em arquivos separados.', 'split'],
+   ['lote-vozes', 'Gerar áudios em lote', 'Cole uma lista de falas e gere um áudio para cada, com clonagem.', 'batch'],
   ]},
-  {name: 'Demandas e nomes', links: [
-   ['/fatiador?inicio=novo', 'Troca de potes manual', 'Fluxo completo etapa por etapa, sem demanda do squad.', 'edit'],
-   ['#/demanda', 'Microlead’s', 'Combine fontes e entregue novas aberturas em vídeo ou XML.', 'split'],
-   ['#/nomes', 'Nomenclatura VTurb', 'Padronize nomes de VSL, versões, microleads e ofertas.', 'text'],
+  {name: 'Demandas e nomes', tone: 'demand', links: [
+   ['/fatiador?inicio=novo', 'Troca de potes manual', 'Fluxo completo etapa por etapa, sem demanda do squad.', 'jar'],
+   ['#/demanda', 'Microlead’s', 'Combine fontes e entregue novas aberturas em vídeo ou XML.', 'layers'],
+   ['#/nomes', 'Nomenclatura VTurb', 'Padronize nomes de VSL, versões, microleads e ofertas.', 'tag'],
   ]},
-  {name: 'Imagem e entrega', items: [
-   ['takes', 'Preparar takes', 'Escolha os vídeos que cobrem as falas substituídas.', 'film'],
-   ['broll', 'Caçar B-rolls', 'Busque, assista e baixe clipes para seus vídeos.', 'film'],
+  {name: 'Imagem e entrega', tone: 'image', items: [
+   ['takes', 'Preparar takes', 'Escolha os vídeos que cobrem as falas substituídas.', 'takes'],
+   ['broll', 'Caçar B-rolls', 'Busque, assista e baixe clipes para seus vídeos.', 'broll'],
+   ['heygen', 'Avatar HeyGen', 'Foto e áudio viram um vídeo com lip-sync pela sua conta HeyGen.', 'avatar'],
    ['srt', 'Corrigir legendas SRT', 'Revise as referências ao produto nas legendas.', 'caption'],
    ['premiere', 'Exportar XML para o Premiere', 'Gere a sequência editável para importar.', 'export'],
   ]},
@@ -88,6 +94,16 @@
   film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
   caption: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 11h7m2 0h3M6 15h3m2 0h7"/>',
   export: '<path d="M12 15V3m-4 4 4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/>',
+  transcribe: '<path d="M4 6h9M4 10h6"/><path d="M4 18h3l2-5 2 9 2-6 1 2h2"/><rect x="15" y="3" width="5" height="8" rx="2.5"/>',
+  swap: '<path d="M4 8h13l-3-3m3 3-3 3M20 16H7l3-3m-3 3 3 3"/>',
+  clean: '<path d="M3 12h2l1.5-3 2 6 2-9 2 12 1.5-6"/><path d="m16 5 1 2.2L19.2 8 17 9l-1 2.2L15 9l-2.2-1L15 7z"/>',
+  batch: '<rect x="3" y="4" width="13" height="4" rx="1.2"/><rect x="3" y="10" width="13" height="4" rx="1.2"/><rect x="3" y="16" width="13" height="4" rx="1.2"/><path d="M19.5 6v12"/>',
+  jar: '<path d="M8 3h8v3H8z"/><path d="M7 6h10l1 3v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V9z"/><path d="M6 12h12"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.4"/>',
+  takes: '<rect x="3" y="7" width="13" height="11" rx="2"/><path d="m16 11 5-3v9l-5-3"/><path d="M3 4h13"/>',
+  broll: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4m10 0h4M3 15h4m10 0h4"/>',
+  avatar: '<circle cx="12" cy="9" r="4"/><path d="M5 20a7 7 0 0 1 14 0M10 9.5h.01M14 9.5h.01M10.5 11.5q1.5 1 3 0"/>',
  };
  const toolIcon = name => `<span class="rm-catalog-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${toolIcons[name]}</svg></span>`;
  routes['/ferramentas'] = async () => {
@@ -101,7 +117,7 @@
     <p>Tarefas independentes, sem precisar de uma demanda. Você escolhe o arquivo ou o projeto no próximo passo.</p>
     <input type="search" class="rm-catalog-search" id="rm-catalog-search" placeholder="Buscar ferramenta" aria-label="Buscar ferramenta"></header>
    <div class="rm-catalog-groups">${toolGroups.map((g, i) => `
-    <section class="rm-catalog-group" aria-labelledby="rm-catalog-group-${i}">
+    <section class="rm-catalog-group" data-tone="${g.tone}" aria-labelledby="rm-catalog-group-${i}">
      <h2 id="rm-catalog-group-${i}">${esc(g.name)}</h2>
      <ul>${(g.links || []).map(([href, title, summary, icon]) => `<li><a class="rm-catalog-tool" href="${href}">
        ${toolIcon(icon)}<span class="rm-catalog-copy"><strong>${esc(title)}</strong><span>${esc(summary)}</span></span>
@@ -137,7 +153,7 @@
    const needsProject = t.reaproveita && step;
    const unavailable = t.disponivel === false;
    const direct = t.id === 'transcricao' ? ['Transcrever um arquivo', deep('', 1, t.id)]
-    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : 'Escolher arquivo', '#/ferramenta/' + t.id]
+    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : t.id === 'heygen' ? 'Abrir Avatar HeyGen' : t.id === 'lote-vozes' ? 'Abrir gerador' : 'Escolher arquivo', '#/ferramenta/' + t.id]
     : null;
    const projectControl = needsProject ? d.projetos.length ? `
     <label class="f" for="rm-tool-project">${isTreatment ? 'Ou use os áudios de um projeto' : 'Escolher projeto'}
@@ -171,6 +187,7 @@
 
  const optionsForm = R.treatForm, readOptions = R.readTreat;
  window.RMTreatmentForm = {html: optionsForm, read: readOptions};
+ window.RMToolUpload = (endpoint, file, session, onProgress) => upload(endpoint, file, session, onProgress);
 
  async function upload(endpoint, file, session, onProgress) {
   return new Promise((resolve, reject) => {

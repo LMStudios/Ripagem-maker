@@ -4,10 +4,12 @@ import time
 import re
 from pathlib import Path
 
-from . import formas as FORMS, ml_core as M, ofertas as O, trocas as T
+from . import formas as FORMS, kits_otimizacao as KITS, ml_core as M, ofertas as O, trocas as T
 
 KIND = 'ripagem_automatica'
 RUNNING = {'na_fila', 'executando'}
+VISUAL_READS = {'deteccao_preparacao'}
+RECHECK_MENTIONS = None
 
 
 def path(out):
@@ -32,20 +34,42 @@ def validate(config, prices):
         if not inventory(root):
             raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
     demand = str(config.get('demanda', '')).strip()
+    from . import demanda_troca as DT
+    parsed = DT.parse(demand)
+    offers = parsed.get('ofertas') or {}
+    extra = {k: config.get(k) or offers.get(k) for k in ('preco_cheio', 'dias_por_frasco') if config.get(k) or offers.get(k)}
     if prices:
-        O.config({'demanda': demand})
-    form = FORMS.normalize(config.get('forma'))
+        from . import kits_otimizacao as K
+        if K.is_task(demand):
+            K.parse_task(demand)
+        else:
+            O.config({'demanda': demand, **extra})
+    requested = config.get('forma') or {}
+    # A demanda pode trazer a troca de forma; o que foi preenchido na tela tem prioridade.
+    if not requested.get('ativo') and (parsed.get('forma') or {}).get('ativo') and not prices:
+        requested = parsed['forma']
+    form = FORMS.normalize(requested)
     voices = config.get('vozes', {})
     if not isinstance(voices, dict) or len(voices) > 20 or any(
         not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', s) or not isinstance(v, str)
         or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', v) for s, v in voices.items()
     ):
         raise ValueError('Use um ID de voz válido por speaker, como A=id_da_voz.')
-    return {'pasta': '' if optional else str(Path(root).resolve()), 'demanda': demand, 'forma': form,
-            'vozes': voices, 'autoriza': True, 'renderizar_video': config.get('renderizar_video') is True}
+    from . import vozes as V
+    bad = next(((s, V.voice_id_problem(v)) for s, v in voices.items() if V.voice_id_problem(v)), None)
+    if bad:
+        raise ValueError(f'Speaker {bad[0]}: {bad[1]}. Cole o Voice ID copiado do serviço de voz.')
+    product_form = form['destino'] if form.get('ativo') else parsed.get('forma_produto')
+    return {**extra, **({'forma_produto': product_form} if product_form else {}), 'avisos_demanda': parsed['avisos'],
+            'pasta': '' if optional else str(Path(root).resolve()), 'demanda': demand, 'forma': form,
+            'vozes': voices, 'autoriza': True, 'fluxo_squad': config.get('fluxo_squad') is True, 'renderizar_video': config.get('renderizar_video') is True}
 
 
 def initialize(out, config, product):
+    if config.get('forma_produto'):
+        from . import forma_video as FVID
+        form = config.get('forma') or {}
+        FVID.choose(out, {'original': form.get('origem') if form.get('ativo') else config['forma_produto'], 'novo': config['forma_produto']})
     with T.LOCK:
         T.write(path(out), {'config': config, 'produto': product or '', 'estado': 'preparando',
                             'fase': 'textos', 'mensagem': 'Transcrição concluída.', 'textos': False})
@@ -70,12 +94,16 @@ def view(out):
     job = active(out)
     status = state['estado']
     message = state['mensagem']
-    if not job and status in ('preparando', 'executando'):
+    if job:
+        status = 'executando'
+    elif status in ('preparando', 'executando'):
         status, message = 'pausado', 'A execução foi interrompida. Retome a partir do último material salvo.'
     delivery = state.get('entrega')
     if delivery and not job:
         from .finalizacao import state as final_state
-        if not final_state(out)['entrega']['atual']:
+        # Sem legendas, a entrega vale enquanto o XML corresponder à montagem atual.
+        current = T.flow_state(out)['entrega_atual'] if not CAPTIONS else final_state(out)['entrega']['atual']
+        if not current:
             delivery = None
             message = 'A montagem ou os arquivos mudaram. Prepare uma nova entrega na etapa Entrega.'
     return {'ativo': True, 'estado': status, 'fase': state['fase'], 'mensagem': message,
@@ -94,7 +122,7 @@ def submit(out):
             return running
         if state['estado'] == 'concluido':
             raise ValueError('A execução automática já concluiu este projeto.')
-        if jobs_for(out):
+        if any(job.kind not in VISUAL_READS for job in jobs_for(out)):
             raise ValueError('Aguarde terminar a tarefa em execução neste projeto antes de retomar.')
         return M.submit(KIND, 'Ripagem automática', run, 'render', dedupe_key=str(out), out=str(out))
 
@@ -113,7 +141,7 @@ def pause(out):
 
 def resume_on_edit(out, action):
     state = load(out)
-    if state.get('estado') != 'pausado' or state.get('pausa_manual') or jobs_for(out):
+    if state.get('estado') != 'pausado' or state.get('pausa_manual') or any(job.kind not in VISUAL_READS for job in jobs_for(out)):
         return
     triggers = {
         'textos': {'salvar', 'speaker-confirmar', 'forma', 'ofertas-adaptar', 'plano'},
@@ -136,23 +164,51 @@ def resume_on_edit(out, action):
 
 def candidates(plan):
     return [row for row in plan['itens']
-            if (not row.get('mencao_descartada') or row.get('novo_sem_sugestoes')) and (row['novo'].strip() != row['original'].strip() or row.get('forma_pendente'))]
+            if not row.get('falha_voz_aceita') and not row.get('sobreposicao_resolvida') and not row.get('oferta_original_mantida')
+            and (not row.get('mencao_descartada') or row.get('novo_sem_sugestoes')) and (row['novo'].strip() != row['original'].strip() or row.get('forma_pendente'))]
+
+
+def pending_voice_failures(out, plan, failures):
+    """Só mantém falhas de falas selecionadas que ainda precisam de áudio."""
+    return {row['id']: failures[row['id']] for row in plan['itens']
+            if row['id'] in failures and row.get('aprovado') and not row.get('falha_voz_aceita')
+            and not ready_audio(out, plan, row)}
+
+
+def ready_audio(out, plan, row):
+    audio = row.get('audio', {})
+    return (bool(audio.get('fit')) and (out / audio['fit']).is_file()
+            and audio.get('texto_hash') == T.digest([row['novo'], row['speaker']])
+            and audio.get('modo_duracao', 'fixo') == plan.get('modo_duracao', 'fixo'))
+
+
+def offer_row(plan, row):
+    return plan.get('somente_valores') or row.get('origem') in ('preco_kit', 'produto_e_preco')
 
 
 def prepare_offer_mentions(out, rows):
     from . import visuais as VIS
 
-    if any(len(row.get('ofertas_incluidas', [])) != 1 for row in rows):
+    def kit(row):
+        kits = row.get('ofertas_incluidas', [])
+        # Fala com mais de um kit (inclusive um kit inserido pela otimização): um único take mostraria
+        # a quantidade errada durante parte da fala, então os takes são associados no editor.
+        return kits[0] if len(kits) == 1 else None
+    if any(kit(row) is None for row in rows):
         raise ValueError('Uma fala reúne vários kits ou usa troca avulsa. Associe os takes aos kits em Takes para evitar mostrar uma quantidade errada.')
     if not T.load(out).get('somente_valores') and VIS.first_product_mention(out) is None:
         raise ValueError('Não encontrei a primeira menção do produto no vídeo. Confira a identificação em Falas e os intervalos em Takes.')
     state = VIS.load(out)
     state.update(mentions=[
         {'id': T.digest(['oferta', row['id']]), 'start': row['inicio_ms'], 'end': row['fim_ms'],
-         'kit': row['ofertas_incluidas'][0], 'selected': True, 'text': row['novo']}
+         'kit': kit(row), 'selected': True, 'text': row['novo']}
         for row in rows
     ], basis=VIS.basis(out))
     VIS.write(out, state)
+
+
+# Legendas desligadas na ripagem automática (mesma escolha do fluxo guiado). True volta ao comportamento anterior.
+CAPTIONS = False
 
 
 def verify_offer_audio(job, out):
@@ -200,47 +256,93 @@ def run(job, out):
             T.build(out, state['produto'])
         plan = T.load(out)
         if not state['textos']:
-            if prices:
-                saved = out / 'trocas' / 'ofertas.json'
-                if not saved.exists():
-                    O.apply(out, O.preview(out, config, VAL.RX_PRICE, VAL.price_key))
-            elif config['forma']['ativo'] and not plan.get('forma', {}).get('ativo'):
-                T.build(out, plan['produto'], plan.get('incluir_precos', False), config['forma'])
+            if (not prices and RECHECK_MENTIONS
+                    and not any(row.get('aprovado') or row.get('audio') or row.get('mencoes_revisar')
+                                or row.get('novo') != row.get('base_novo', row.get('novo')) for row in plan['itens'])):
+                plan = RECHECK_MENTIONS(out, plan)
+            if any(row.get('mencoes_revisar') and not row.get('aprovado') and not row.get('mencao_descartada')
+                   for row in candidates(plan)):
+                raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
+            if not prices and config['forma']['ativo'] and not plan.get('forma', {}).get('ativo'):
+                plan = T.build(out, plan['produto'], plan.get('incluir_precos', False), config['forma'])
+            if (prices or config.get('fluxo_squad') and config.get('demanda')) and not (out / 'trocas' / 'ofertas.json').exists():
+                if config.get('fluxo_squad') and KITS.is_task(config['demanda']):
+                    result = O.preview_task(out, config, insert_kits=not prices)
+                    O.apply(out, result, combined=not prices)
+                else:
+                    O.apply(out, O.preview(out, config, VAL.RX_PRICE, VAL.price_key, combined=not prices),
+                            combined=not prices)
             checkpoint('textos', 'Falas identificadas', textos=True)
         plan = T.load(out)
         selected = {row['id'] for row in candidates(plan)}
-        if not selected:
+        if not selected and not any(r.get('falha_voz_aceita') for r in plan['itens']):
             raise ValueError('Nenhuma fala para trocar foi encontrada. Confira o produto ou a oferta em Falas.')
         if any(row.get('mencoes_revisar') and not row.get('aprovado') and not row.get('mencao_descartada') for row in candidates(plan)):
             raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
+        if config.get('fluxo_squad') and any(row.get('forma_pendente') and not row.get('forma_confirmada')
+                                             for row in candidates(plan)):
+            raise ValueError('O modo de uso requer conferência antes de gerar as falas.')
+        if config.get('fluxo_squad') and any(offer_row(plan, row) and not row.get('aprovado') for row in candidates(plan)):
+            raise ValueError('A oferta requer conferência antes de gerar as falas.')
         changes = [{'id': row['id'], 'aprovado': row['id'] in selected} for row in plan['itens']
                    if bool(row.get('aprovado')) != (row['id'] in selected)]
         if changes:
             plan = T.save(out, changes)
         T.approved(plan)
+        from . import coerencia as CO
+        CO.require(out, plan)
         X.cached_pitch(out)
 
         phase('vozes', 'Verificando vozes e gerando os áudios que faltam')
+        retry = state.pop('repetir_fala', None)
+        state['falhas_voz'] = pending_voice_failures(out, plan, state.get('falhas_voz') or {})
+        failure_message = 'Não foi possível gerar esta fala. Regere o trecho ou importe uma gravação.'
+        if state['falhas_voz'] and retry not in state['falhas_voz']:
+            raise ValueError(failure_message)
         speech = W.state(out)
-        if speech['estado'] == 'pronto_para_gerar':
+        if selected and speech['estado'] == 'pronto_para_gerar':
             prefs = X.preferences(out)
             provider = prefs.get('provider', 'elevenlabs')
             model = prefs.get('model') or ('speech-2.8-hd' if provider == 'minimax' else 'eleven_multilingual_v2')
             options = {'provider': provider, 'model': model, 'autofit': True,
                        'somente_pendentes': True, 'autoriza_envio': True}
+            if retry in state['falhas_voz']:
+                options['row_ids'] = [retry]
             rows = V.selected_rows(T.load(out), options, out)
             mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items() if voice.strip()}
             missing = sorted({r['speaker'] for r in rows if not mapping.get(r['speaker'], '').strip()})
-            if missing:
+            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and V.voice_id_problem(mapping.get(sp))}
+            if missing or invalid:
                 T.sample_job(job, out)
-                raise ValueError('Defina a voz para speaker ' + ', '.join(missing) +
-                                 ' em Gerar falas por speaker. As amostras locais estão disponíveis.')
+                why = ''.join(f' O speaker {sp}: {reason}.' for sp, reason in invalid.items())
+                raise ValueError('Defina a voz para speaker ' + ', '.join(sorted([*missing, *invalid])) +
+                                 ' em Gerar falas por speaker. As amostras locais estão disponíveis.' + why +
+                                 (' Copie o Voice ID da voz no serviço de voz (no ElevenLabs, em My Voices, 20 caracteres).' if invalid else ''))
             options['voices'] = mapping
             key = V.validate(out, options)
+            T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
-            error = next((r['erro'] for r in result['resultados'] if 'erro' in r), None)
-            if error:
-                raise ValueError(error)
+            # Voz inexistente na conta: repetir não adianta. Volta para a escolha da voz do speaker.
+            wrong = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and
+                            ('não existe na conta' in r.get('erro', '') or 'não encontrou a voz' in r.get('erro', ''))})
+            if wrong:
+                raise ValueError('Defina a voz para speaker ' + ', '.join(wrong) +
+                                 ' em Gerar falas por speaker. O serviço de voz não encontrou o Voice ID salvo. '
+                                 'Copie o ID em My Voices e cole aqui.')
+            if config.get('fluxo_squad'):
+                failures = dict(state.get('falhas_voz') or {})
+                for row in result['resultados']:
+                    if row.get('erro'):
+                        failures[row['id']] = row['erro']
+                    else:
+                        failures.pop(row['id'], None)
+                state['falhas_voz'] = pending_voice_failures(out, T.load(out), failures)
+                if state['falhas_voz']:
+                    raise ValueError(failure_message)
+            else:
+                error = next((r['erro'] for r in result['resultados'] if 'erro' in r), None)
+                if error:
+                    raise ValueError(error)
         if job.cancel:
             raise M.Cancelled()
         with T.LOCK:
@@ -260,6 +362,8 @@ def run(job, out):
         phase('takes', 'Procurando o produto antigo e preparando os takes')
         visual = DV.view(out)
         if not prices and visual.get('automatico') and visual.get('tem_video'):
+            if visual.get('nome_confirmado') is False:
+                raise ValueError('Confirme o nome do produto original em Falas antes da busca visual.')
             # Busca visual aberta pelo estúdio: espera terminar em vez de pausar a esteira.
             waited = 0
             while visual.get('tarefa') and waited < 3600:
@@ -272,6 +376,12 @@ def run(job, out):
             if visual.get('tarefa'):
                 raise ValueError('A busca visual está em andamento. Retome quando ela terminar.')
             if not visual.get('analise') or visual.get('desatualizado'):
+                DV.yield_early(out)
+                while jobs_for(out, 'deteccao_preparacao'):
+                    if job.cancel:
+                        raise M.Cancelled()
+                    job.step = 'Reaproveitando a leitura visual já iniciada'
+                    time.sleep(.25)
                 DV.analyze_job(job, out)
                 visual = DV.view(out)
             # Takes sem gargalo: toda aparição provável do produto antigo é coberta. Cobrir a mais só põe um take;
@@ -287,6 +397,13 @@ def run(job, out):
                             item['aprovacao_automatica'] = True
                     DV.write(out, detection)
         visual_plan = VIS.load(out)
+        if prices and config.get('fluxo_squad') and not visual_plan.get('root') and not config['pasta']:
+            # A otimização da task altera a locução dos preços e preserva a imagem existente por padrão.
+            visual_plan['sem_takes'] = True
+            VIS.write(out, visual_plan)
+        if config.get('fluxo_squad') and not visual_plan.get('nomes_livres'):
+            visual_plan['nomes_livres'] = True
+            VIS.write(out, visual_plan)
         if not visual_plan.get('sem_takes'):
             if not (visual_plan.get('root') or config['pasta']):
                 raise ValueError('Escolha a pasta dos takes deste produto para montar as sobreposições.')
@@ -294,6 +411,18 @@ def run(job, out):
                 prepare_offer_mentions(out, T.approved(T.load(out)))
             VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6))
 
+        if not CAPTIONS:
+            # Legendas desativadas: a automática entrega só o XML, como o botão "Gerar XML para o Premiere".
+            phase('entrega', 'Conferindo e exportando o XML para o Premiere')
+            plan = T.load(out)
+            if plan.get('trilha', {}).get('modo', 'nao_definida') == 'nao_definida':
+                E.soundtrack(out, {'modo': 'original'})
+            if prices:
+                verify_offer_audio(job, out)
+            result = T.fast_delivery_job(job, out, True)
+            result['autorizacao'] = 'Lote autorizado pela ripagem automática, sem prévia e sem legenda'
+            checkpoint('entrega', 'Entrega automática pronta · XML para o Premiere.', 'concluido', entrega=result)
+            return result
         phase('legendas', 'Gerando legendas e conferindo o áudio da montagem')
         plan = T.load(out)
         if plan.get('trilha', {}).get('modo', 'nao_definida') == 'nao_definida':

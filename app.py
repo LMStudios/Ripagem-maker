@@ -13,6 +13,7 @@ Uso:  python3 app.py        (abre http://localhost:8765 no navegador)
 Requisitos: python3 + requests + ffmpeg/ffprobe no PATH.
 A chave fica em .env ao lado deste arquivo:  ASSEMBLYAI_API_KEY=...
 """
+import html
 import json
 import math
 import os
@@ -39,7 +40,19 @@ for _stream in (sys.stdout,sys.stderr):
     if _stream is not None and hasattr(_stream,'reconfigure'):
         _stream.reconfigure(encoding='utf-8',errors='backslashreplace')
 os.environ['PYTHONIOENCODING']='utf-8'
+# Windows: FFmpeg, ffprobe e outros programas de linha de comando nunca abrem uma janela de terminal.
+# Algumas chamadas já pediam isso uma a uma; esta regra vale para todas, inclusive as de bibliotecas.
+if os.name=='nt' and not getattr(subprocess.Popen,'_ripagem_hidden',False):
+    _popen_init=subprocess.Popen.__init__
+    def _hidden_popen(self,*args,**kwargs):
+        if not kwargs.get('creationflags'):
+            kwargs['creationflags']=subprocess.CREATE_NO_WINDOW
+        _popen_init(self,*args,**kwargs)
+    subprocess.Popen.__init__=_hidden_popen
+    subprocess.Popen._ripagem_hidden=True
 from plataforma import diagnostico as _DIAG
+from plataforma import sem_janela
+sem_janela.install()
 _DIAG.protect_streams()
 
 import requests
@@ -82,8 +95,32 @@ def slug(text, n=40):
     return t[:n].rstrip("_") or "fala"
 
 
+_TIMELINE = {}  # jid -> [(passo, instante)] para o relatório de uso
+
+
 def set_state(jid, **kw):
+    if 'step' in kw:
+        from plataforma.telemetria import step_label
+        label = step_label(kw['step'])
+        timeline = _TIMELINE.setdefault(jid, [])
+        if label and (not timeline or timeline[-1][0] != label):
+            timeline.append((label, time.time()))
     JOBS[jid].update(kw)
+
+
+def _record_transcription(jid, status, started, out=None, audio_s=None, provider=None, error=None):
+    try:
+        from plataforma import telemetria
+        steps = _TIMELINE.pop(jid, [])
+        end = time.time()
+        timeline = [{'passo': label, 'segundos': round((steps[i + 1][1] if i + 1 < len(steps) else end) - at, 2)}
+                    for i, (label, at) in enumerate(steps)]
+        telemetria.record('tarefa', {'tipo_tarefa': 'transcricao', 'titulo': 'Transcrição e separação de falas', 'estado': status,
+                                     'espera_s': 0, 'duracao_s': round(time.monotonic() - started, 2), 'passos': timeline[-40:],
+                                     'audio_s': round(audio_s) if audio_s else None, 'servico': provider,
+                                     'erro': telemetria.error_category(error) if error else None}, out=out, stage='transcricao')
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ---------------------------------------------------------------- detecção do produto
@@ -114,98 +151,28 @@ new york america english spanish dr doctor mr mrs ms ok yes no the harvard stanf
 
 
 def detect_product(d):
-    """Acha o nome do produto: termo capitalizado no meio de frase (ou 2 termos seguidos) que mais se repete,
-    somando as variações que o reconhecimento errou. Devolve {product, aliases, alternativas}."""
-    from plataforma.mencoes import contextual_names, transcript_words, is_common_speech_word
+    """Acha o nome do produto pelo contexto de produto na fala, igual no Mac e no Windows
+    (ver plataforma/produto_detectado.py). Devolve {product, aliases, alternativas, confirmar}."""
+    from plataforma.mencoes import transcript_words
+    from plataforma import produto_detectado as PD
     raw_words = transcript_words(d)
-    words = [w["text"] for w in raw_words]
-    if not words:
+    if not raw_words:
         return None
-    clean = lambda t: re.sub(r"^[^\w]+|[^\w]+$", "", t)
-    cand = {}  # texto -> contagem (só ocorrências capitalizadas no meio da frase)
-    def ok_single(t):
-        l = t.lower()
-        return len(t) >= 4 and t[0].isupper() and l not in STOP_CAPS and l not in DICT and not is_common_speech_word(t)
-    for i, raw in enumerate(words):
-        t = clean(raw)
-        if not t or i == 0 or re.search(r"[.?!]$", words[i - 1]) or not t[0].isupper():
-            continue
-        if i and clean(words[i - 1]).lower() in ("dr", "doctor", "mr", "mrs", "ms"):
-            continue
-        two = None
-        if i + 1 < len(words):
-            t2 = clean(words[i + 1])
-            if t2 and t2[0].isupper() and not re.search(r"[.,;?!]$", raw) and t.lower() not in STOP_CAPS and t2.lower() not in STOP_CAPS and not is_common_speech_word(t) and not is_common_speech_word(t2):
-                two = f"{t} {t2}"
-        if two:
-            cand[two] = cand.get(two, 0) + 1
-        if ok_single(t):
-            cand[t] = cand.get(t, 0) + 1
-    # agrupa variações parecidas e soma as ocorrências (em qualquer posição da frase)
-    all_norm = [norm(clean(w)) for w in words]
-    # um termo solto que faz parte de um nome composto forte ("Cardio" de "Cardio Flush") sai da disputa
-    for name in [k for k in cand if " " not in k]:
-        for k2, c2 in cand.items():
-            if " " in k2 and name in k2.split() and c2 >= 0.6 * cand[name]:
-                cand.pop(name, None); break
-    groups = []
-    for name, c in sorted(cand.items(), key=lambda kv: -kv[1]):
-        if c < 2:
-            continue
-        n = norm(name)
-        for g in groups:
-            if SequenceMatcher(None, n, norm(g["name"])).ratio() >= 0.78:
-                g["variants"][name] = c; break
-        else:
-            groups.append({"name": name, "variants": {name: c}})
-    def vocative(name):
-        """True se o termo aparece quase sempre como chamamento: ", Phil." """
-        n = norm(name); hits = voc = 0
-        for i, w in enumerate(all_norm):
-            if w == n and " " not in name:
-                hits += 1
-                prev = words[i - 1] if i else ""
-                nxt = words[i] if True else ""
-                if prev.endswith(",") and re.search(r"[.?!,]$", words[i]):
-                    voc += 1
-        return hits >= 3 and voc / hits >= 0.5
-    out = []
-    totals = {size: Counter(''.join(all_norm[i:i+size]) for i in range(len(all_norm)-size+1)) for size in (1, 2)}
-    for g in groups:
-        if any(vocative(v) or (" " not in v and v.lower() in NAMES and not re.search(r"[a-z][A-Z]", v)) for v in g["variants"]):
-            continue
-        total = 0
-        for v in g["variants"]:
-            nv = norm(v); size = 2 if " " in v else 1
-            for token, count in totals[size].items():
-                if token == nv:
-                    total += count
-                elif 2 * min(len(token),len(nv)) >= .8 * (len(token)+len(nv)):
-                    sim = SequenceMatcher(None, token, nv)
-                    if sim.quick_ratio() >= .8 and sim.ratio() >= .8:
-                        total += count
-        best = max(g["variants"], key=lambda v: g["variants"][v])
-        if re.search(r"[a-z][A-Z]", best) or " " in best:
-            total = int(total * 1.5)
-        out.append({"name": best, "total": total, "aliases": [v for v in g["variants"] if v != best]})
-    out.sort(key=lambda g: (-g["total"], -len(g["name"])))
-    out = [g for g in out if g["total"] >= 3]
-    contextual = contextual_names(sentences(raw_words))
-    if contextual:
-        # Agrupa a mesma marca grafada com capitalização ou espaços diferentes.
-        for name, count in contextual:
-            existing = next((g for g in out if norm(g["name"]) == norm(name)), None)
-            if existing:
-                existing["contexto"] = count
-            else:
-                out.append({"name": name.title(), "total": count, "aliases": [], "contexto": count, "somente_contexto": True})
-        out.sort(key=lambda g: (-min(g.get("contexto",0),3), -g["total"], -len(g["name"])))
-    if not out:
+    ranked = PD.rank(raw_words)
+    if not ranked:
         return None
-    top = out[0]
-    return {"product": top["name"], "aliases": "", "mencoes": top["total"],
-            "confirmar": top.get("somente_contexto",False),
-            "alternativas": [{"nome": g["name"], "mencoes": g["total"]} for g in out[1:5]]}
+    top = ranked[0]
+    keys = set(top['chaves'])
+    examples = []
+    for phrase in sentences(raw_words):
+        text = ' '.join(w['text'] for w in phrase)
+        if any(k in norm(text).replace(' ', '') for k in keys):
+            examples.append({'inicio_ms': phrase[0]['start'], 'texto': text})
+            if len(examples) == 3:
+                break
+    return {"exemplos": examples, "product": top["nome"], "aliases": ", ".join(top["grafias"]), "mencoes": top["mencoes"],
+            "confirmar": PD.needs_confirmation(ranked),
+            "alternativas": [{"nome": g["nome"], "mencoes": g["mencoes"]} for g in ranked[1:5]]}
 
 
 # ---------------------------------------------------------------- frases com o produto
@@ -258,15 +225,44 @@ def find_phrases(d, product, aliases="", novo=""):
     res = []
     params = dict(field="text", time="start", end="end", max_pause=850)
     protect_new = novo and MC.compact(novo) not in {MC.compact(n) for n in names}
-    for sw in sentences(MC.transcript_words(d)):
+    words = MC.transcript_words(d)
+    from plataforma.produto_detectado import review_variants
+    review_names = review_variants(words, names)
+    groups = sentences(words)
+    # Nome dito em partes (“Gluco. Trust. Pro.”) une as frases que ele atravessa.
+    bridges = MC.bridged_spans(words, names, **params)
+    if bridges:
+        index = {id(w): g for g, group in enumerate(groups) for w in group}
+        merged = []
+        spans_by_group = {}
+        for i, size, _ in bridges:
+            a, b = index[id(words[i])], index[id(words[i + size - 1])]
+            spans_by_group[a] = max(spans_by_group.get(a, a), b)
+        g = 0
+        while g < len(groups):
+            last = spans_by_group.get(g, g)
+            k = g
+            while k < last:
+                k += 1
+                last = max(last, spans_by_group.get(k, k))
+            merged.append([w for group in groups[g:last + 1] for w in group])
+            g = last + 1
+        groups = merged
+    for sw in groups:
         picks = MC.timed_spans(sw, names, **params)
+        if review_names:
+            occupied = {j for i, size, _ in picks for j in range(i, i + size)}
+            recovered = MC.timed_spans(sw, review_names, approximate=False, **params)
+            picks = sorted(picks + [(i, size, .78) for i, size, _ in recovered
+                                    if not occupied.intersection(range(i, i + size))])
         if protect_new:
             protected = {j for i, size, _ in MC.timed_spans(sw, [novo], approximate=False, **params)
                          for j in range(i,i+size)}
             picks = [(i,size,score) for i,size,score in picks if not protected.intersection(range(i,i+size))]
         if not picks:
             continue
-        item = {"n": len(res) + 1, "speaker": sw[0].get("speaker") or "A", "start": sw[0]["start"],
+        voices = Counter(w.get("speaker") for w in sw if w.get("speaker"))
+        item = {"n": len(res) + 1, "speaker": (voices.most_common(1)[0][0] if voices else None) or "A", "start": sw[0]["start"],
                 "end": sw[-1]["end"], "text": " ".join(w["text"] for w in sw), "mencoes": len(picks), "primeira_mencao_ms": sw[picks[0][0]]["start"]}
         variants = [" ".join(w["text"] for w in sw[i:i + size]) for i, size, score in picks if score < 1]
         if variants:
@@ -403,23 +399,28 @@ def _qty_val(t):
     return int(t) if t.isdigit() else NUMW.get(t.lower())
 
 
-def detect_prices(d):
+def detect_prices(d, start=None):
     """Valores e quantidades de kit citados na fala, com o contexto de cada um."""
+    from plataforma import otimizacao as OT
     vals, qtys, kits, frs = {}, {}, [], []
-    for sw in sentences(d.get("words") or []):
+    for sw in sentences(OT.price_words(d, start)):
         text = " ".join(w["text"] for w in sw)
         pm, qm = list(RX_PRICE.finditer(text)), list(RX_QTY.finditer(text))
-        if not pm and not qm:
+        if not pm and (start is not None or not qm):
             continue
         kit_ctx = bool(qm) or bool(KIT_CTX.search(text))
         for m in pm:
             k = _price_key(m)
-            v = vals.setdefault(k, {"valor": k, "vezes": 0, "kit": False, "por_unidade": False, "exemplo": text[:160]})
+            symbol = currency(m)
+            key = symbol+k if start is not None else k
+            v = vals.setdefault(key, {"valor": k, "vezes": 0, "kit": False, "por_unidade": False, "exemplo": text[:160]})
+            if start is not None:
+                v.update(chave=key, moeda=symbol)
             v["vezes"] += 1
             v["kit"] = v["kit"] or kit_ctx
             if RX_UNIT.search(text[m.end():m.end() + 22]):
                 v["por_unidade"] = True
-        for m in qm:
+        for m in qm if start is None else ():
             q = _qty_val(m.group("n"))
             if q is None:
                 continue
@@ -441,7 +442,8 @@ def detect_prices(d):
         if key not in seen:
             seen.add(key); uniq.append(k)
     return {"valores": sorted(vals.values(), key=lambda v: (not v["kit"], -v["vezes"])),
-            "quantidades": sorted(qtys.values(), key=lambda q: (q["tipo"] == "meses", q["tipo"], q["qtd"])), "kits": uniq, "frases_com_valor": len(frs)}
+            "quantidades": sorted(qtys.values(), key=lambda q: (q["tipo"] == "meses", q["tipo"], q["qtd"])), "kits": uniq,
+            "frases_com_valor": len(frs), "inicio_precos_ms": start}
 
 
 def _fmt_new_price(orig, new):
@@ -453,12 +455,15 @@ def _fmt_new_price(orig, new):
     return f"{new} {orig.group('word') or orig.group('spoken_currency')}"
 
 
+KITS_TASK_LINE = re.compile(r'^\s*(?:valores\s*:)?\s*\d{1,2}\s*/', re.I)
+
+
 def swap_prices(text, mapa_p, mapa_q):
     changed = []
 
     def rp(m):
         k = _price_key(m)
-        value = str(mapa_p.get(k) or "").strip()
+        value = str(mapa_p.get(currency(m)+k, mapa_p.get(k)) or "").strip()
         if not value:
             return m.group(0)
         new, symbol = input_amount(value)
@@ -505,8 +510,11 @@ def swap_prices(text, mapa_p, mapa_q):
 def write_prices(out, d, mapa_p, mapa_q, do_cut, pad_ms=120, ignorar=()):
     from plataforma import otimizacao as OT
     only_values=OT.active(out)
+    start=OT.price_start(out)
+    if start is not None and mapa_q:
+        raise ValueError('Nesta otimização você pode alterar apenas os preços da segunda metade.')
     res, ign, prev_ch = [], {int(x) for x in ignorar or []}, False
-    for sw in sentences(d.get("words") or []):
+    for sw in sentences(OT.price_words(d,start)):
         text = " ".join(w["text"] for w in sw)
         new, ch, rev = swap_prices(text, mapa_p, mapa_q)
         # número solto só vira alerta em frase de oferta ou logo depois de uma frase que teve troca de kit
@@ -521,7 +529,8 @@ def write_prices(out, d, mapa_p, mapa_q, do_cut, pad_ms=120, ignorar=()):
                         "revisar": [f"“{r}” pode ser quantidade de kit — confira" for r in rev]})
     n = len(res)
     nrev = sum(1 for r in res if r["revisar"])
-    resumo = (f"[TROCA DE PREÇOS E KITS]\n\nQuantas frases: {n}\n\nTempo estimado: {math.ceil(n / 15) + 1 if n else 0} horas"
+    heading = '[PREÇOS DA SEGUNDA METADE]' if start is not None else '[TROCA DE PREÇOS E KITS]'
+    resumo = (f"{heading}\n\nQuantas frases: {n}\n\nTempo estimado: {math.ceil(n / 15) + 1 if n else 0} horas"
               + (f"\n\nPara revisar à mão: {nrev}" if nrev else ""))
     (out / "precos_TROCA.txt").write_text(resumo + "\n\n" + "\n".join(f"{r['n']}. {r['text']}" for r in res) + "\n")
     (out / "precos_TROCA_NOVO.txt").write_text("\n".join(f"{r['n']}. [Speaker {r['speaker']}] {r['novo']}" for r in res) + "\n")
@@ -535,12 +544,16 @@ def write_prices(out, d, mapa_p, mapa_q, do_cut, pad_ms=120, ignorar=()):
             folder.mkdir()
             for r in res:
                 name = f"{r['n']:03d}_speaker{r['speaker']}_{ts_short(r['start'])}.mp3"
-                cut_wav_then_mp3(src, r["start"], r["end"], folder / name, pad_ms)
+                padding = pad_ms if start is None else min(pad_ms, r['start']-start)
+                cut_wav_then_mp3(src, r["start"], r["end"], folder / name, padding)
                 r["file"] = f"FRASES_PRECOS/{name}"
         else:
             aviso = "Esta transcrição é antiga e não guardou o áudio original — transcreva de novo para cortar as frases."
-    (out / "precos_TROCA.json").write_text(json.dumps({"mapa_precos": mapa_p, "mapa_qtd": mapa_q, "resumo": resumo,
-                                                      "frases": res}, ensure_ascii=False, indent=2))
+    from plataforma.diagnostico import atomic_text
+    payload = {"mapa_precos": mapa_p, "mapa_qtd": mapa_q, "resumo": resumo, "frases": res}
+    if start is not None:
+        payload.update(inicio_precos_ms=start, ignorar=sorted(ign))
+    atomic_text(out / "precos_TROCA.json", json.dumps(payload, ensure_ascii=False, indent=2))
     return res, resumo, aviso
 
 
@@ -741,10 +754,57 @@ var FPS_TC = __FPS__;      // frame rate usado só para montar o timecode do cor
 
 
 # ---------------------------------------------------------------- pipeline
-def transcribe(jid, src, lang, speakers, keyterms=()):
+TRANSCRIPTION_MAX_WAIT_S = 3 * 3600
+
+
+def resume_transcript(h, resume_key):
+    """Devolve o ID de uma transcrição já enviada com o mesmo áudio e opções, se ainda servir."""
+    from plataforma import transcricoes_pendentes as PEND
+    tid = PEND.get(resume_key)
+    if not tid:
+        return None
+    try:
+        r = requests.get(f"{API}/transcript/{tid}", headers=h, timeout=60)
+        if r.status_code == 200 and r.json().get("status") in ("queued", "processing", "completed"):
+            return tid
+    except (requests.RequestException, ValueError):
+        # Sem rede agora: tenta de novo na consulta normal, sem perder o ID guardado.
+        return tid
+    PEND.forget(resume_key)
+    return None
+
+
+def transcribe(jid, src, lang, speakers, keyterms=(), resume_key=None):
+    from plataforma import transcricoes_pendentes as PEND
     key = api_key()
     h = {"authorization": key}
 
+    tid = resume_transcript(h, resume_key)
+    if tid:
+        set_state(jid, step="Retomando a transcrição já enviada ao AssemblyAI…", pct=10)
+    else:
+        tid = start_transcript(jid, h, src, lang, speakers, keyterms)
+        PEND.remember(resume_key, tid)
+
+    t0 = time.time()
+    while True:
+        r = requests.get(f"{API}/transcript/{tid}", headers=h, timeout=60)
+        r.raise_for_status()
+        d = r.json()
+        if d["status"] == "completed":
+            return d
+        if d["status"] == "error":
+            PEND.forget(resume_key)
+            raise RuntimeError(f"AssemblyAI: {d.get('error')}")
+        el = int(time.time() - t0)
+        if el > TRANSCRIPTION_MAX_WAIT_S:
+            raise RuntimeError("O AssemblyAI não terminou a transcrição em 3 horas. Envie o mesmo arquivo de novo para retomar sem pagar outra transcrição.")
+        set_state(jid, step=f"Transcrevendo e separando speakers… ({el}s)",
+                  pct=min(10 + el // 3, 60))
+        time.sleep(3)
+
+
+def start_transcript(jid, h, src, lang, speakers, keyterms=()):
     set_state(jid, step="Enviando arquivo para o AssemblyAI…", pct=5)
     with open(src, "rb") as f:
         r = requests.post(f"{API}/upload", headers=h, data=f, timeout=600)
@@ -767,21 +827,7 @@ def transcribe(jid, src, lang, speakers, keyterms=()):
     r = requests.post(f"{API}/transcript", headers={**h, "content-type": "application/json"},
                       json=payload, timeout=60)
     r.raise_for_status()
-    tid = r.json()["id"]
-
-    t0 = time.time()
-    while True:
-        r = requests.get(f"{API}/transcript/{tid}", headers=h, timeout=60)
-        r.raise_for_status()
-        d = r.json()
-        if d["status"] == "completed":
-            return d
-        if d["status"] == "error":
-            raise RuntimeError(f"AssemblyAI: {d.get('error')}")
-        el = int(time.time() - t0)
-        set_state(jid, step=f"Transcrevendo e separando speakers… ({el}s)",
-                  pct=min(10 + el // 3, 60))
-        time.sleep(3)
+    return r.json()["id"]
 
 
 def build_srt(utts, max_chars=84, max_ms=6000):
@@ -852,42 +898,81 @@ def concat(files, dst):
     lst.unlink()
 
 
-def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=None, second_half=False, studio_started=None):
+def start_project_file(src, name, prod):
+    return start_transcription(src, name, "auto", prod)
+
+
+from plataforma import squad_fluxo as _SQUAD_FLUXO  # noqa: E402
+_SQUAD_FLUXO.PROJECT_STARTER, _SQUAD_FLUXO.UPLOADS = start_project_file, UPLOADS
+
+
+def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=None, second_half=False, studio_started=None, demo_raw=None):
     started_studio = studio_started or time.time()
+    started_wall = time.time()
     notification_start = time.monotonic()
     notification_status = 'erro'
+    visual_scan = None
+    optimize_prices = bool((prod or {}).get('precos_segunda_metade'))
+    second_half = second_half or optimize_prices
     try:
+        from plataforma import projetos as PROJ
+        original_product = (prod or {}).get('product', '')
+        new_product = (prod or {}).get('novo', '')
+        folder_hint = original_product or (prod or {}).get('projeto') or Path(orig_name).stem
+        out = STORAGE.current("fatiador") / PROJ.folder_name(folder_hint, new_product)
+        try:
+            out.mkdir(parents=True)
+        except FileExistsError:
+            out = out.with_name(out.name + '_' + uuid.uuid4().hex[:8])
+            out.mkdir(parents=True)
+        PROJ.create_meta(out, original_product, new_product)
+        if prod and prod.get("squad"):
+            from plataforma import squad as SQ
+            try:
+                SQ.link_project(out, prod["squad"])
+                if prod.get('squad_identidade'):
+                    _SQUAD_FLUXO.save_task(out, prod['squad_identidade'])
+            except (ValueError, OSError) as error:
+                print(f"Aviso: não foi possível ligar o projeto à task do Squad: {error}", flush=True)
+        video = out / f"_fonte{src.suffix}"
+        shutil.move(str(src), str(video))
+        if prod is not None and not prod.get('otimizacao') and prod.get('auto_visual', True):
+            from plataforma import deteccao_visual as DV
+            try:
+                visual_scan = DV.start_early(out)
+            except (OSError, ValueError):
+                # A busca visual completa ainda pode ser iniciada após a transcrição.
+                pass
         set_state(jid, step="Extraindo somente o áudio da segunda metade…" if second_half else "Extraindo somente o áudio do arquivo inteiro…", pct=3)
-        asr_src, selection = RECORTE.prepare(src, FFMPEG, PLATAFORMA.M.FFPROBE, second_half)
+        asr_src, selection = RECORTE.prepare(video, FFMPEG, PLATAFORMA.M.FFPROBE, second_half, target=src.with_suffix(".transcricao.mp3"))
         set_state(jid, recorte_transcricao=selection)
         from plataforma.mencoes import names as product_names
         hints = (prod or {})
         terms = [] if hints.get('otimizacao') else product_names(hints.get('product'), hints.get('aliases'))
         terms = list({t.casefold(): t for t in reversed(terms[:20]) if 3 <= len(t) <= 50}.values())
-        raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms) if terms else transcribe(jid, asr_src, lang, speakers)
+        if demo_raw is not None:
+            # Projeto de demonstração: a transcrição já vem pronta e nada é enviado ao serviço.
+            set_state(jid, step="Lendo a transcrição de demonstração…", pct=40)
+            raw = demo_raw
+        else:
+            resume_key = None
+            try:
+                from plataforma import transcricoes_pendentes as PEND
+                resume_key = PEND.fingerprint(src, {"lang": lang, "speakers": speakers, "segunda_metade": bool(second_half), "keyterms": terms})
+            except OSError:
+                pass
+            raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms, resume_key=resume_key) if terms else transcribe(jid, asr_src, lang, speakers, resume_key=resume_key)
         d = RECORTE.restore_times(raw, selection)
-        detectado = None
-        if prod is not None and not prod.get("otimizacao") and not prod.get("product"):
-            # Identifica o produto antes de criar a pasta: o projeto se chama [produto identificado] → [produto novo].
-            set_state(jid, step="Identificando o produto original…", pct=62)
-            detectado = detect_product(d)
-            ambiguous = detectado and any(
-                candidate['mencoes'] * 3 >= detectado['mencoes'] * 2 for candidate in detectado['alternativas']
-            )
-            if detectado and prod.get('automatico') and ambiguous:
-                detectado['confirmar'] = True
-            if detectado and not detectado.get('confirmar'):
-                prod = {**prod, "product": detectado["product"], "aliases": detectado["aliases"]}
-        from plataforma import projetos as PROJ
-        original_product, new_product = (prod or {}).get('product', ''), (prod or {}).get('novo', '')
-        out = STORAGE.current("fatiador") / PROJ.folder_name(original_product, new_product)
-        if out.exists():
-            out = out.with_name(out.name + '_' + uuid.uuid4().hex[:4])
-        out.mkdir(parents=True)
-        PROJ.create_meta(out, original_product, new_product)
+        if demo_raw is not None:
+            from plataforma import demonstracao as DEMO
+            set_state(jid, step="Preparando os takes de demonstração…", pct=63)
+            DEMO.mark(out, (prod or {}).get('demonstracao', 'sintetico'))
         if prod and prod.get("otimizacao"):
             from plataforma import otimizacao as OT
-            OT.prepare(out,prod["product"])
+            OT.prepare(out,prod["product"],start=selection['inicio_ms'] if optimize_prices else None)
+            title = next((line.strip() for line in str(prod.get("tarefa") or "").splitlines() if line.strip()), "")
+            PROJ.write_meta(out, tipo="otimizacao", nome=(title[:120] if title and not KITS_TASK_LINE.match(title)
+                                                         else f"{prod['product']} · Otimização"))
         if prod and 'nomenclatura' in prod:
             from plataforma import identidade_entrega as ID
             ID.save(out,prod['nomenclatura'])
@@ -905,13 +990,14 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         atomic_text(out / "legendas.srt", build_srt(utts))
 
         # decodifica uma vez para WAV: corte preciso e sem erro do encoder no fim do arquivo
-        set_state(jid, step="Preparando áudio para os cortes…", pct=66)
         wav = src.with_suffix(".work.wav")
-        subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(asr_src), "-vn", "-ac", "1", "-ar", "24000",
-                        "-c:a", "pcm_s16le", str(wav)], check=True)
+        if not optimize_prices:
+            set_state(jid, step="Preparando áudio para os cortes…", pct=66)
+            subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(asr_src), "-vn", "-ac", "1", "-ar", "24000",
+                            "-c:a", "pcm_s16le", str(wav)], check=True)
 
         speakers_found = sorted({u["speaker"] for u in utts})
-        pieces = [p for u in utts for p in split_utt(u, max_ms)]
+        pieces = [] if optimize_prices else [p for u in utts for p in split_utt(u, max_ms)]
         clips, total = [], len(pieces)
         per_spk = {s: [] for s in speakers_found}
         for i, u in enumerate(pieces, 1):
@@ -926,11 +1012,23 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
             clips.append({"n": i, "speaker": u["speaker"], "start": u["start"], "end": u["end"],
                           "text": u["text"], "file": f"SPEAKER_{u['speaker']}/{name}"})
 
-        frases, resumo_f = None, None
-        shutil.move(str(src), str(out / f"_fonte{src.suffix}"))
+        produto_confirmado = bool((prod or {}).get('product'))
+        frases, resumo_f, detectado = None, None, None
+        if prod is not None and not prod.get("otimizacao") and not prod.get("product"):
+            set_state(jid, step="Identificando o produto original…", pct=93)
+            detectado = detect_product(d)
+            if detectado and not detectado.get('confirmar'):
+                prod = {**prod, "product": detectado["product"], "aliases": detectado["aliases"]}
+                PROJ.write_meta(out, nome=PROJ.display_name(prod["product"], new_product), produto=prod["product"])
         if prod and prod.get("otimizacao"):
             frases=[]
-            resumo_f="Otimização de preços e kits: informe os valores novos na etapa Falas. Menções ao produto não foram buscadas."
+            resumo_f="Informe os novos preços em Falas." if optimize_prices else "Otimização de preços e kits: informe os valores novos na etapa Falas. Menções ao produto não foram buscadas."
+            if prod.get("tarefa"):
+                from plataforma import otimizacao as OT
+                set_state(jid, step="Adaptando os preços dos kits da task…", pct=94)
+                adapted = OT.adapt_task(out, prod["tarefa"])
+                resumo_f = ("Preços dos kits adaptados pela task. Confira o antes e depois e aprove."
+                            if adapted.get("adaptado") else "Não consegui adaptar a task automaticamente: " + adapted.get("erro_tarefa", ""))
         elif prod and prod.get("product"):
             set_state(jid, step="Achando as frases com o nome do produto…", pct=94)
             frases, resumo_f = write_phrases(
@@ -955,7 +1053,8 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         # Falhas da busca visual não podem converter uma transcrição concluída em erro.
         from plataforma import deteccao_visual as DV, trocas as TROCAS
         try:
-            DV.write(out, DV.load(out) | {'automatico': (prod or {}).get('auto_visual', True)})
+            DV.write(out, DV.load(out) | {'automatico': (prod or {}).get('auto_visual', True),
+                                         'nome_confirmado': produto_confirmado})
             if prod and not prod.get('otimizacao') and prod.get('product'):
                 if not TROCAS.plan_path(out).exists(): TROCAS.build(out, prod['product'])
                 if not prod.get('automatico'):DV.automatic(out, prod.get('auto_visual', True))
@@ -982,34 +1081,58 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         if (prod or {}).get('editor_profile'):
             try:
                 from plataforma import relatorio_ripagem
-                relatorio_ripagem.record_operation(out, jid, 'transcricao', notification_status, time.monotonic() - notification_start)
+                relatorio_ripagem.record_operation(out, jid, 'transcricao', notification_status, time.monotonic() - notification_start, inicio=started_wall)
             except OSError:
                 pass
     except Exception as e:  # noqa: BLE001
         set_state(jid, status="error", step=str(e), pct=100)
     finally:
+        if (prod or {}).get("squad"):
+            from plataforma import squad as SQ
+            SQ.preparation_ended(prod["squad"])
+        if notification_status == 'erro' and visual_scan:
+            PLATAFORMA.M.cancel_job(visual_scan.id)
         for f in (src, src.with_suffix(".work.wav"), src.with_suffix(".transcricao.mp3")):
             try:
                 f.unlink()
             except OSError:
                 pass
+        _record_transcription(jid, notification_status, notification_start, out=locals().get('out'),
+                              audio_s=(locals().get('d') or {}).get('audio_duration') if isinstance(locals().get('d'), dict) else None,
+                              provider='assemblyai',
+                              error=JOBS.get(jid, {}).get('step') if notification_status == 'erro' else None)
         if not (prod or {}).get('automatico') or notification_status == 'erro':
             from plataforma import notificacoes
             notificacoes.finished('Transcrição e separação de falas', notification_status, time.monotonic() - notification_start)
 
 
 def start_transcription(src, name, lang, prod, speakers='', pad=120, min_ms=300):
-    """Mesma transcrição do envio manual, chamada pela esteira de demandas com o arquivo já no computador."""
+    """Inicia a transcrição de um arquivo que já passou pela importação local."""
+    api_key()
     jid = uuid.uuid4().hex[:10]
     with STORAGE.LOCK:
         if STORAGE.MAINTENANCE:
             raise ValueError('Aguarde a limpeza terminar antes de transcrever.')
         JOBS[jid] = {"status": "running", "step": "Arquivo recebido", "pct": 2, "name": name}
-        threading.Thread(target=run_job, args=(jid, Path(src), name, lang, speakers, pad, min_ms, 0, prod, False, time.time()), daemon=True).start()
+        threading.Thread(target=run_job, args=(jid, Path(src), name, lang, speakers, pad, min_ms, 0, prod, False, prod.get("studio_started") or time.time()), daemon=True).start()
     return jid
 
 
+def recheck_automatic_mentions(out, plan):
+    raw = json.loads((out / 'transcricao_bruta.json').read_text())
+    product, aliases, destination = plan['produto'], plan.get('produto_aliases', ''), plan.get('produto_novo', '')
+    rows, _ = find_phrases(raw, product, aliases, destination)
+    if not any(row.get('mencoes_revisar') for row in rows):
+        return plan
+    write_phrases(out, raw, product, aliases, destination, False, 0)
+    from plataforma import trocas as T
+    return T.build(out, product, plan.get('incluir_precos', False))
+
+
+from plataforma import automatico as AUTOMATICO
+AUTOMATICO.RECHECK_MENTIONS = recheck_automatic_mentions
 from plataforma import esteira as ESTEIRA, esteira_api as ESTEIRA_API
+ESTEIRA.SEARCH_PRODUCT = write_phrases
 ESTEIRA.STARTER, ESTEIRA.TRANSCRIPTIONS, ESTEIRA.UPLOADS = start_transcription, JOBS, UPLOADS
 
 
@@ -1041,12 +1164,70 @@ class H(BaseHTTPRequestHandler):
         self.send(403, {"erro": "Acesso permitido somente pelo próprio Ripagem Maker neste computador."})
         return False
 
+    def telemetry_report(self, query):
+        """Relatório de uso em HTML. fonte=equipe (administrador, via Supabase) ou fonte=local."""
+        from urllib.parse import parse_qs
+        from datetime import timedelta, timezone as tz
+        from plataforma import telemetria, telemetria_relatorio as TR, equipe_auth
+        q = parse_qs(query)
+        try:
+            days = max(1, min(365, int(q.get('dias', ['30'])[0])))
+        except ValueError:
+            days = 30
+        source = q.get('fonte', ['equipe'])[0]
+        note = ''
+        try:
+            if source == 'equipe':
+                telemetria.schedule_sync()
+                since = (datetime.now(tz.utc) - timedelta(days=days)).isoformat(timespec='seconds')
+                data = equipe_auth.get_telemetry(since)
+                report = TR.aggregate(data['eventos'], data['nomes'], source='equipe')
+            else:
+                report = TR.aggregate(telemetria.local_events(days), source='local')
+        except equipe_auth.AuthError as error:
+            report = TR.aggregate(telemetria.local_events(days), source='local')
+            note = str(error)
+        page = TR.render(report)
+        if note:
+            page = page.replace('<main>', '<main><p style="padding:10px 14px;border:1px solid #f2a600;border-radius:8px">'
+                                'Mostrando só os dados deste computador: ' + html.escape(note) + '</p>', 1)
+        if q.get('formato', [''])[0] == 'json':
+            return self.send(200, report)
+        return self.send(200, page.encode('utf-8'), 'text/html; charset=utf-8')
+
     def do_GET(self):
+        H._guarded(self, lambda: H._do_GET(self))
+
+    def do_POST(self):
+        H._guarded(self, lambda: H._do_POST(self))
+
+    def _guarded(self, handler):
+        """Uma rota que quebra responde com uma mensagem, em vez de fechar a conexão sem resposta."""
+        try:
+            handler()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            bad_input = isinstance(e, (ValueError, AttributeError, TypeError, KeyError))
+            message = str(e) if isinstance(e, ValueError) and str(e) else (
+                "Pedido inválido para esta tela." if bad_input else "Erro inesperado no servidor local. Tente de novo.")
+            try:
+                self.send(400 if bad_input else 500, {"erro": message})
+            except Exception:
+                pass
+
+    def _do_GET(self):
         if not self.local_request():return
         p = urlparse(self.path)
         if EQUIPE_API.handle(self, 'GET', p.path):return
         if not EQUIPE_API.authorize(self, 'GET', p.path):return
         if ESTEIRA_API.handle(self, 'GET', p.path):return
+        from plataforma import squad_api as SQUAD_API
+        if SQUAD_API.handle(self, 'GET', p.path + ('?' + p.query if p.query else '')):return
+        if p.path == '/api/telemetria/relatorio':
+            return self.telemetry_report(p.query)
         from plataforma import ferramentas_api as FERR
         if FERR.handle(self, "GET", lambda: list(JOBS.values())):return
         if p.path == '/api/limpeza':
@@ -1070,7 +1251,19 @@ class H(BaseHTTPRequestHandler):
             from plataforma import credenciais
             return self.send(200,credenciais.status())
         if p.path == "/api/ajustes":
-            return self.send(200, STORAGE.status())
+            from plataforma import acelerador_ocr
+            return self.send(200, STORAGE.status() | {'acelerador_ocr': acelerador_ocr.status()})
+        if p.path == "/api/demonstracao":
+            from plataforma import demonstracao as DEMO
+            from urllib.parse import parse_qs
+            name = (parse_qs(p.query).get('pasta') or [''])[0]
+            current = DEMO.existing()
+            result = {'demonstracao': False, 'existente': current.name if current else ''}
+            if name:
+                out = STORAGE.job_folder(name)
+                if STORAGE.is_job(out):
+                    result |= DEMO.info(out)
+            return self.send(200, result)
         if p.path.startswith('/fatiador/visual-media/'):
             try:
                 from plataforma import visuais as VIS
@@ -1144,11 +1337,22 @@ class H(BaseHTTPRequestHandler):
             except OSError:return self.send(400,{'erro':'Não foi possível abrir. Copie o caminho: '+str(f)})
         self.send(404, {"erro": "rota inválida"})
 
-    def do_POST(self):
+    def _do_POST(self):
         if not self.local_request():return
         p = urlparse(self.path)
         if EQUIPE_API.handle(self, 'POST', p.path):return
         if not EQUIPE_API.authorize(self, 'POST', p.path):return
+        from plataforma import squad_api as SQUAD_API
+        if SQUAD_API.handle(self, 'POST', p.path):return
+        if p.path == '/api/telemetria':
+            try:
+                size = int(self.headers.get('Content-Length', 0))
+                if not 0 < size <= 512_000:
+                    raise ValueError('Lote de eventos inválido.')
+                from plataforma import telemetria
+                return self.send(200, telemetria.from_browser(json.loads(self.rfile.read(size))))
+            except (ValueError, UnicodeError) as e:
+                return self.send(400, {'erro': str(e)})
         from plataforma import atualizacoes, notificacoes
         if p.path in notificacoes.SYNC_TASKS:
             self._task_notice = (notificacoes.SYNC_TASKS[p.path], time.monotonic())
@@ -1165,6 +1369,13 @@ class H(BaseHTTPRequestHandler):
                 return self.send(400, {'erro': str(error)})
         if p.path in ('/api/atualizar', '/api/atualizacoes/instalar'):
             from plataforma import equipe_auth, limpeza
+            def update_wait():
+                tasks = [j.title for j in list(PLATAFORMA.M.JOBS.values()) if j.status in ('na_fila', 'executando')]
+                tasks.extend('Transcrição' for j in list(JOBS.values()) if j.get('status') == 'running')
+                if STORAGE.MAINTENANCE:
+                    tasks.append('Manutenção do armazenamento')
+                return self.send(409, {'erro': 'Aguardando as tarefas terminarem.', 'aguardar': True,
+                                       'tarefas': list(dict.fromkeys(tasks))[:5]})
             try:
                 expected = None
                 size = int(self.headers.get('Content-Length', 0))
@@ -1175,7 +1386,7 @@ class H(BaseHTTPRequestHandler):
                     expected = body.get('versao') if isinstance(body, dict) else None
                     atualizacoes.number(expected)
                     if limpeza.active(legacy=JOBS.values()) or STORAGE.MAINTENANCE:
-                        return self.send(409, {'erro': 'Aguardando as tarefas terminarem.', 'aguardar': True})
+                        return update_wait()
                     data = atualizacoes.fetch_available(expected)
                 else:
                     if not 0 < size <= atualizacoes.MAX_BYTES:
@@ -1187,7 +1398,7 @@ class H(BaseHTTPRequestHandler):
                     if atualizacoes.PENDING:
                         return self.send(409, {'erro': 'Reabra o aplicativo para concluir a atualização.'})
                     if STORAGE.MAINTENANCE or limpeza.active(legacy=JOBS.values()):
-                        return self.send(409, {'erro': 'Aguardando as tarefas terminarem.', 'aguardar': True})
+                        return update_wait()
                     STORAGE.MAINTENANCE = True
                     try:
                         result = atualizacoes.apply(data, expected=expected)
@@ -1238,17 +1449,58 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200,credenciais.save(body.get('chave')))
             except (ValueError,RuntimeError,OSError):
                 return self.send(400,{'erro':'Não foi possível salvar. Cole somente a chave do AssemblyAI e confira a permissão de gravação da pasta do app.'})
+        if p.path == "/api/ajustes/voz":
+            try:
+                data=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0) or 0)) or b'{}')
+                return self.send(200,STORAGE.save_voice_defaults(data))
+            except (ValueError,OSError) as e:return self.send(400,{'erro':str(e)})
         if p.path == "/api/ajustes":
             try:
+                busy=lambda:any(j.status in ('na_fila','executando') for j in PLATAFORMA.M.JOBS.values()) or any(j.get('status')=='running' for j in JOBS.values())
+                data=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))) or b'{}')
+                if 'acelerador_ocr' in data:
+                    # A verificação lê quadros de teste por alguns segundos: roda fora da trava das pastas.
+                    from plataforma import acelerador_ocr
+                    if not isinstance(data['acelerador_ocr'], bool):raise ValueError('Escolha válida para a placa de vídeo.')
+                    if busy():return self.send(409,{'erro':'Aguarde as tarefas em andamento terminarem antes de mudar a leitura da imagem.'})
+                    return self.send(200, STORAGE.status() | {'acelerador_ocr': acelerador_ocr.enable(data['acelerador_ocr'])})
                 with STORAGE.LOCK:
-                    if any(j.status in ('na_fila','executando') for j in PLATAFORMA.M.JOBS.values()) or any(j.get('status')=='running' for j in JOBS.values()):
+                    if busy():
                         return self.send(409,{'erro':'Aguarde as tarefas em andamento terminarem antes de mudar a pasta.'})
-                    data=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))) or b'{}')
                     result=STORAGE.save_margin(data['margem_fala_ms']) if 'margem_fala_ms' in data else STORAGE.save_visual_margin(data['margem_visual_ms']) if 'margem_visual_ms' in data else STORAGE.save(data.get('pasta_principal',''))
                     PLATAFORMA.M.OUT_DIR=STORAGE.current('montagens');PLATAFORMA.M.VID_DIR=STORAGE.current('videos')
                     return self.send(200,result)
             except (ValueError,OSError) as e:return self.send(400,{'erro':str(e)})
         if ESTEIRA_API.handle(self, 'POST', p.path):return
+        if p.path == "/api/demonstracao":
+            from plataforma import demonstracao as DEMO
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)) or b"{}")
+            except ValueError:
+                body = {}
+            jid = uuid.uuid4().hex[:10]
+            prod = {'product': DEMO.PRODUTO, 'aliases': '', 'novo': DEMO.PRODUTO_NOVO, 'cut': True, 'auto_visual': True}
+
+            def prepare_demo():
+                try:
+                    set_state(jid, step="Criando a VSL de demonstração neste computador…", pct=5)
+                    upload, raw, kind, original = DEMO.prepare_upload()
+                except Exception as error:  # noqa: BLE001
+                    return set_state(jid, status="error", step="Não foi possível criar a demonstração: " + str(error), pct=100)
+                run_job(jid, upload, original, 'pt', '', 120, 300, 0, prod | {'demonstracao': kind}, False, time.time(), demo_raw=raw)
+
+            with STORAGE.LOCK:
+                if STORAGE.MAINTENANCE:
+                    return self.send(409, {'erro': 'Aguarde a limpeza terminar antes de abrir a demonstração.'})
+                current = DEMO.existing()
+                if current and not body.get('recomecar'):
+                    return self.send(200, {'pasta': current.name})
+                for job in list(JOBS.values()):
+                    if job.get('demonstracao') and job.get('status') == 'running':
+                        return self.send(200, {'job': job['id']})
+                JOBS[jid] = {"status": "running", "step": "Preparando a demonstração", "pct": 2, "name": "VSL de demonstração", "id": jid, "demonstracao": True}
+                threading.Thread(target=prepare_demo, daemon=True).start()
+            return self.send(200, {'job': jid})
         from plataforma import ferramentas_api as FERR
         if FERR.handle(self, "POST", lambda: list(JOBS.values())):return
         if p.path.startswith("/api/") and PLATAFORMA.handle(self, "POST"):
@@ -1262,23 +1514,9 @@ class H(BaseHTTPRequestHandler):
                 out = STORAGE.job_folder(body["folder"])
                 if not STORAGE.is_job(out):
                     return self.send(404, {"erro": "Trabalho não encontrado. Reabra a transcrição primeiro."})
-                text = body.get("srt", "")
-                if len(text) > 5_000_000:
-                    return self.send(400, {"erro": "SRT muito grande. Limite: 5 milhões de caracteres."})
-                SRT.parse(text)
-                product = body.get("product", "").strip()
-                corrected, report = SRT.product_only(text, product, body.get("novo", "").strip(), body.get("aliases", ""))
-                tag = uuid.uuid4().hex[:8]
-                stem = slug(Path(body.get("nome", "legendas.srt")).stem, 70)
-                filename = f"{stem}_corrigido_{tag}.srt"
-                reportname = f"{stem}_correcoes_{tag}.json"
-                (out / filename).write_bytes(corrected.encode("utf-8"))
-                (out / reportname).write_text(json.dumps(report, ensure_ascii=False, indent=2))
-                from plataforma import trocas as T
-                if T.plan_path(out).exists():
-                    with T.LOCK:
-                        plan=T.load(out);plan['validacao_srt']={'arquivo':filename,'relatorio':reportname,'produto':product,'novo':body.get('novo','').strip(),'resquicios':report['resquicios'],'alterados':report['alterados'],'montagem_assinatura':T.preview_signature(out)};T.write(T.plan_path(out),plan)
-                return self.send(200, report | {"arquivo": filename, "relatorio": reportname})
+                result = SRT.correct_project(out, body.get("srt", ""), body.get("product", ""), body.get("novo", ""),
+                                             body.get("aliases", ""), body.get("nome", "legendas.srt"))
+                return self.send(200, result)
             except (ValueError, KeyError) as e:
                 return self.send(400, {"erro": str(e)})
             except Exception as e:
@@ -1286,9 +1524,14 @@ class H(BaseHTTPRequestHandler):
         if p.path == "/fatiador/reabrir":
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                if not isinstance(body.get("folder"), str) or not body["folder"]:
+                    return self.send(400, {"erro": "Escolha o projeto para reabrir."})
                 out = STORAGE.job_folder(body["folder"])
                 if not STORAGE.is_job(out):
                     return self.send(404, {"erro": "pasta não encontrada"})
+                missing = [n for n in ("resumo.json", "transcricao_bruta.json") if not (out / n).is_file()]
+                if missing:
+                    return self.send(400, {"erro": "Este projeto está incompleto (falta " + ", ".join(missing) + "). Transcreva o arquivo de novo para recriá-lo."})
                 summary = json.loads((out / "resumo.json").read_text())
                 raw = json.loads((out / "transcricao_bruta.json").read_text())
                 from plataforma import projetos as PROJ
@@ -1350,6 +1593,34 @@ class H(BaseHTTPRequestHandler):
                                        "jsx": f"premiere_{tag}.jsx"})
             except Exception as e:  # noqa: BLE001
                 return self.send(500, {"erro": str(e)})
+        if p.path == "/upload/link":
+            # VSL pelo link da task: baixa para a pasta de envios; o /upload recebe só o token.
+            from plataforma import ml_core as MLC, vsl_link as VL
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 20000)) or b"{}")
+                url = str(body.get("url", "")).strip()
+                from plataforma import demandas as DEM
+                DEM.check_url(url)
+                job = MLC.submit("vsl_link", "Baixar a VSL do link", VL.download, "render", dedupe_key=url, url=url, uploads=str(UPLOADS))
+                return self.send(200, job.to_dict())
+            except (ValueError, TypeError) as e:
+                return self.send(400, {"erro": str(e)})
+        if p.path == "/otimizacao/tarefa":
+            # Confere a task colada antes de enviar a VSL: kits, preços, totais e produto do título.
+            from plataforma import kits_otimizacao as KITS
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if size > 400_000:
+                    self.rfile.read(size)
+                    return self.send(413, {"erro": "A task colada é grande demais. Cole só o título e a linha de valores dos kits."})
+                body = json.loads(self.rfile.read(size) or b"{}")
+                text = str(body.get("texto", ""))[:6000]
+                if not KITS.is_task(text):
+                    return self.send(400, {"erro": "Não encontrei os kits. Use a linha de valores da task, como 1/3/6 → [79-59-35], ou a tabela de potes."})
+                from plataforma import entrada_tarefas as ET
+                return self.send(200, {**KITS.parse_task(text), "produto": KITS.product(text), "vsl_url": ET._vsl_url(text)})
+            except (ValueError, TypeError) as e:
+                return self.send(400, {"erro": str(e)})
         if p.path in ("/precos", "/precos/aplicar"):
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -1358,7 +1629,16 @@ class H(BaseHTTPRequestHandler):
                     return self.send(404, {"erro": "pasta não encontrada"})
                 d = json.loads((out / "transcricao_bruta.json").read_text())
                 if p.path == "/precos":
-                    return self.send(200, detect_prices(d))
+                    from plataforma import otimizacao as OT
+                    start = OT.price_start(out)
+                    detected = detect_prices(d, start)
+                    saved = out / 'precos_TROCA.json'
+                    detected['precos_preparados'] = saved.is_file()
+                    if start is not None and detected['precos_preparados']:
+                        previous = json.loads(saved.read_text())
+                        if previous.get('inicio_precos_ms') == start:
+                            detected.update(precos_salvos=previous.get('mapa_precos', {}), ignorar=previous.get('ignorar', []))
+                    return self.send(200, detected)
                 from plataforma import automatico as AUTO
                 if AUTO.active(out):return self.send(409, {'erro':'Pause a execução automática antes de alterar os preços.'})
                 frases, resumo, aviso = write_prices(out, d, body.get("precos", {}), body.get("quantidades", {}),
@@ -1381,6 +1661,15 @@ class H(BaseHTTPRequestHandler):
                     return self.send(400, {'erro':'Este trabalho altera somente preços e kits. A busca por menções ao produto está desativada.'})
                 frases, resumo = write_phrases(out, d, body["product"].strip(), body.get("aliases", ""),
                                                (body.get("novo") or "").strip(), bool(body.get("cut", True)), 120)
+                from plataforma import deteccao_visual as DV
+                DV.confirm_product(out, body['product'], body.get('aliases', ''))
+                from plataforma import trocas as T
+                with T.LOCK:
+                    state = AUTO.load(out)
+                    if state and state['estado'] != 'concluido':
+                        state.update(produto=body['product'].strip(), fase='textos', estado='pausado',
+                                     mensagem='Identificação atualizada. Confira as menções e continue.')
+                        T.write(AUTO.path(out), state)
                 return self.send(200, {"frases": frases, "resumo": resumo, "metricas": RECORTE.metrics(frases, float(d.get("audio_duration") or 0))})
             except Exception as e:  # noqa: BLE001
                 return self.send(500, {"erro": str(e)})
@@ -1401,14 +1690,26 @@ class H(BaseHTTPRequestHandler):
             prod['nomenclatura']=ID.for_new_project(json.loads(unquote(self.headers.get('X-Nomenclatura','{}'))), self.editor_profile)
             prod['editor_profile']=self.editor_profile
         except (ValueError,TypeError):return self.send(400,{'erro':'Confira os dados da nomenclatura antes de transcrever: número de VSL, copy, editor e pitch manual.'})
-        prod["otimizacao"] = self.headers.get("X-Optimization", "0") == "1"
+        optimization = self.headers.get("X-Optimization", "0")
+        prod["otimizacao"] = optimization in ('1', 'half-prices')
+        prod["precos_segunda_metade"] = optimization == 'half-prices'
         if prod["otimizacao"]:
             prod["product"] = prod["product"] or prod["novo"] or "Otimização de preços"
             prod["novo"] = prod["product"]
+            prod["tarefa"] = unquote(self.headers.get("X-Optimization-Task", ""))[:6000]
+            if prod["tarefa"].strip():
+                from plataforma import kits_otimizacao as KITS
+                try:
+                    KITS.parse_task(prod["tarefa"]) if KITS.is_task(prod["tarefa"]) else None
+                except ValueError as error:
+                    return self.send(400, {"erro": "Confira a task antes de transcrever: " + str(error)})
+                if prod["product"] == "Otimização de preços" and KITS.product(prod["tarefa"]):
+                    prod["product"] = prod["novo"] = KITS.product(prod["tarefa"])
         auto = self.headers.get('X-Ripagem-Automatica')
         if auto is not None:
             from plataforma import automatico as AUTO
             try:
+                if prod['precos_segunda_metade']:raise ValueError('Informe e confira os preços na etapa Falas.')
                 if len(auto) > 12000:raise ValueError('A configuração do modo automático é muito longa.')
                 if not prod['otimizacao'] and not prod['novo']:raise ValueError('Informe o produto novo antes de iniciar.')
                 prod['automatico'] = AUTO.validate(json.loads(unquote(auto)), prod['otimizacao'])
@@ -1417,8 +1718,29 @@ class H(BaseHTTPRequestHandler):
         UPLOADS.mkdir(exist_ok=True)
         dst = UPLOADS / f"{uuid.uuid4().hex}{Path(name).suffix}"
         from plataforma.uploads import receive
+        squad_task = self.headers.get("X-Squad-Material", "").strip()
+        squad_link = squad_task or self.headers.get("X-Squad-Task", "").strip()
+        if squad_link:
+            try:
+                prod["squad"] = str(uuid.UUID(squad_link))
+                if squad_task:
+                    squad_task = prod["squad"]
+            except ValueError:
+                return self.send(400, {"erro": "Task do Squad inválida."})
+        linked = self.headers.get("X-Linked-Source", "")
         try:
-            receive(self.rfile, self.headers.get("Content-Length", 0), dst)
+            if squad_task:
+                from plataforma import squad as SQ
+                try:
+                    SQ.copy_material(squad_task, dst)
+                except SQ.SquadError as error:
+                    raise ValueError(str(error)) from error
+            elif linked:
+                from plataforma import vsl_link as VL
+                self.rfile.read(min(int(self.headers.get("Content-Length", 0) or 0), 1024))
+                dst = VL.claim(UPLOADS, linked, dst.with_suffix(".mp4"))
+            else:
+                receive(self.rfile, self.headers.get("Content-Length", 0), dst)
             if auto is not None:
                 from plataforma import trocas as T
                 if not T.probe(dst)['video']:raise ValueError('Use um vídeo com áudio no modo automático.')
@@ -1450,11 +1772,28 @@ if __name__ == "__main__":
     _DIAG_START.startup()
     # A página carrega ~25 scripts de uma vez; a fila padrão (5) pode recusar conexões e deixar a tela sem parte dos módulos.
     ThreadingHTTPServer.request_queue_size = 64
+    try:
+        from plataforma import telemetria
+        telemetria.start_session()
+        telemetria.schedule_sync()
+    except Exception:  # noqa: BLE001
+        pass
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     url = f"http://localhost:{PORT}"
     print(f"App rodando em {url}  (Ctrl+C para fechar)", flush=True)
     if not os.environ.get("DRSTUDIO_EMBED"):  # dentro do Ripagem Maker.app a janela é nativa
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    elif os.name != "nt":
+        # A janela do app foi encerrada à força (travou, Forçar Encerrar): o motor não fica órfão segurando a porta.
+        # Sem isto, a próxima abertura do app no Mac parava em "Feche a versão anterior do Ripagem Maker".
+        _parent = os.getppid()
+        def _follow_parent():
+            while True:
+                time.sleep(2)
+                if os.getppid() != _parent:
+                    print("A janela do app fechou; encerrando o motor local.", flush=True)
+                    os._exit(0)
+        threading.Thread(target=_follow_parent, name="segue-janela", daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

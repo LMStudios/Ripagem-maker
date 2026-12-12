@@ -55,6 +55,14 @@ class AutomaticFlowTests(unittest.TestCase):
         return [[{'w': word, 's': start, 'e': start + .2} for word, start in line]
                 for line in [[('Newbrand', 1.05), ('works.', 1.45)], [('Try', 5.1), ('Newbrand.', 5.5)]]]
 
+    def test_background_visual_reader_allows_automatic_resume(self):
+        early = M.Job('deteccao_preparacao', 'Leitura visual', None, out=str(self.out))
+        early.status = 'executando'
+        with patch.object(M, 'JOBS', {early.id: early}), patch.object(M, 'submit') as submit:
+            self.assertIs(A.submit(self.out), submit.return_value)
+            self.assertEqual(submit.call_args.args[0], A.KIND)
+
+    @patch.object(A, 'CAPTIONS', True)
     def test_one_job_prepares_real_takes_subtitles_and_xml(self):
         job = self.job()
         with patch.object(M, 'JOBS', {job.id: job}), patch.object(V, 'validate', return_value='TEST_ONLY'), \
@@ -70,6 +78,21 @@ class AutomaticFlowTests(unittest.TestCase):
         self.assertTrue(report['conferencia_automatica'])
         self.assertEqual(report['falas_aprovadas_automaticamente'], 2)
         self.assertEqual(A.view(self.out)['entrega']['xml'], result['xml'])
+
+    def test_default_delivers_xml_without_captions(self):
+        job = self.job()
+        with patch.object(M, 'JOBS', {job.id: job}), patch.object(V, 'validate', return_value='TEST_ONLY'), \
+             patch.object(V, 'generate', side_effect=self.voice), patch.object(L, 'clip_words', side_effect=lambda job,out,tmap: self.heard(job,out)), \
+             patch.object(L, 'generate_job') as captions, patch.object(F, 'deliver') as full_delivery:
+            result = A.run(job, self.out)
+        self.assertEqual(A.load(self.out)['estado'], 'concluido', result)
+        captions.assert_not_called()
+        full_delivery.assert_not_called()
+        self.assertNotIn('legenda', result)
+        xml = ET.parse(self.out / result['xml'])
+        self.assertEqual(len(xml.findall('.//sequence/media/audio/track')[2].findall('clipitem')), 2)
+        self.assertEqual(A.view(self.out)['entrega']['xml'], result['xml'])
+        self.assertEqual(T.load(self.out)['entrega']['xml'], result['xml'])
 
     def test_ambiguous_usage_pauses_before_voices_and_keeps_manual_edit(self):
         plan = T.load(self.out)
@@ -140,6 +163,7 @@ class AutomaticFlowTests(unittest.TestCase):
                 A.verify_offer_audio(self.job(), self.out)
             A.verify_offer_audio(self.job(), self.out)
 
+    @patch.object(A, 'CAPTIONS', True)
     def test_caption_confirmation_resumes_without_reshuffling_coverage(self):
         job = self.job()
         with (

@@ -3,7 +3,7 @@ import copy,json,re,tempfile,uuid,platform
 from pathlib import Path
 from difflib import SequenceMatcher
 from . import trocas as T,deteccao_visual as D,formas as F,ml_core as M
-from .mencoes import names,transcript_words,timed_spans,compact,is_common_speech_word
+from .mencoes import names,transcript_words,timed_spans,compact,is_common_speech_word,is_generic_ingredient
 
 def path(out):return Path(out)/'trocas/conferencia_visual_falas.json'
 def read(out):return json.loads(path(out).read_text()) if path(out).exists() else {}
@@ -22,11 +22,16 @@ def hits(words,plan):
             if size>1 and any(is_common_speech_word(w['text']) for w in chunk):continue
             if size>1 and (chunk[0].get('speaker')!=chunk[1].get('speaker') or chunk[1]['start']-chunk[0]['end']>850 or re.search(r'[.!?]["\')\]]*$',chunk[0]['text'])):continue
             value=compact(' '.join(x['text'] for x in chunk))
-            if len(value)<5 or is_common_speech_word(value):continue
+            if len(value)<5 or is_common_speech_word(value) or is_generic_ingredient(value):continue
             score=max((SequenceMatcher(None,value,t).ratio() for t in targets if value[:3]==t[:3] and abs(len(value)-len(t))<=2),default=0)
             if score>=.70:
                 result.append((i,size,score));occupied.update(range(i,i+size));break
     return sorted(result)
+
+def mention_evidence(words,plan):
+    from .conferencia_mencoes import lexical
+    matches=hits([dict(word,text=lexical(word['text'])) for word in words],plan)
+    return [{'texto':' '.join(w['text'] for w in words[i:i+n]),'exata':score==1.0} for i,n,score in matches]
 
 def basis(out):
  p=T.load(out)
@@ -64,10 +69,10 @@ def candidate(out,plan,words,visual,proof='transcricao'):
   if proof!='audio_local':words=[w for w in allwords if w['start']<b and w['end']>a];text=' '.join(w['text'] for w in words)
  labels={str(w['speaker']) for w in words if w.get('speaker') is not None}
  speaker=next(iter(labels)) if len(labels)==1 and all(w.get('speaker') is not None for w in words) else 'A_CONFIRMAR'
- value,notes=proposed(out,plan,text);matched=bool(hits(words,plan))
+ value,notes=proposed(out,plan,text);evidence=mention_evidence(words,plan);matched=bool(evidence)
  return {'id':T.digest([a,b,text]),'inicio_ms':a,'fim_ms':b,'original':text,'novo':value,'speaker':speaker,'visual_id':visual['id'],'origem_evidencia':proof,
          'situacao':'mencao_provavel' if matched else 'conferir_audio','motivo':'Menção na transcrição ou no áudio, encontrada a partir da conferência visual.' if matched else 'O nome aparece na imagem, mas a transcrição não confirma a fala. Ouça ou reanalise este trecho.',
-         'substitui_id':overlapping[0]['id'] if len(overlapping)==1 else None,'conflito':len(overlapping)>1 or b-a>60000,'avisos':notes+(['Confira os valores e kits com a oferta configurada antes de aprovar o texto.'] if plan.get('incluir_precos') else []),'forma_pendente':F.pending(notes),'status':'pendente'}
+         'mencoes_encontradas':evidence,'substitui_id':overlapping[0]['id'] if len(overlapping)==1 else None,'conflito':len(overlapping)>1 or b-a>60000,'avisos':notes+(['Confira os valores e kits com a oferta configurada antes de aprovar o texto.'] if plan.get('incluir_precos') else []),'forma_pendente':F.pending(notes),'status':'pendente'}
 
 def view(out):
  with T.LOCK:
@@ -90,7 +95,7 @@ def view(out):
    if not old:continue
    value,notes=proposed(out,effective,old['novo'] if mention['status']=='texto_antigo' else old['original'])
    rid=T.digest([old['id'],'reativar'])
-   rows[rid]={'id':rid,'inicio_ms':old['inicio_ms'],'fim_ms':old['fim_ms'],'original':old['original'],'novo':value,'speaker':old['speaker'],'visual_id':'transcricao_integral','origem_evidencia':'transcricao_integral','situacao':'mencao_provavel','motivo':'Esta fala já está na lista, mas ficou fora da seleção da entrega.' if mention['status']=='fora_da_selecao' else 'O texto selecionado ainda contém o produto antigo.','substitui_id':old['id'],'existing_id':old['id'],'conflito':False,'avisos':notes,'forma_pendente':F.pending(notes),'status':'pendente'}
+   rows[rid]={'id':rid,'inicio_ms':old['inicio_ms'],'fim_ms':old['fim_ms'],'original':old['original'],'novo':value,'speaker':old['speaker'],'visual_id':'transcricao_integral','origem_evidencia':'transcricao_integral','situacao':'mencao_provavel','motivo':'Esta fala já está na lista, mas ficou fora da seleção da entrega.' if mention['status']=='fora_da_selecao' else 'O texto selecionado ainda contém o produto antigo.','mencoes_encontradas':mention_evidence(mention['palavras'],effective),'substitui_id':old['id'],'existing_id':old['id'],'conflito':False,'avisos':notes,'forma_pendente':F.pending(notes),'status':'pendente'}
   for item in ([] if stale else visual.get('intervalos',[])):
    if item.get('status')=='descartado':continue
    close=[g for g in groups if g[0]['start']<item['fim_ms']+2000 and g[-1]['end']>item['inicio_ms']-2000]
@@ -102,8 +107,7 @@ def view(out):
     row=candidate(out,plan,g,item)
     if row:rows[row['id']]=row
   for rid,row in prior.items():
-   if row.get('origem_evidencia')=='audio_local':rows[rid]=row
-   elif rid in rows:rows[rid].update({k:row[k] for k in ('status',) if k in row})
+   if row.get('origem_evidencia')!='audio_local' and rid in rows:rows[rid].update({k:row[k] for k in ('status',) if k in row})
   cache=saved.get('audio_cache',[])
   visual_ids={r['id'] for r in visual.get('intervalos',[]) if r.get('status')!='descartado'}
   for entry in cache:
@@ -160,6 +164,16 @@ def review(out,body):
   if body.get('base')!=state['base']:raise ValueError('O projeto mudou. Atualize as sugestões antes de aplicar.')
   row=next((r for r in state['itens'] if r['id']==body.get('id')),None)
   if not row:raise ValueError('Sugestão não encontrada ou já contemplada em Falas.')
+  if body.get('acao')=='descartar_termo':
+   term=compact(body.get('termo',''))
+   def same_approximation(item):
+    evidence=item.get('mencoes_encontradas') or []
+    return (item.get('visual_id')!='transcricao_integral' and item.get('status')=='pendente' and bool(evidence)
+            and all(not hit['exata'] and compact(hit['texto'])==term for hit in evidence))
+   if not term or not same_approximation(row):raise ValueError('Somente sugestões do mesmo termo aproximado podem ser descartadas juntas.')
+   targets=[item for item in state['itens'] if same_approximation(item)]
+   for item in targets:item['status']='descartar'
+   T.write(path(out),state);return {'estado':state,'descartadas':len(targets)}
   if body.get('acao') in ('descartar','somente_visual'):
    if row.get('origem_evidencia')=='transcricao_integral':
     from . import conferencia_mencoes as CM
@@ -188,6 +202,7 @@ def authorize_all(out,body):
    if row.get('status')!='pendente':continue
    reason=''
    if row.get('situacao')!='mencao_provavel':reason='O áudio ainda não confirmou uma menção ao produto.'
+   elif any(not hit['exata'] for hit in row.get('mencoes_encontradas',[])):reason='Confira a grafia aproximada antes de autorizar esta fala.'
    elif row.get('forma_pendente'):reason='O modo de uso precisa de revisão.'
    if not reason:
     try:

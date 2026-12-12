@@ -136,19 +136,29 @@ class Job:
         self.error_action = None
         self.context = ""
 
+    def __setattr__(self, name, value):
+        object.__setattr__(self, name, value)
+        if name == "step":
+            try:
+                from . import telemetria
+                telemetria.job_step(self, value)
+            except Exception:  # noqa: BLE001 - medir nunca interrompe a tarefa
+                pass
+
     def to_dict(self):
         return {"id": self.id, "kind": self.kind, "title": self.title, "status": self.status,
                 "pct": round(self.pct, 3), "progresso": getattr(self, "progress", None), "contexto": getattr(self, "context", ""), "step": self.step, "error": self.error, "acao_erro": self.error_action, "result": self.result,
                 "params": {k: v for k, v in self.params.items() if k != "spec"} | (
                     {"spec": self.params["spec"]} if "spec" in self.params else {}),
                 "created": self.created, "started": self.started, "finished": self.finished,
-                "log": self.log[-8:]}
+                "log": self.log[-8:]} | ({'aparicoes_preliminares': self.visual_preview} if getattr(self, 'visual_preview', None) else {})
 
 
 JOBS = {}
 # "visual": leitura de quadros não espera nem trava renders e amostras de voz.
-# "esteira": cópia e download das VSLs das demandas, sem esperar renders de outros projetos.
-QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "esteira": queue.Queue()}
+# "download": material das demandas do Squad baixa sem esperar renders.
+# "avatar": espera longa do HeyGen (minutos por vídeo) sem travar renders nem vozes; um por vez.
+QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "avatar": queue.Queue(), "download": queue.Queue(), "esteira": queue.Queue()}
 HISTORY = WS / "tarefas_concluidas.json"
 HISTORY_LOCK = threading.Lock()
 
@@ -249,10 +259,17 @@ def _worker(qname):
         except Exception as e:  # noqa: BLE001
             job.status, job.error = "erro", friendly_error(e, job)
             job.step = "Erro"
+            job._telemetria_falha = (type(e).__name__, str(e), _telemetria_onde(e))
         finally:
             job.finished, job.proc = now(), None
             q.task_done()
             notificacoes.queued_job(job)
+            try:
+                from . import telemetria
+                telemetria.job_finished(job)
+                telemetria.schedule_sync()
+            except Exception:  # noqa: BLE001
+                pass
             try:
                 from . import equipe_auth, relatorio_ripagem
                 if equipe_auth.configured():
@@ -292,6 +309,38 @@ def aac_args(target="x.m4a", bitrate="192k"):
     return ["-c:a", _AAC, "-b:a", bitrate]
 
 
+def _telemetria_onde(e):
+    """Arquivo e linha do projeto onde a exceção nasceu (sem caminho), para o relatório de uso."""
+    import traceback
+    try:
+        frames = [f for f in traceback.extract_tb(e.__traceback__) if '/plataforma/' in f.filename.replace('\\', '/') or f.filename.endswith('app.py')]
+        f = frames[-1] if frames else None
+        return f'{Path(f.filename).name}:{f.lineno}' if f else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def download_error(error):
+    """Falhas de rede ou de link em frase de editor. O requests deriva de OSError: sem isto viraria "espaço em disco"."""
+    try:
+        import requests
+    except ImportError:
+        return ""
+    if not isinstance(error, requests.RequestException):
+        return ""
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    if status in (401, 403):
+        return ("O link da VSL não está liberado para download. No Drive, compartilhe como \"Qualquer pessoa com o link\" "
+                "e clique em Tentar novamente, ou selecione o vídeo do computador.")
+    if status == 404:
+        return "O arquivo do link da VSL não foi encontrado. Confira o link na task ou selecione o vídeo do computador."
+    if status:
+        return f"O site do link da VSL não respondeu direito (código {status}). Tente novamente em alguns minutos."
+    if isinstance(error, requests.Timeout):
+        return "O download da VSL ficou lento demais e parou. Confira a internet e clique em Tentar novamente."
+    return "Não consegui me conectar para baixar a VSL. Confira a internet e clique em Tentar novamente."
+
+
 def friendly_error(error, job=None):
     """Mensagens escritas para o usuário (ValueError/RuntimeError) passam; o resto vira texto claro, com o detalhe no diagnóstico."""
     if isinstance(error, (ValueError, RuntimeError)):
@@ -299,6 +348,17 @@ def friendly_error(error, job=None):
     if job is not None and hasattr(job, "log"):
         import traceback
         job.log.extend(traceback.format_exception(error)[-6:])
+    if isinstance(error, PermissionError) and getattr(error, 'winerror', None) in (5, 32, 33):
+        target = str(error.filename2 or error.filename or '').replace('\\', '/')
+        if target.endswith('/trocas/visuais/plano.json'):
+            return ('O Windows bloqueou a gravação do plano dos takes (plano.json). '
+                    'Feche programas que estejam usando a pasta do projeto e tente preparar novamente. '
+                    'O plano salvo e os arquivos do projeto foram preservados.')
+
+
+    link = download_error(error)
+    if link:
+        return link
     if isinstance(error, OSError):
         reason = error.strerror or str(error)
         return f"Não foi possível ler ou gravar um arquivo ({reason}). Confira o espaço em disco e se a pasta ainda existe; seus arquivos foram preservados."
@@ -517,9 +577,9 @@ def analyze_job(job, vid):
         elif line.startswith("ERROR "):
             job.log.append(line)
     job.step = "Transcrevendo localmente (sem internet)"
-    run_proc(job, [PY, str(BASE / "asr_worker.py"), str(wav), str(out), "--engine", engine,
-                   "--lang", m.get("idioma", "auto"), "--cuts", ",".join(map(str, cuts))], on_line)
-    tr = json.loads(out.read_text())
+    from . import asr_servico
+    asr_servico.run(job, wav, out, engine, m.get("idioma", "auto"), cuts, on_line)
+    tr = json.loads(out.read_text(encoding="utf-8"))
     words = tr["words"]
     if not words:
         raise RuntimeError("A transcrição não encontrou fala neste vídeo.")
