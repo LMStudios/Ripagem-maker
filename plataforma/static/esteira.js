@@ -58,6 +58,7 @@
    baixar: 'Baixa o pacote da entrega com o XML para o Premiere e a legenda.',
    mencoes: 'Grava o que você marcou em cada trecho e continua sozinho.',
    vozes: 'Usa estas vozes, gera as falas e continua sozinho.',
+   precos: 'Mantém as falas com o preço certo, gera de novo as outras e continua sozinho.',
    audios: 'Aprova os áudios marcados como certos, regera os que eram de outro speaker e continua sozinho.',
    speakers: 'Grava quem fala em cada trecho, gera as falas com a voz certa e continua sozinho.',
    pausar: 'Para o processamento. Nada se perde; você continua depois.',
@@ -539,6 +540,16 @@
       ${nextSpeaker ? `<button type="button" class="btn ghost" data-run="novo-speaker" data-ajuda="Cria o Speaker ${esc(nextSpeaker)} ao confirmar a revisão.">Nenhum destes · criar Speaker ${esc(nextSpeaker)}</button>` : ''}
      </div>
      ${samples ? `<div class="rm-rev-compare"><span class="rm-rev-compare-t">Compare com a voz de cada speaker</span><div class="rm-rev-samples">${samples}</div></div>` : '<p class="small mute">Ainda não há amostra separada de cada speaker nesta VSL.</p>'}</div>`));
+  if (r.tipo === 'precos') return steps('precos', 'O app não ouviu o preço esperado nestas falas. Ouça e diga se está certo.',
+   r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-hash="${esc(x.hash)}">
+     <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span></div>
+     <p>${esc(x.novo)}</p>
+     ${x.ouvido ? `<p class="small mute">O app ouviu: “${esc(x.ouvido)}”</p>` : ''}
+     ${player(files(item.pasta, x.audio), 'a fala de preço de ' + clock(x.inicio_ms))}
+     <div class="rm-rev-choice" role="radiogroup" aria-label="Fala de ${clock(x.inicio_ms)}">
+      ${radio('p-' + x.id, 'ok', 'O preço está certo', 'O áudio fala o preço certo. A fala entra na montagem como está.')}
+      ${radio('p-' + x.id, 'gerar', 'Gerar de novo', 'O preço saiu errado ou cortado. O app gera esta fala de novo e confere outra vez.')}
+     </div></div>`));
   if (r.tipo === 'audios') return steps('audios', 'A conferência achou algo estranho nestas falas novas. Ouça e diga se está certo ou se a voz é de outra pessoa.',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-hash="${esc(x.hash)}">
      <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span><span class="rm-rev-hint">Voz atual: speaker ${esc(x.speaker)}</span></div>
@@ -550,15 +561,65 @@
       ${(r.speakers || []).filter(sp => sp.speaker !== x.speaker).map(sp => radio('a-' + x.id, 'sp:' + sp.speaker, 'É o speaker ' + esc(sp.speaker), 'A voz deveria ser do speaker ' + sp.speaker + '. O app gera esta fala de novo com a voz certa.')).join('')}
      </div>
      ${samples ? `<div class="rm-rev-samples" data-ajuda="Amostras de cada pessoa da VSL, para comparar com a fala nova.">${samples}</div>` : ''}</div>`));
-  if (r.tipo === 'vozes') return `<div class="rm-vsl-review" data-review="vozes">
-    <p class="small mute">Ouça a amostra de quem fala e informe o ID da voz que vai gravar as falas novas.</p>
+  if (r.tipo === 'vozes') {
+   setTimeout(() => loadAccountVoices(r.provider || 'elevenlabs'), 0);
+   return `<div class="rm-vsl-review" data-review="vozes" data-provider="${esc(r.provider || 'elevenlabs')}">
+    <p class="small mute">Ouça a amostra e escolha quem grava as falas novas. Clonar usa a voz do próprio speaker. Não precisa copiar ID.</p>
     ${r.speakers.map(x => `<div class="rm-rev" data-speaker="${esc(x.speaker)}">
      <div class="rm-rev-top"><b>Speaker ${esc(x.speaker)}</b></div>
      ${x.amostra ? player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker) : ''}
-     <label class="f" data-ajuda="O ID da voz no serviço de voz configurado em Ajustes → Integrações (por exemplo, o Voice ID do ElevenLabs).">ID da voz<input data-voice="${esc(x.speaker)}" autocomplete="off" maxlength="200" placeholder="Cole o ID da voz"></label>
-     <label class="rm-auto-check" data-ajuda="Guarda esta voz em Ajustes. Nas próximas VSLs o speaker ${esc(x.speaker)} usa esta voz sem perguntar."><input type="checkbox" data-voice-default="${esc(x.speaker)}" checked> Usar nas próximas VSLs</label>
+     ${x.aviso ? `<p class="small warn-text">${esc(x.aviso)}</p>` : ''}
+     <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-atual="${esc(x.atual || '')}">
+      ${!x.clonavel && !x.atual ? '<option value="" selected disabled>Escolha uma voz</option>' : ''}
+      ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)} (recomendado)</option>` : ''}
+      ${x.atual ? `<option value="${esc(x.atual)}" selected>Voz já usada neste speaker</option>` : ''}
+      <optgroup label="Vozes da sua conta" data-voice-list><option disabled>Carregando as vozes da conta…</option></optgroup>
+      <option value="__colar">Colar um ID…</option>
+     </select></label>
+     <input data-voice-paste="${esc(x.speaker)}" autocomplete="off" maxlength="200" placeholder="Cole o Voice ID" hidden aria-label="ID da voz do speaker ${esc(x.speaker)}">
+     <label class="rm-auto-check" data-ajuda="Guarda esta voz em Ajustes. Nas próximas VSLs o speaker ${esc(x.speaker)} usa esta voz sem perguntar. Vozes clonadas valem só para esta VSL."><input type="checkbox" data-voice-default="${esc(x.speaker)}"${!x.atual && x.clonavel ? ' disabled' : ''}> Usar nas próximas VSLs</label>
     </div>`).join('')}</div>`;
+  }
   return '';
+ }
+
+ // Vozes da conta: uma busca por serviço; cada redesenho do painel preenche a lista de novo, sem esperar.
+ const accountVoices = {};
+ let voicePicks = {};
+ async function loadAccountVoices(provider) {
+  if (!accountVoices[provider]) {
+   accountVoices[provider] = {loading: true};
+   try {
+    const res = await fetch('/api/esteira/vozes-conta?provider=' + encodeURIComponent(provider));
+    const data = await res.json();
+    accountVoices[provider] = res.ok ? {voices: data.vozes || []} : {erro: data.erro || 'Não foi possível listar as vozes da conta.'};
+   } catch { accountVoices[provider] = {erro: 'Não foi possível listar as vozes da conta.'}; }
+   if (accountVoices[provider].erro) setTimeout(() => { if (accountVoices[provider]?.erro) delete accountVoices[provider]; }, 30000);
+  }
+  fillVoices();
+ }
+ function fillVoices() {
+  for (const group of document.querySelectorAll('[data-review="vozes"] [data-voice-list]')) {
+   const select = group.closest('select'), atual = select.dataset.atual;
+   const got = accountVoices[group.closest('[data-review="vozes"]').dataset.provider];
+   if (!got || got.loading) continue;
+   const voices = got.voices || [];
+   const known = voices.find(v => v.id === atual);
+   if (known) { const saved = select.querySelector(`option[value="${CSS.escape(atual)}"]:not([data-conta])`); if (saved) saved.textContent = known.nome + ' (já usada neste speaker)'; }
+   group.innerHTML = got.erro ? `<option disabled>${esc(got.erro)}</option>` : voices.length
+    ? voices.filter(v => v.id !== atual).map(v => `<option value="${esc(v.id)}" data-conta>${esc(v.nome)}${v.tipo === 'clonada' ? ' · sua' : ''}</option>`).join('')
+    : '<option disabled>Nenhuma voz na conta</option>';
+   syncVoice(select);
+  }
+ }
+ function syncVoice(select) {
+  const pick = voicePicks['v-' + select.dataset.voice];
+  if (pick && select.querySelector(`option[value="${CSS.escape(pick)}"]`)) select.value = pick;
+  const root = select.closest('[data-review="vozes"]');
+  const paste = root.querySelector(`[data-voice-paste="${CSS.escape(select.dataset.voice)}"]`);
+  if (paste) { paste.hidden = select.value !== '__colar'; if (voicePicks['vp-' + select.dataset.voice]) paste.value = voicePicks['vp-' + select.dataset.voice]; }
+  const keep = root.querySelector(`[data-voice-default="${CSS.escape(select.dataset.voice)}"]`);
+  if (keep) { keep.disabled = select.value === 'CLONAR'; if (keep.disabled) keep.checked = false; }
  }
 
  function contextHTML(item, newSpeakers) {
@@ -648,6 +709,7 @@
   let item = null, extra = '', more = false, started = false, lastJSON = '';
   let backFromStudio = params.get('voltou') === '1';
   const picks = {};
+  voicePicks = picks;
   let stepAt = 0;
   const newSpeakers = [];
 
@@ -682,6 +744,8 @@
    const box = $('#rm-vsl-stages-box'); if (box) box.ontoggle = () => { state.stagesOpen = box.open; };
    for (const [k, v] of Object.entries(values)) { const n = k === 'rm-vsl-takes' ? $('#rm-vsl-takes') : body.querySelector(`[data-field="${k}"]`); if (n) n.value = v; }
    restorePicks(body);
+   fillVoices();
+   for (const select of body.querySelectorAll('[data-review="vozes"] select[data-voice]')) syncVoice(select);
    goStep(stepAt);
    bindVideo();
   };
@@ -817,16 +881,17 @@
     }
     if (kind === 'regenerar') body = {trecho: item.revisao?.itens?.[0]?.id};
     if (kind === 'arquivar') body = {valor: !item.arquivada};
-    if (['mencoes', 'speakers', 'audios'].includes(kind)) {
+    if (['mencoes', 'speakers', 'audios', 'precos'].includes(kind)) {
      // Cada trecho precisa de uma escolha: o primeiro sem resposta aparece na tela.
      const rows = [...document.querySelectorAll(`[data-review="${kind}"] .rm-rev`)];
      const undecided = rows.findIndex(row => !row.querySelector('input:checked'));
      if (undecided >= 0) { goStep(undecided); const card = rows[undecided]; card.classList.remove('rm-flash'); void card.offsetWidth; card.classList.add('rm-flash'); throw Error(`Falta escolher no trecho ${undecided + 1} de ${rows.length}.`); }
      const value = row => row.querySelector('input:checked').value;
      if (kind === 'mencoes') body = {decisoes: Object.fromEntries(rows.map(row => [row.dataset.id, value(row) === '1']))};
+     if (kind === 'precos') body = {decisoes: Object.fromEntries(rows.map(row => [row.dataset.id, value(row)])), hashes: Object.fromEntries(rows.map(row => [row.dataset.id, row.dataset.hash]))};
      if (kind === 'speakers') body = {speakers: Object.fromEntries(rows.map(row => [row.dataset.id, value(row)])), novos: newSpeakers};
      const count = v => rows.filter(row => value(row) === v).length;
-     summary = kind === 'mencoes' ? `${count('1')} trocado(s), ${count('0')} mantido(s)` : kind === 'audios' ? `${count('ok')} aprovada(s), ${rows.length - count('ok')} gerada(s) de novo` : '';
+     summary = kind === 'precos' ? `${count('ok')} confirmada(s), ${rows.length - count('ok')} gerada(s) de novo` : kind === 'mencoes' ? `${count('1')} trocado(s), ${count('0')} mantido(s)` : kind === 'audios' ? `${count('ok')} aprovada(s), ${rows.length - count('ok')} gerada(s) de novo` : '';
      if (kind === 'audios') {
       body = {aprovar: {}, speaker: {}};
       for (const row of rows) { const v = value(row); if (v === 'ok') body.aprovar[row.dataset.id] = row.dataset.hash; else body.speaker[row.dataset.id] = v.slice(3); }
@@ -834,12 +899,19 @@
     }
     if (kind === 'vozes') {
      const vozes = {};
-     for (const input of document.querySelectorAll('[data-voice]')) { if (!input.value.trim()) { input.focus(); throw Error('Informe o ID da voz de cada speaker.'); } vozes[input.dataset.voice] = input.value.trim(); }
-     body = {vozes, padrao: [...document.querySelectorAll('[data-voice-default]')].every(c => c.checked)};
+     for (const input of document.querySelectorAll('[data-review="vozes"] [data-voice]')) {
+      let v = input.value.trim();
+      if (v === '__colar') { const paste = document.querySelector(`[data-voice-paste="${CSS.escape(input.dataset.voice)}"]`); v = paste.value.trim(); if (!v) { paste.focus(); throw Error('Cole o Voice ID do speaker ' + input.dataset.voice + '.'); } }
+      if (!v) { input.focus(); throw Error('Escolha a voz de cada speaker.'); }
+      vozes[input.dataset.voice] = v;
+     }
+     const defaults = [...document.querySelectorAll('[data-review="vozes"] [data-voice-default]')];
+     body = {vozes, padrao: defaults.filter(c => c.checked).map(c => c.dataset.voiceDefault)};
+     summary = Object.values(vozes).includes('CLONAR') ? 'as vozes marcadas serão clonadas na geração' : '';
     }
     item = await act(item.id, kind, body);
     lastJSON = JSON.stringify(item);
-    if (['sobreposicao', 'alerta-roteiro', 'kits', 'identificar', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); newSpeakers.length = 0; stepAt = 0; toast(summary ? `Revisão salva: ${summary}. O app continuou sozinho.` : 'Revisão salva. O app continuou sozinho.'); }
+    if (['sobreposicao', 'alerta-roteiro', 'kits', 'identificar', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); newSpeakers.length = 0; stepAt = 0; toast(summary ? `Revisão salva: ${summary}. O app continuou sozinho.` : 'Revisão salva. O app continuou sozinho.'); }
     if (kind === 'arquivar') { toast(item.arquivada ? 'Arquivada. Fica no histórico de VSL / Demandas.' : 'De volta à lista.'); }
     draw(); schedule();
    } catch (e) {
@@ -914,7 +986,12 @@
   });
   container.addEventListener('input', event => {
    const n = event.target;
-   if (n.matches('[data-voice]')) picks['v-' + n.dataset.voice] = n.value;
+   if (n.matches('[data-voice]')) {
+    picks['v-' + n.dataset.voice] = n.value;
+    syncVoice(n);
+    if (n.value === '__colar') container.querySelector(`[data-voice-paste="${CSS.escape(n.dataset.voice)}"]`)?.focus();
+   }
+   if (n.matches('[data-voice-paste]')) picks['vp-' + n.dataset.voicePaste] = n.value;
    if (n.matches('[data-review-text]')) {
     const row = n.closest('.rm-rev');
     picks['text-' + row.dataset.id] = n.value;
@@ -961,12 +1038,13 @@
   }
   function restorePicks(root) {
    for (const [k, v] of Object.entries(picks)) {
-    if (/^[msao]-/.test(k)) { const r = root.querySelector(`input[name="${CSS.escape(k)}"][value="${CSS.escape(v)}"]`); if (r) r.checked = true; }
+    if (/^[msaop]-/.test(k)) { const r = root.querySelector(`input[name="${CSS.escape(k)}"][value="${CSS.escape(v)}"]`); if (r) r.checked = true; }
     else if (k.startsWith('text-') || k.startsWith('confirm-')) {
      const row = root.querySelector(`.rm-rev[data-id="${CSS.escape(k.slice(k.indexOf('-') + 1))}"]`);
      const input = row?.querySelector(k.startsWith('text-') ? '[data-review-text]' : '[data-review-confirm]');
      if (input) { if (input.type === 'checkbox') input.checked = v; else input.value = v; }
     }
+    else if (k.startsWith('vp-')) { continue; }
     else if (k.startsWith('v-')) { const n = root.querySelector(`[data-voice="${CSS.escape(k.slice(2))}"]`); if (n) n.value = v; }
     else if (k.startsWith('vd-')) { const n = root.querySelector(`[data-voice-default="${CSS.escape(k.slice(3))}"]`); if (n) n.checked = v; }
     else if (k.startsWith('ok-')) { const n = root.querySelector(`.rm-rev[data-id="${CSS.escape(k.slice(3))}"] [data-audio-ok]`); if (n) n.checked = v; }

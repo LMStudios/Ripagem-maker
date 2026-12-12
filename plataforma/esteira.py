@@ -202,6 +202,15 @@ def _clean_pref(key, value):
     return value
 
 
+CLONE = 'CLONAR'
+
+
+def _valid_voice(voice):
+    from . import vozes as VOICES
+    voice = str(voice or '').strip()
+    return voice if voice and not VOICES.voice_id_problem(voice) else ''
+
+
 def _speaker_sample(out, samples, speaker):
     """Amostra curta de um speaker para comparar vozes.
 
@@ -1080,26 +1089,35 @@ def start_from_file(did, source, copy=True, profile=None, job=None, name=None):
     return view(did)
 
 
-def provide_takes(did, folder):
-    """Pendência de takes: guarda a pasta na demanda e retoma o modo automático."""
-    from . import automatico as AUTO, trocas as T, visuais as VIS
+def _takes_folder(folder):
+    from . import visuais as VIS
     folder = str(folder or '').strip()
     if not folder or not Path(folder).is_absolute() or not Path(folder).is_dir():
         raise ValueError('Escolha uma pasta de takes que exista neste computador.')
     if not VIS.inventory(folder):
         raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
-    demand = update(did, pasta_takes=str(Path(folder).resolve()))
+    return str(Path(folder).resolve())
+
+
+def _use_takes(out, folder):
+    from . import automatico as AUTO, trocas as T
+    with T.LOCK:
+        state = AUTO.load(out)
+        if state:
+            state['config']['pasta'] = folder
+            T.write(AUTO.path(out), state)
+    try:
+        AUTO.submit(out)
+    except ValueError:
+        pass
+
+
+def provide_takes(did, folder):
+    """Pendência de takes: guarda a pasta na demanda e retoma o modo automático."""
+    demand = update(did, pasta_takes=_takes_folder(folder))
     out = project_dir(demand)
     if out:
-        with T.LOCK:
-            state = AUTO.load(out)
-            if state:
-                state['config']['pasta'] = demand['pasta_takes']
-                T.write(AUTO.path(out), state)
-        try:
-            AUTO.submit(out)
-        except ValueError:
-            pass
+        _use_takes(out, demand['pasta_takes'])
     return view(did)
 
 
@@ -1319,7 +1337,7 @@ def project_state(out, detailed=False):
             return result | {'marcacoes': markers} | {'status': 'concluida', 'mensagem': 'Entrega pronta.', 'entrega': auto.get('entrega'), 'progresso': 100,
                              'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
         message = auto.get('mensagem') or ''
-        takes_folder = phase == 'takes' and 'pasta dos takes' in message.lower()
+        takes_folder = phase == 'takes' and ('pasta dos takes' in message.lower() or 'não contém imagens ou vídeos compatíveis' in message.lower())
         # Interrompida sem pendência humana (app fechado no meio): pode continuar sozinha.
         resumable = message.startswith('A execução foi interrompida') and not raw.get('pausa_manual')
         review = None if takes_folder or resumable or raw.get('pausa_manual') else review_for(out, message)
@@ -1351,7 +1369,7 @@ def project_state(out, detailed=False):
         account = not review and any(k in message for k in (
             'chave do serviço de voz', 'créditos do serviço de voz', 'conta do serviço de voz precisa',
             'modelo de voz escolhido não está disponível', 'não tem permissão para gerar fala'))
-        labels = {'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Buscar menções'}
+        labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Buscar menções'}
         action = ({'tipo': 'takes', 'rotulo': 'Escolher takes'} if takes_folder else
                   {'tipo': 'ajustes', 'rotulo': 'Abrir Ajustes → Integrações'} if account else
                   {'tipo': 'regenerar', 'rotulo': 'Regenerar trecho'} if review and review['tipo'] == 'falha-voz' else
@@ -1585,7 +1603,28 @@ def review_for(out, message, *, plan=None):
     if match:
         speakers = [x.strip() for x in match[1].split(',') if x.strip()]
         samples = plan.get('samples') or {}
-        return {'tipo': 'vozes', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.', 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp)} for sp in speakers]}
+        saved = preferences()['vozes']
+        state = AUTO.load(out) or {}
+        try:
+            from . import experiencia as XP
+            provider = XP.preferences(out).get('provider') or 'elevenlabs'
+        except Exception:
+            provider = 'elevenlabs'
+        return {'tipo': 'vozes', 'provider': provider, 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.',
+                'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp),
+                              'clonavel': bool((samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file())
+                                          and sp not in ((state.get('config') or {}).get('clone_recusado') or []),
+                              'atual': _valid_voice((state.get('config') or {}).get('vozes', {}).get(sp)) or _valid_voice(saved.get(sp)),
+                              'aviso': 'A voz clonada deste speaker precisa de verificação no ElevenLabs. Escolha outra voz, ou verifique-a no site e escolha-a na lista.'
+                                       if sp in ((state.get('config') or {}).get('clone_recusado') or []) else ''}
+                             for sp in speakers]}
+    if message.startswith('Não consegui confirmar todos os preços no áudio'):
+        rows = [r for r in plan['itens'] if isinstance(r.get('audio'), dict) and r['audio'].get('fit') and 'preco_ouvido' in r['audio']]
+        if not rows:
+            return None
+        return {'tipo': 'precos', 'titulo': f'Ouça {len(rows)} fala{"s" if len(rows) > 1 else ""} de preço que o app não conseguiu confirmar.',
+                'itens': [{'id': r['id'], 'novo': r['novo'], 'audio': r['audio']['fit'], 'hash': r['audio'].get('texto_hash', ''),
+                           'ouvido': r['audio']['preco_ouvido'], 'inicio_ms': r['inicio_ms']} for r in rows[:20]]}
     if message.startswith('Um áudio tem alertas'):
         rows = [r for r in plan['itens'] if r.get('aprovado') and isinstance(r.get('audio'), dict) and r['audio'].get('fit')
                 and not r['audio'].get('aprovado') and (r['audio'].get('analise') or {}).get('alertas')]
@@ -1718,21 +1757,54 @@ def apply_review(out, action, body):
         if not isinstance(voices, dict) or not voices or any(
                 not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', str(k)) or not isinstance(v, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', v.strip())
                 for k, v in voices.items()):
-            raise ValueError('Informe o ID da voz de cada speaker (letras, números, - e _).')
+            raise ValueError('Escolha a voz de cada speaker.')
         voices = {k: v.strip() for k, v in voices.items()}
+        # CLONAR: o app cria a voz a partir da amostra do próprio speaker, sem ID para copiar.
+        cloned = sorted(k for k, v in voices.items() if v == CLONE)
+        chosen = {k: v for k, v in voices.items() if v != CLONE}
         from . import vozes as VOICES
-        for speaker, voice in voices.items():
+        for speaker, voice in chosen.items():
             problem = VOICES.voice_id_problem(voice)
             if problem:
-                raise ValueError(f'Speaker {speaker}: {problem}. Cole o Voice ID copiado do serviço de voz (no ElevenLabs, em My Voices).')
+                raise ValueError(f'Speaker {speaker}: {problem}. Escolha a voz na lista da sua conta.')
+        if cloned:
+            samples = T.load(out).get('samples') or {}
+            missing = [sp for sp in cloned if not (samples.get(sp) or {}).get('arquivo') or not (Path(out) / samples[sp]['arquivo']).is_file()]
+            if missing:
+                raise ValueError('Ainda não há amostra do speaker ' + ', '.join(missing) + ' para clonar. Escolha uma voz da sua conta.')
         with T.LOCK:
             state = AUTO.load(out)
             if not state:
                 raise ValueError('Este projeto não está no modo automático.')
-            state['config']['vozes'] = dict(state['config'].get('vozes') or {}, **voices)
+            current = {k: v for k, v in (state['config'].get('vozes') or {}).items() if k not in cloned}
+            state['config']['vozes'] = dict(current, **chosen)
+            state['config']['clonar'] = sorted(set(state['config'].get('clonar') or []) - set(chosen) | set(cloned))
             T.write(AUTO.path(out), state)
-        if body.get('padrao') is True:
-            preferences({'vozes': dict(preferences()['vozes'], **voices)})
+        keep = body.get('padrao')
+        keep = chosen if keep is True else {k: v for k, v in chosen.items() if isinstance(keep, list) and k in keep}
+        if keep:
+            preferences({'vozes': dict(preferences()['vozes'], **keep)})
+    elif action == 'precos':
+        decisions = body.get('decisoes')
+        if not isinstance(decisions, dict) or not decisions or any(v not in ('ok', 'gerar') for v in decisions.values()):
+            raise ValueError('Ouça cada fala e diga se o preço está certo ou se deve ser gerado de novo.')
+        hashes = body.get('hashes') or {}
+        with T.LOCK:
+            plan = T.load(out)
+            rows = {r['id']: r for r in plan['itens']}
+            if decisions.keys() - rows.keys():
+                raise ValueError('Uma fala mudou. Atualize a VSL.')
+            for rid, choice in decisions.items():
+                audio = rows[rid].get('audio') or {}
+                if hashes.get(rid) and hashes[rid] != audio.get('texto_hash'):
+                    raise ValueError('O texto de uma fala mudou. Atualize a VSL.')
+                audio.pop('preco_ouvido', None)
+                if choice == 'ok':
+                    audio['preco_conferido'] = audio.get('texto_hash', '')
+                else:
+                    # Sem o áudio encaixado, a etapa de vozes gera esta fala de novo ao continuar.
+                    rows[rid]['audio'] = {}
+            T.write(T.plan_path(out), plan)
     elif action == 'audios':
         approve = body.get('aprovar') or {}
         moves = body.get('speaker') or {}
@@ -1790,7 +1862,7 @@ def _assign_speakers(out, chosen, new=None):
 
 
 SEARCH_PRODUCT = None
-REVIEWS = {'pular-fala', 'pular-falhas', 'sobreposicao', 'alerta-roteiro', 'identificar', 'kits', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta'}
+REVIEWS = {'pular-fala', 'pular-falhas', 'sobreposicao', 'alerta-roteiro', 'identificar', 'kits', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'}
 
 
 def _public(state):
@@ -2053,6 +2125,9 @@ def act(card_id, action, body=None, profile=None):
             AUTO.submit(out)
         elif action == 'pausar':
             AUTO.pause(out)
+        elif action == 'takes':
+            # Projeto aberto fora da esteira (sem demanda): a pasta vai direto para o modo automático.
+            _use_takes(out, _takes_folder(body.get('pasta')))
         elif action == 'arquivar':
             from . import projetos as PROJ
             PROJ.write_meta(out, arquivado=body.get('valor', True) is not False)

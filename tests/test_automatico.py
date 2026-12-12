@@ -121,6 +121,64 @@ class AutomaticFlowTests(unittest.TestCase):
         validate.assert_not_called()
         samples.assert_called_once()
 
+    def test_speaker_marked_to_clone_uses_its_sample_once(self):
+        sample = self.out / 'trocas/amostras/b.mp3'
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(self.tts, sample)
+        plan = T.load(self.out)
+        plan['samples'] = {'B': {'arquivo': 'trocas/amostras/b.mp3'}}
+        T.write(T.plan_path(self.out), plan)
+        state = A.load(self.out)
+        state['config']['vozes'] = {'A': 'voice_a', 'B': '33'}
+        state['config']['clonar'] = ['B']
+        T.write(A.path(self.out), state)
+        seen = {}
+
+        def generate(job, out, options, key):
+            seen.update(options)
+            result = self.voice(job, out, options, key)
+            return result | {'vozes_criadas': {'B': 'clone_do_b_123'}}
+
+        job = self.job()
+        with patch.object(M, 'JOBS', {job.id: job}), patch.object(V, 'validate', return_value='TEST_ONLY'), \
+             patch.object(V, 'generate', side_effect=generate), patch.object(L, 'clip_words', side_effect=lambda job,out,tmap: self.heard(job,out)):
+            A.run(job, self.out)
+        self.assertNotIn('B', seen['voices'], 'o ID inválido do B não é usado')
+        self.assertTrue(seen['autoriza_clonagem'])
+        saved = A.load(self.out)['config']
+        self.assertEqual(saved['vozes']['B'], 'clone_do_b_123', 'a próxima tentativa usa a voz clonada')
+        self.assertEqual(saved['clonar'], [])
+
+    def test_clone_that_needs_verification_goes_back_to_the_voice_choice(self):
+        sample = self.out / 'trocas/amostras/b.mp3'
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(self.tts, sample)
+        plan = T.load(self.out)
+        plan['samples'] = {'B': {'arquivo': 'trocas/amostras/b.mp3'}}
+        T.write(T.plan_path(self.out), plan)
+        state = A.load(self.out)
+        state['config']['clonar'] = ['B']
+        T.write(A.path(self.out), state)
+
+        def generate(job, out, options, key):
+            rows = V.selected_rows(T.load(out), options, out)
+            return {'resultados': [{'id': r['id'], 'speaker': r['speaker'], 'erro': 'Esta voz exige verificação no ElevenLabs.'}
+                                   for r in rows if r['speaker'] == 'B'], 'vozes_criadas': {'B': 'clone_preso'}}
+
+        job = self.job()
+        with patch.object(M, 'JOBS', {job.id: job}), patch.object(V, 'validate', return_value='TEST_ONLY'), \
+             patch.object(V, 'generate', side_effect=generate):
+            result = A.run(job, self.out)
+        self.assertIn('Defina a voz para speaker B em ', result['pendencia'])
+        saved = A.load(self.out)['config']
+        self.assertNotIn('B', saved['vozes'], 'o clone preso não fica como voz do speaker')
+        self.assertEqual(saved['clone_recusado'], ['B'])
+        from plataforma import esteira as E
+        review = E.review_for(self.out, result['pendencia'])
+        speaker = next(x for x in review['speakers'] if x['speaker'] == 'B')
+        self.assertFalse(speaker['clonavel'], 'não sugere clonar de novo')
+        self.assertIn('verificação', speaker['aviso'])
+
     def test_interrupt_and_deduplicate(self):
         job = self.job()
         with patch.object(M, 'JOBS', {job.id: job}), patch.object(M, 'submit') as enqueue:
@@ -162,6 +220,34 @@ class AutomaticFlowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '01:00'):
                 A.verify_offer_audio(self.job(), self.out)
             A.verify_offer_audio(self.job(), self.out)
+
+    def test_price_the_editor_confirmed_is_not_asked_again(self):
+        from types import SimpleNamespace
+        from plataforma import esteira as E
+        plan = T.load(self.out)
+        row = plan['itens'][0]
+        row.update(novo='$39 per bottle.', audio={'fit': 'x.mp3', 'texto_hash': 'h1'})
+        T.write(T.plan_path(self.out), plan)
+        item = {'inicio': 60, 'fim': 65, 'row': row}
+        heard = [[{'w': '$49', 's': 61}]]
+        with patch.object(L, 'TimeMap', return_value=SimpleNamespace(replaced=lambda: [item])), \
+                patch.object(L, 'clip_words', return_value=heard):
+            with self.assertRaisesRegex(ValueError, 'preços'):
+                A.verify_offer_audio(self.job(), self.out)
+        review = E.review_for(self.out, 'Não consegui confirmar todos os preços no áudio em 01:00.')
+        self.assertEqual(review['tipo'], 'precos')
+        self.assertEqual(review['itens'][0]['ouvido'], '$49')
+        with patch.object(A, 'submit'):
+            E.apply_review(self.out, 'precos', {'decisoes': {row['id']: 'ok'}, 'hashes': {row['id']: 'h1'}})
+        row = T.load(self.out)['itens'][0]
+        self.assertEqual(row['audio']['preco_conferido'], 'h1')
+        item['row'] = row
+        with patch.object(L, 'TimeMap', return_value=SimpleNamespace(replaced=lambda: [item])), \
+                patch.object(L, 'clip_words', return_value=heard):
+            A.verify_offer_audio(self.job(), self.out)
+        with patch.object(A, 'submit'):
+            with self.assertRaises(ValueError):
+                E.apply_review(self.out, 'precos', {'decisoes': {row['id']: 'talvez'}})
 
     @patch.object(A, 'CAPTIONS', True)
     def test_caption_confirmation_resumes_without_reshuffling_coverage(self):

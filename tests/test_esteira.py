@@ -420,7 +420,8 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(review['itens'][0]['mencoes'], ['Glukashield'])
             self.assertEqual(review['fonte'], '_fonte.mp4')
             voices = E.review_for(out, 'Defina a voz para speaker A em Gerar falas por speaker. As amostras locais estão disponíveis.')
-            self.assertEqual(voices['speakers'], [{'speaker': 'A', 'amostra': 'trocas/amostras/a.mp3'}])
+            self.assertEqual(voices['speakers'], [{'speaker': 'A', 'amostra': 'trocas/amostras/a.mp3', 'clonavel': False, 'atual': '', 'aviso': ''}])
+            self.assertIn(voices['provider'], ('elevenlabs', 'minimax'))
             self.assertIsNone(E.review_for(out, 'A legenda ficou vazia.'))
         with patch.object(T, 'save') as save, patch.object(A, 'submit') as submit:
             E.apply_review(out, 'mencoes', {'decisoes': {'r1': True, 'r2': False}})
@@ -436,6 +437,42 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(E.preferences()['vozes'], {'A': 'voz_a'})
             with self.assertRaises(ValueError):
                 E.apply_review(out, 'vozes', {'vozes': {'A': 'id com espaço'}})
+
+    def test_voice_review_clones_from_the_speaker_sample_without_an_id(self):
+        out = self.root / 'clone'
+        (out / 'trocas/amostras').mkdir(parents=True)
+        (out / 'trocas/amostras/a.mp3').write_bytes(b'x')
+        plan = {'speakers': ['A', 'B'], 'samples': {'A': {'arquivo': 'trocas/amostras/a.mp3'}}, 'itens': []}
+        state = {'config': {'vozes': {'A': '1', 'B': 'vb_antiga_voz'}}}
+        with patch.object(T, 'load', return_value=plan), patch.object(A, 'load', return_value=state), \
+                patch.object(T, 'write'), patch.object(A, 'submit'):
+            review = E.review_for(out, 'Defina a voz para speaker A, B em Gerar falas por speaker.')
+            self.assertEqual([(x['speaker'], x['clonavel'], x['atual']) for x in review['speakers']],
+                             [('A', True, ''), ('B', False, 'vb_antiga_voz')], 'ID inválido não aparece como voz atual')
+            E.apply_review(out, 'vozes', {'vozes': {'A': 'CLONAR', 'B': 'voz_da_conta_b'}, 'padrao': ['A', 'B']})
+            self.assertEqual(state['config']['vozes'], {'B': 'voz_da_conta_b'}, 'o ID inválido do A sai')
+            self.assertEqual(state['config']['clonar'], ['A'])
+            self.assertEqual(E.preferences()['vozes'], {'B': 'voz_da_conta_b'}, 'clone não vira voz padrão')
+            with self.assertRaisesRegex(ValueError, 'amostra'):
+                E.apply_review(out, 'vozes', {'vozes': {'B': 'CLONAR'}})
+            E.apply_review(out, 'vozes', {'vozes': {'A': 'voz_da_conta_a'}})
+            self.assertEqual(state['config']['clonar'], [], 'escolher uma voz desfaz a clonagem')
+
+    def test_opened_project_accepts_the_takes_folder_on_the_panel(self):
+        out = self.root / 'projeto_aberto'
+        out.mkdir()
+        takes = self.root / 'takes_produto'
+        takes.mkdir()
+        (takes / '1 POTE.mp4').write_bytes(b'x')
+        state = {'config': {'pasta': ''}}
+        with patch.object(E.STORAGE, 'job_folder', return_value=out), patch.object(E.STORAGE, 'is_job', return_value=True), \
+                patch.object(A, 'load', return_value=state), patch.object(T, 'write'), patch.object(A, 'submit') as submit, \
+                patch.object(E, 'detail', return_value={}):
+            E.act('projeto:projeto_aberto', 'takes', {'pasta': str(takes)})
+            self.assertEqual(state['config']['pasta'], str(takes.resolve()))
+            submit.assert_called_once_with(out)
+            with self.assertRaisesRegex(ValueError, 'pasta'):
+                E.act('projeto:projeto_aberto', 'takes', {'pasta': str(self.root / 'nao_existe')})
 
     def test_product_without_folder_uses_the_single_ugc_folder(self):
         takes = self.root / 'takes'

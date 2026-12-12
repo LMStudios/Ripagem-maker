@@ -84,6 +84,10 @@ def handle(handler, method, path):
         elif method == 'POST' and path == '/api/esteira/sincronizar':
             warning = E.sync_sources(force=True)
             _send(handler, 200, E.board() | {'aviso': warning})
+        elif method == 'GET' and path == '/api/esteira/vozes-conta':
+            from . import vozes as VOICES
+            provider = query.get('provider', ['elevenlabs'])[0]
+            _send(handler, 200, {'provider': provider, 'vozes': VOICES.account_voices(provider, refresh=query.get('atualizar', [''])[0] == '1')})
         elif method == 'POST' and path == '/api/esteira/original-fala':
             body = _body(handler)
             _send(handler, 200, E.reveal_original_speech(str(body.get('id', '')), str(body.get('trecho', ''))))

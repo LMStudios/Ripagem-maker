@@ -219,13 +219,32 @@ def verify_offer_audio(job, out):
         return Counter(VAL.price_key(match) for match in VAL.RX_PRICE.finditer(text))
 
     tmap = L.TimeMap(out)
+    missing = []
     for item, heard in zip(tmap.replaced(), L.clip_words(job, out, tmap), strict=True):
-        expected = amounts(item['row']['novo'])
-        spoken = amounts(' '.join(word['w'] for word in heard))
-        if expected - spoken:
-            timestamp = round(item['inicio'])
-            raise ValueError(f'Não consegui confirmar todos os preços no áudio em {timestamp // 60:02d}:{timestamp % 60:02d}. '
-                             'Confira o áudio e a legenda antes de retomar.')
+        row = item['row']
+        audio = row.get('audio') or {}
+        # O editor já ouviu esta fala e confirmou o preço: não pergunta de novo.
+        if audio.get('preco_conferido') and audio.get('preco_conferido') == audio.get('texto_hash'):
+            continue
+        expected = amounts(row['novo'])
+        spoken = ' '.join(word['w'] for word in heard)
+        if expected - amounts(spoken):
+            missing.append((row.get('id', ''), round(item['inicio']), spoken))
+    with T.LOCK:
+        plan = T.load(out)
+        flagged = {rid: text for rid, _, text in missing}
+        for row in plan['itens']:
+            audio = row.get('audio')
+            if isinstance(audio, dict):
+                if row['id'] in flagged:
+                    audio['preco_ouvido'] = flagged[row['id']][:300]
+                else:
+                    audio.pop('preco_ouvido', None)
+        T.write(T.plan_path(out), plan)
+    if missing:
+        timestamp = missing[0][1]
+        raise ValueError(f'Não consegui confirmar todos os preços no áudio em {timestamp // 60:02d}:{timestamp % 60:02d}. '
+                         'Confira o áudio e a legenda antes de retomar.')
 
 
 def run(job, out):
@@ -310,8 +329,14 @@ def run(job, out):
                 options['row_ids'] = [retry]
             rows = V.selected_rows(T.load(out), options, out)
             mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items() if voice.strip()}
-            missing = sorted({r['speaker'] for r in rows if not mapping.get(r['speaker'], '').strip()})
-            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and V.voice_id_problem(mapping.get(sp))}
+            # Speakers marcados para clonar usam a amostra do próprio speaker: sem ID para copiar.
+            samples = T.load(out).get('samples') or {}
+            clone = {sp for sp in (config.get('clonar') or [])
+                     if (samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file()}
+            for sp in clone:
+                mapping.pop(sp, None)
+            missing = sorted({r['speaker'] for r in rows if r['speaker'] not in clone and not mapping.get(r['speaker'], '').strip()})
+            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and sp not in clone and V.voice_id_problem(mapping.get(sp))}
             if missing or invalid:
                 T.sample_job(job, out)
                 why = ''.join(f' O speaker {sp}: {reason}.' for sp, reason in invalid.items())
@@ -319,12 +344,44 @@ def run(job, out):
                                  ' em Gerar falas por speaker. As amostras locais estão disponíveis.' + why +
                                  (' Copie o Voice ID da voz no serviço de voz (no ElevenLabs, em My Voices, 20 caracteres).' if invalid else ''))
             options['voices'] = mapping
+            if clone:
+                options['autoriza_clonagem'] = True
             key = V.validate(out, options)
             T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
+            created = result.get('vozes_criadas') or {}
+            # Clone que o serviço só libera depois de verificado: não serve para gerar agora.
+            unverified = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and 'exige verificação' in r.get('erro', '')})
+            created = {sp: v for sp, v in created.items() if sp not in unverified}
+            if unverified:
+                config['vozes'] = {sp: v for sp, v in (config.get('vozes') or {}).items() if sp not in unverified}
+                config['clonar'] = sorted(set(config.get('clonar') or []) - set(unverified))
+                # Clonar de novo daria outra voz presa na verificação: a tela não sugere a clonagem.
+                config['clone_recusado'] = sorted(set(config.get('clone_recusado') or []) | set(unverified))
+                with T.LOCK:
+                    saved = load(out)
+                    if saved:
+                        saved['config']['vozes'] = {sp: v for sp, v in (saved['config'].get('vozes') or {}).items() if sp not in unverified}
+                        saved['config']['clonar'] = config['clonar']
+                        saved['config']['clone_recusado'] = config['clone_recusado']
+                        T.write(path(out), saved)
+            if created:
+                # A voz clonada fica salva no projeto: uma nova tentativa usa a mesma voz, sem clonar de novo.
+                config['vozes'] = dict(config.get('vozes') or {}, **created)
+                config['clonar'] = sorted(set(config.get('clonar') or []) - set(created))
+                with T.LOCK:
+                    saved = load(out)
+                    if saved:
+                        saved['config']['vozes'] = dict(saved['config'].get('vozes') or {}, **created)
+                        saved['config']['clonar'] = config['clonar']
+                        T.write(path(out), saved)
             # Voz inexistente na conta: repetir não adianta. Volta para a escolha da voz do speaker.
             wrong = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and
                             ('não existe na conta' in r.get('erro', '') or 'não encontrou a voz' in r.get('erro', ''))})
+            if unverified:
+                raise ValueError('Defina a voz para speaker ' + ', '.join(unverified) +
+                                 ' em Gerar falas por speaker. O ElevenLabs pede a verificação da voz clonada deste speaker '
+                                 'antes de usá-la. Escolha outra voz da sua conta, ou verifique a voz no site e escolha-a na lista.')
             if wrong:
                 raise ValueError('Defina a voz para speaker ' + ', '.join(wrong) +
                                  ' em Gerar falas por speaker. O serviço de voz não encontrou o Voice ID salvo. '
@@ -407,9 +464,9 @@ def run(job, out):
         if not visual_plan.get('sem_takes'):
             if not (visual_plan.get('root') or config['pasta']):
                 raise ValueError('Escolha a pasta dos takes deste produto para montar as sobreposições.')
-            if prices and not visual_plan.get('mentions'):
+            if prices and (not visual_plan.get('mentions') or not VIS.basis_ok(out, visual_plan.get('basis'))):
                 prepare_offer_mentions(out, T.approved(T.load(out)))
-            VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6))
+            VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6), redo_mentions=True)
 
         if not CAPTIONS:
             # Legendas desativadas: a automática entrega só o XML, como o botão "Gerar XML para o Premiere".

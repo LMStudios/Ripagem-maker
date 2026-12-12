@@ -74,6 +74,9 @@ REFUSALS={
     'invalid_api_key':('A chave do serviço de voz é inválida. Atualize a chave em Ajustes → Integrações.','conta'),
     'quota_exceeded':('Os créditos do serviço de voz acabaram. Recarregue a conta e tente de novo.','conta'),
     'payment_required':('A conta do serviço de voz precisa de pagamento ou de um plano que permita esta voz.','conta'),
+    # Voz clonada que o ElevenLabs só libera depois da verificação (captcha de voz) no site.
+    'detected_captcha_voice':('Esta voz exige verificação no ElevenLabs antes de gerar falas. Verifique a voz no site ou escolha outra voz para este speaker.','voz'),
+    'voice_access_denied':('Esta voz exige verificação no ElevenLabs antes de gerar falas. Verifique a voz no site ou escolha outra voz para este speaker.','voz'),
     'missing_permissions':('A chave do serviço de voz não tem permissão para gerar fala. Crie uma chave com acesso a Text to Speech.','conta'),
 }
 
@@ -148,6 +151,38 @@ def clone(provider,key,path,label,job=None):
     voice='DRStudio'+uuid.uuid4().hex
     retrying(lambda:minimax_ok(requests.post('https://api.minimax.io/v1/voice_clone',headers=headers,json={'file_id':fileid,'voice_id':voice,'need_noise_reduction':False,'need_volume_normalization':False},timeout=(20,180)),key),job,'Clonagem',only_rate_limit=True)
     return voice,False
+
+ACCOUNT_CACHE={};ACCOUNT_TTL=300
+
+
+def account_voices(provider,refresh=False):
+    """Vozes da conta do serviço, para escolher pelo nome em vez de colar o ID.
+
+    Cache curto: a lista muda pouco e a tela abre várias vezes por VSL.
+    """
+    if provider not in MODELS:raise ValueError('Escolha ElevenLabs ou MiniMax.')
+    cached=ACCOUNT_CACHE.get(provider)
+    if cached and not refresh and time.time()-cached[0]<ACCOUNT_TTL:return cached[1]
+    try:key=C.key(provider)
+    except RuntimeError as error:raise ValueError(str(error)) from None
+    voices=[]
+    if provider=='elevenlabs':
+        r=retrying(lambda:response_ok(requests.get('https://api.elevenlabs.io/v1/voices',headers={'xi-api-key':key},timeout=(15,30)),key),None,'Lista de vozes',delays=(1,3))
+        for v in r.json().get('voices') or []:
+            if v.get('voice_id'):
+                voices.append({'id':v['voice_id'],'nome':str(v.get('name') or v['voice_id']).strip()[:80],
+                               'tipo':'clonada' if v.get('category') in ('cloned','professional') else 'biblioteca' if v.get('category')=='premade' else str(v.get('category') or ''),
+                               'previa':v.get('preview_url') or ''})
+    else:
+        data=retrying(lambda:minimax_ok(requests.post('https://api.minimax.io/v1/get_voice',headers={'Authorization':'Bearer '+key},json={'voice_type':'all'},timeout=(15,30)),key),None,'Lista de vozes',delays=(1,3))
+        for group,kind in (('voice_cloning','clonada'),('voice_generation','criada'),('system_voice','biblioteca')):
+            for v in data.get(group) or []:
+                if v.get('voice_id'):voices.append({'id':v['voice_id'],'nome':str(v.get('voice_name') or v['voice_id']).strip()[:80],'tipo':kind,'previa':''})
+    order={'clonada':0,'criada':1}
+    voices.sort(key=lambda v:(order.get(v['tipo'],2),v['nome'].lower()))
+    ACCOUNT_CACHE[provider]=(time.time(),voices)
+    return voices
+
 
 def delete_created(provider,key,voice):
     if provider=='elevenlabs':r=requests.delete('https://api.elevenlabs.io/v1/voices/'+voice,headers={'xi-api-key':key},timeout=(20,60));response_ok(r,key)
@@ -225,7 +260,7 @@ def submit(out,options):
 
 def generate(job,out,options,key):
     provider=options['provider'];model=options['model'];plan=T.load(out);rows=selected_rows(plan,options,out)
-    mapping={s:str(v).strip() for s,v in options.get('voices',{}).items()};created=[];results=[];warnings=[];blocked={}
+    mapping={s:str(v).strip() for s,v in options.get('voices',{}).items()};created=[];clones={};results=[];warnings=[];blocked={}
     folder=Path(out)/'trocas'/'gerados';folder.mkdir(parents=True,exist_ok=True)
     def progress(stage,row=None):
         job.pct=len(results)/len(rows)
@@ -253,7 +288,7 @@ def generate(job,out,options,key):
                 if not voice:
                     sample=plan['samples'][speaker];job.step='Clonando speaker '+speaker;progress('Criando voz do speaker',row)
                     voice,verification=clone(provider,key,Path(out)/sample['arquivo'],'DR Studio · Speaker '+speaker+' · '+job.id,job=job)
-                    created.append(voice);mapping[speaker]=voice
+                    created.append(voice);mapping[speaker]=voice;clones[speaker]=voice
                     if verification:
                         blocked[speaker]='Esta voz exige verificação no ElevenLabs. Confira sua conta e informe o ID de uma voz verificada.'
                         raise ValueError(blocked[speaker])
@@ -286,7 +321,7 @@ def generate(job,out,options,key):
         elif created:warnings.append('Clones criados nesta geração foram mantidos na sua conta: '+', '.join(created))
     job.step='Geração concluída — ouça e aprove os áudios' if not any('erro' in r for r in results) else 'Geração encerrada com frases pendentes — confira os erros'
     progress('Concluído' if not any('erro' in r for r in results) else 'Concluído com pendências')
-    return {'resultados':results,'avisos':warnings,'cobranca':'As gerações usam créditos da conta; novas tentativas podem ser cobradas.'}
+    return {'resultados':results,'avisos':warnings,'vozes_criadas':clones,'cobranca':'As gerações usam créditos da conta; novas tentativas podem ser cobradas.'}
 
 
 def sample(out,options):

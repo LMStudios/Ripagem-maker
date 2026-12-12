@@ -819,7 +819,7 @@ def replace_segment(out,body):
             state['prepared']=None;write(out,state)
         return state
 
-def automatic(job,out,root='',max_clip_s=6):
+def automatic(job,out,root='',max_clip_s=6,redo_mentions=False):
     """Encadeia o preparo local; reaproveita ajustes e interrompe em pendências."""
     def phase(text):
         if job.cancel:raise M.Cancelled()
@@ -833,7 +833,8 @@ def automatic(job,out,root='',max_clip_s=6):
     if not state['assets']:raise ValueError('A pasta não contém imagens ou vídeos compatíveis.')
     phase('2/4 · Identificando as menções')
     if not basis_ok(out,state.get('basis')):
-        if state['mentions'] and not T.load(out).get('somente_valores'):raise ValueError('A transcrição ou os kits mudaram. Identifique as menções novamente antes de continuar.')
+        # Na ripagem automática as menções foram achadas pelo próprio app: ele as acha de novo em vez de parar.
+        if state['mentions'] and not redo_mentions and not T.load(out).get('somente_valores'):raise ValueError('A transcrição ou os kits mudaram. Identifique as menções novamente antes de continuar.')
         state=detect(out)
     else:
         state=correct_saved_price_mentions(out)
