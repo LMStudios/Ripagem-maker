@@ -436,3 +436,31 @@ html body .btn.pri,html body button.pri,html body button.sl-primary{box-shadow:0
 html body .btn.pri:not([aria-disabled=true]):hover,html body button.pri:not(:disabled):hover,html body button.sl-primary:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 6px 16px var(--action-shadow)}
 html body button:disabled,html body .btn[aria-disabled=true]{opacity:.5;cursor:not-allowed}
 @media(prefers-reduced-motion:reduce){html body button,html body .btn{transition:none}html body .btn.pri:hover,html body button.pri:hover{transform:none}}
+
+/* ------------------------------------------------------------------ boas-vindas: pasta sugerida, um clique para começar */
+html body .setup-v2{max-width:520px;padding:32px 32px 26px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:20px;box-shadow:0 24px 70px rgba(20,40,30,.22)}
+html body .setup-v2::backdrop{background:rgba(22,40,32,.38);backdrop-filter:blur(4px)}
+html body .setup-v2 .setup-eyebrow{font-size:12px;font-weight:650;letter-spacing:.04em}
+html body .setup-v2 h2{font-size:24px;line-height:1.2;margin:8px 0 8px}
+html body .setup-v2 .setup-lead{color:var(--mute);margin:0 0 20px}
+html body .setup-folder{display:flex;align-items:center;gap:14px;padding:16px;border-radius:14px;background:var(--acc-soft);border:1px solid var(--acc-line)}
+html body .setup-folder-icon{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--acc);color:#fff}
+html body .setup-folder-icon svg{width:22px;height:22px}
+html body .setup-folder-text{display:grid;gap:2px;min-width:0}
+html body .setup-folder-text b{font-size:15px}
+html body .setup-folder-text code{font:12.5px var(--mono);color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body .setup-inside{list-style:none;display:flex;flex-wrap:wrap;gap:8px 18px;margin:14px 0 22px;padding:0;color:var(--mute);font-size:13px}
+html body .setup-inside li{display:flex;align-items:center;gap:6px}
+html body .setup-inside svg{width:16px;height:16px;color:var(--acc)}
+html body .setup-actions{display:flex;gap:10px;flex-wrap:wrap}
+html body .setup-actions .pri{flex:1;min-height:46px;font-size:14.5px;background:var(--acc-strong);border-color:var(--acc-strong);color:#fff}
+html body .setup-actions .pri:not(:disabled):hover{background:var(--acc-hover)}
+html body .setup-actions .ghost{min-height:46px;background:var(--panel);border:1px solid var(--line-2);color:var(--ink)}
+html body .setup-manual{margin-top:16px;font-size:13px}
+html body .setup-manual summary{cursor:pointer;color:var(--mute);width:max-content}
+html body .setup-manual summary:hover{color:var(--ink)}
+html body .setup-manual label{display:block;margin:10px 0 6px;font-weight:600}
+html body .setup-manual input{width:100%;box-sizing:border-box;padding:10px 12px}
+html body .setup-v2 #setup-status{min-height:1em;margin:12px 0 0;font-size:13px;color:var(--mute)}
+html body .setup-v2 #setup-status.err{color:var(--err)}
+@media(max-width:520px){html body .setup-v2{padding:24px 20px}html body .setup-actions{flex-direction:column}}

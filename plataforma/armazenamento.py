@@ -96,7 +96,31 @@ def save_treatment_settings(value):
 
 def status():
     cfg=read()
-    return {'pastas_projetos':cfg.get('pastas_projetos',[]),'limpeza_auto':cleanup_settings(),'tratamento_audio':treatment_settings(),'configuracao_inicial':bool(cfg.get('pasta_principal')),'pasta_disponivel':Path(cfg['pasta_principal']).is_dir() if cfg.get('pasta_principal') else False,'pasta_principal':cfg.get('pasta_principal',''),'pastas':{k:str(current(k)) for k in SUB},'anteriores':cfg.get('anteriores',[]),'margem_fala_ms':cfg.get('margem_fala_ms',200),'margem_visual_ms':cfg.get('margem_visual_ms',DEFAULT_VISUAL_MARGIN_MS)}
+    return {'pastas_projetos':cfg.get('pastas_projetos',[]),'limpeza_auto':cleanup_settings(),'tratamento_audio':treatment_settings(),'configuracao_inicial':bool(cfg.get('pasta_principal')),'pasta_disponivel':Path(cfg['pasta_principal']).is_dir() if cfg.get('pasta_principal') else False,'pasta_principal':cfg.get('pasta_principal',''),'pasta_sugerida':str(Path.home()/'Documents'/'Ripagem Maker'),'pastas':{k:str(current(k)) for k in SUB},'anteriores':cfg.get('anteriores',[]),'margem_fala_ms':cfg.get('margem_fala_ms',200),'margem_visual_ms':cfg.get('margem_visual_ms',DEFAULT_VISUAL_MARGIN_MS),'voz_padrao':voice_defaults(cfg)}
+
+VOICE_PROVIDERS={'elevenlabs':('eleven_multilingual_v2','eleven_turbo_v2_5','eleven_v3'),'minimax':('speech-2.8-hd','speech-2.8-turbo')}
+
+def voice_defaults(cfg=None):
+    """Serviço e modelo usados ao abrir um projeto novo, e o preço que o usuário informou por 1.000 caracteres."""
+    cfg=read() if cfg is None else cfg;pref=cfg.get('preferencias_voz',{})
+    provider=pref.get('provider') if pref.get('provider') in VOICE_PROVIDERS else 'elevenlabs'
+    model=pref.get('model') if pref.get('model') in VOICE_PROVIDERS[provider] else VOICE_PROVIDERS[provider][0]
+    prices={k:v for k,v in (cfg.get('custo_voz_1k') or {}).items() if k in VOICE_PROVIDERS and isinstance(v,(int,float)) and not isinstance(v,bool)}
+    return {'provider':provider,'model':model,'custo_1k':prices}
+
+def save_voice_defaults(value):
+    if not isinstance(value,dict):raise ValueError('Ajustes de voz inválidos.')
+    provider,model=value.get('provider'),value.get('model')
+    if provider not in VOICE_PROVIDERS or model not in VOICE_PROVIDERS[provider]:raise ValueError('Escolha um serviço e um modelo de voz válidos.')
+    prices={}
+    for key,price in (value.get('custo_1k') or {}).items():
+        if key not in VOICE_PROVIDERS:raise ValueError('Serviço de voz desconhecido.')
+        if price in (None,''):continue
+        if isinstance(price,bool) or not isinstance(price,(int,float)) or not 0<=price<=100:raise ValueError('Informe o preço por 1.000 caracteres entre 0 e 100 dólares.')
+        prices[key]=round(float(price),4)
+    with LOCK:
+        cfg=read();cfg['preferencias_voz']=dict(cfg.get('preferencias_voz',{}),provider=provider,model=model);cfg['custo_voz_1k']=prices;write_config(cfg)
+    return status()
 
 def save_margin(value):
     if isinstance(value,bool) or not isinstance(value,int) or not 0<=value<=500:raise ValueError('Use uma margem inteira entre 0 e 500 ms.')
