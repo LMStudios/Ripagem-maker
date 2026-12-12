@@ -20,7 +20,7 @@ def _body(handler, limit=64_000):
 
 
 # Ações que podem criar um projeto novo: o perfil da equipe é conferido online, como no envio manual.
-STARTS = {'abrir', 'autorizar', 'dados', 'reiniciar', 'video_local', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'montar-ml', 'regenerar'}
+STARTS = {'abrir', 'autorizar', 'dados', 'reiniciar', 'video_local', 'montar-ml', 'regenerar'} | E.REVIEWS
 
 
 def _fresh_profile(handler):
@@ -84,6 +84,9 @@ def handle(handler, method, path):
         elif method == 'POST' and path == '/api/esteira/sincronizar':
             warning = E.sync_sources(force=True)
             _send(handler, 200, E.board() | {'aviso': warning})
+        elif method == 'POST' and path == '/api/esteira/original-fala':
+            body = _body(handler)
+            _send(handler, 200, E.reveal_original_speech(str(body.get('id', '')), str(body.get('trecho', ''))))
         elif method == 'POST' and path == '/api/esteira/acao':
             body = _body(handler)
             action = str(body.get('acao', ''))

@@ -23,6 +23,30 @@ NUMERIC_PATTERN=(r'(?P<brl>R\$)\s*(?P<brl_int>\d{1,3}(?:\.\d{3})+|\d+)(?:,(?P<br
                  r'|(?P<int2>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?P<cent2>\d{1,2}))?\s*(?P<word>dollars?|bucks|USD)\b')
 RX_PRICE=re.compile(NUMERIC_PATTERN+'|'+SPOKEN_PATTERN,re.I)
 
+# A comparação vem antes de uma lista de valores e termina quando começa outra oração.
+_COMPARISON = re.compile(
+    r"\b(?:i(?:['’]d| would) (?:have )?pay|i could pay|people (?:were )?offering|"
+    r"(?:people|customers) (?:offered|would pay)|(?:eu )?pagaria|pessoas oferecendo|"
+    r"(?:yo )?pagaría|personas ofreciendo)\b", re.I)
+_COMPARISON_END = re.compile(r"[.!?;](?=\s|$)|\b(?:but|however|now|mas|porém|ahora|pero)\b", re.I)
+_ACTUAL_PRICE = re.compile(r"\b(?:it costs?|is priced at|our price is|you (?:only )?pay|"
+                           r"custa|nosso preço é|você paga|nuestro precio es|usted paga)\b", re.I)
+
+
+def comparison_price(text, match):
+    """Valor hipotético ou oferecido em um depoimento, fora da oferta anunciada."""
+    prefix = text[:match.start()]
+    start = max((m.end() for m in _COMPARISON_END.finditer(prefix)), default=0)
+    clause = prefix[start:]
+    markers = list(_COMPARISON.finditer(clause))
+    return bool(markers and not _ACTUAL_PRICE.search(clause, markers[-1].end()))
+
+
+def offer_prices(text, pattern=RX_PRICE):
+    return [match for match in pattern.finditer(text) if not comparison_price(text, match)]
+
+
+
 def price_key(match):
     if match.group('spoken'):return spoken_number(match.group('spoken'))
     if match.group('brl_int') or match.group('brl_int2'):

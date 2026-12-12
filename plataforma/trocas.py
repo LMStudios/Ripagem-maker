@@ -148,7 +148,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
             key=digest([p['start'],p['end'],p['text'],p['origem']]);prior=old.get(key,{})
             speaker,pending_speaker,speaker_notice=E.speaker_info(p,raw)
             row={'id':key,'inicio_ms':p['start'],'fim_ms':p['end'],'original':p['text'],'novo':p.get('novo') or p['text'],'speaker':speaker,'speaker_pendente':pending_speaker,'speaker_aviso':speaker_notice,'origem':p['origem'],'aprovado':False}
-            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','forma_revisada_texto','forma_descartada','forma_justificativa','forma_justificativa_texto','mencao_descartada') if k in prior})
+            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','forma_revisada_texto','forma_descartada','forma_justificativa','forma_justificativa_texto','mencao_descartada','sobreposicao_resolvida','oferta_original_mantida','falha_voz_aceita') if k in prior})
             if p.get('mencoes_revisar'):
                 row['mencoes_revisar']=p['mencoes_revisar']
                 if p.get('novo_sem_sugestoes') and p.get('novo')==p.get('novo_com_sugestoes'):
@@ -275,6 +275,10 @@ def save(out,updates):
             if speaker!='A_CONFIRMAR' and (speaker!=row['speaker'] or (change.get('confirmar_speaker') is True and row.get('speaker_sugerido'))):
                 row.update(speaker_pendente=False,speaker_confirmado=True,speaker_aviso='');row.pop('speaker_sugerido',None)
             if (accepted and not row['aprovado']) or change.get('forma_confirmada') is True:learned.append(row)
+            if change.get('aprovado') is True:
+                row.pop('sobreposicao_resolvida', None)
+                row.pop('oferta_original_mantida', None)
+                row.pop('falha_voz_aceita', None)
             row.update(novo=new,speaker=speaker,aprovado=accepted)
         if digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']])!=before:plan['revisao']=None;plan.pop('previa',None)
         write(plan_path(out),plan)
@@ -286,7 +290,7 @@ def save(out,updates):
 
 def approved(plan,with_audio=False):
     rows=[r for r in plan['itens'] if r['aprovado']]
-    if not rows:raise ValueError('Aprove pelo menos uma frase.')
+    if not rows and not any(r.get('falha_voz_aceita') for r in plan['itens']):raise ValueError('Aprove pelo menos uma frase.')
     price_start=plan.get('inicio_precos_ms')
     if price_start is not None and any(r['inicio_ms']<price_start for r in rows):
         raise ValueError('Há uma fala anterior à metade da VSL. Refaça a busca de preços em Falas.')
@@ -771,6 +775,16 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             position=stop;index+=1
             if not music.get('repetir'):break
     from . import fechamento as FC
+    skipped = []
+    if not visual_only:
+        for row in plan['itens']:
+            if row.get('falha_voz_aceita') and not row.get('aprovado'):
+                a, b = (round(row[key] * fps / 1000) for key in ('inicio_ms', 'fim_ms'))
+                start, end = MT.shift(a, layout['changes']), MT.shift(b, layout['changes'])
+                X.marker(seq, 'PENDÊNCIA DE ÁUDIO · tratar no Premiere', start, max(start + 1, end),
+                         'Áudio original preservado. ' + row['novo'])
+                skipped.append({'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
+                                'texto': row['novo'], 'motivo': row['falha_voz_aceita']})
     closures=FC.windows(layout['changes'],fps)
     if revisao_pendencias:
         changes = layout['changes']
@@ -815,7 +829,10 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     data=json.loads(manifest.read_text())
     data['cenas_para_conferir']=review_scenes
     if not visual_only:
-        data.update(conferencia_mencoes=coverage,**review_info)
+        from . import relatorio_ripagem as report
+        data['decisoes_revisao'] = report.review_decisions(out)
+        data['falhas_geracao_voz'] = report.voice_failures(out)
+        data.update(conferencia_mencoes=coverage, pendencias_audio_aceitas=skipped, **review_info)
         data['audios_substituidos']=[{'id':r['id'],'inicio_ms':r['inicio_ms'],'speaker':r['speaker'],
             'anterior':r['audio']['substituiu_audio'],'atual':r['audio']['fit'],'origem':r['audio'].get('provider')}
             for r in rows if r['audio'].get('substituiu_audio')]
@@ -826,7 +843,7 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     write(manifest,data)
     if not dst.is_file() or not dst.stat().st_size:raise ValueError('Não foi possível confirmar o XML no disco.')
     ET.parse(dst)
-    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'visuais':len(visuals),'broll':len(brolls),'avatares':len(layout.get('avatares',[])),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
+    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'audios_pulados':len(skipped),'visuais':len(visuals),'broll':len(brolls),'avatares':len(layout.get('avatares',[])),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
 
 def rename_delivery(out):
     """Reemite só XML/relatório quando a mídia da entrega atual continua igual."""
@@ -893,6 +910,9 @@ def preview_signature(out):
     audit=['cobertura-mencoes-1',plan.get('produto'),plan.get('produto_aliases'),plan.get('editorial',{}).get('aliases'),*[source_identity(p) if p.exists() else None for p in (raw,decisions)]]
     parts=['fechar-margens-1',audit,MT.margin_ms(),visual_margin_ms() if s.get('incluir') else None,plan.get('modo_duracao','fixo'),core,plan.get('trilha',{}),path_text(src),src.stat().st_size,src.stat().st_mtime_ns,s.get('incluir'),s.get('prepared',{}).get('signature') if s.get('incluir') and s.get('prepared') else None]
     from . import avatares as AV
+    skipped = [(r['id'], r['falha_voz_aceita']) for r in plan['itens'] if r.get('falha_voz_aceita')]
+    if skipped:
+        parts.append(skipped)
     avatars=AV.signature(out)
     # Só entra com avatar aprovado: prévias e entregas sem avatar continuam válidas.
     if avatars:parts.append(['avatares',avatars])

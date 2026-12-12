@@ -59,6 +59,78 @@ def _timestamp():
     return datetime.now(timezone.utc).isoformat()
 
 
+def review_decisions(out):
+    path = Path(out) / 'trocas' / 'decisoes_revisao.json'
+    return _read(path, {}).get('itens', [])
+
+
+def record_review_decisions(out, decisions):
+    if not decisions:
+        return
+    from .identidade_entrega import clock
+    path = Path(out) / 'trocas' / 'decisoes_revisao.json'
+    with LOCK:
+        timestamp = _timestamp()
+        events = [dict(decision, decidido_em=timestamp,
+                       timecode_inicio=clock(decision['inicio_ms'] / 1000),
+                       timecode_fim=clock(decision['fim_ms'] / 1000))
+                  for decision in decisions]
+        _write(path, {'itens': review_decisions(out) + events})
+
+
+def record_voice_failure(out, row, spoken, provider, model, stage, message):
+    from .diagnostico import redact
+    path = Path(out) / 'trocas' / 'falhas_geracao_voz.json'
+    event = {'id_fala': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
+             'texto': spoken, 'speaker': row['speaker'], 'servico': provider, 'modelo': model,
+             'fase': stage, 'erro': redact(message)[:600], 'quando': _timestamp()}
+    status = re.search(r'HTTP\s+(\d{3})', message)
+    event['http'] = int(status[1]) if status else None
+    with LOCK:
+        data = _read(path, {'itens': []})
+        data['itens'].append(event)
+        _write(path, data)
+
+
+def voice_failure_events(out):
+    path = Path(out) / 'trocas' / 'falhas_geracao_voz.json'
+    return _read(path, {}).get('itens', [])
+
+
+def voice_failures(out):
+    from .identidade_entrega import clock
+    events = voice_failure_events(out)
+    groups = {}
+    terms = {}
+    causes = {}
+    for event in events:
+        words = re.findall(r'[^\W_]+', event['texto'].casefold())
+        key = (event['id_fala'], ' '.join(words))
+        groups.setdefault(key, []).append(event)
+        cause = (event['servico'], event['modelo'], event['fase'], event['http'], event['erro'])
+        causes.setdefault(cause, set()).add(event['id_fala'])
+        for phrase in {' '.join(words[i:i + 2]) for i in range(len(words) - 1)}:
+            terms.setdefault(phrase, set()).add(event['id_fala'])
+    repeated = []
+    for failures in groups.values():
+        if len(failures) < 2:
+            continue
+        last = failures[-1]
+        repeated.append({'id_fala': last['id_fala'], 'timecode': clock(last['inicio_ms'] / 1000),
+                         'texto': last['texto'], 'falhas': len(failures),
+                         'erros': list(dict.fromkeys(f['erro'] for f in failures))})
+    expressions = sorted(((phrase, ids) for phrase, ids in terms.items() if len(ids) >= 2),
+                         key=lambda group: (-len(group[1]), group[0]))
+    return {'total_falhas': len(events), 'falas_reincidentes': sorted(repeated, key=lambda r: -r['falhas']),
+            'expressoes_em_comum': [{'texto': phrase, 'falas': len(ids)} for phrase, ids in expressions[:20]],
+            'falhas_em_varias_falas': [
+                {'servico': service, 'modelo': model, 'fase': phase, 'http': http, 'erro': error, 'falas': len(ids)}
+                for (service, model, phase, http, error), ids in causes.items() if len(ids) >= 2
+            ],
+            'falhas': events,
+            'nota': 'Palavras em comum indicam coincidência entre os textos. O erro do serviço é registrado separadamente.'}
+
+
 def _milliseconds(seconds):
     if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds < 0:
         return None
@@ -441,6 +513,12 @@ def saved(out, profile, studio, applied):
                        xml_revisao=studio.get('xml_de_revisao', False), pendencias_visuais=gaps, visuais=visuals)
         event = {'usuario': profile['id'], 'xml': Path(studio['xml_salvo']).name, 'quando': _timestamp()}
         old.update(resumo=summary, falhas_por_etapa=failures, codigo_aplicado=applied, ultimo_salvamento=event)
+        decisions = review_decisions(out)
+        if decisions:
+            old['decisoes_revisao'] = decisions
+        voice = voice_failures(out)
+        if voice['total_falhas']:
+            old['falhas_geracao_voz'] = voice
         _write(path, old)
         _queue(summary)
     schedule_sync(summary['usuario'])

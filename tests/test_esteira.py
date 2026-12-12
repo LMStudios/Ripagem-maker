@@ -446,6 +446,61 @@ class FlowTests(unittest.TestCase):
         (takes / 'Genericos').mkdir()
         self.assertEqual(E.find_takes({'produto_novo': 'Produto Novo'}), '')
 
+    def test_automatic_reviews_stay_on_vsl_when_offer_masks_pending_speaker(self):
+        out = self.root / 'projeto'
+        plan = {'speakers': ['A', 'B'], 'itens': [
+            dict(id='r', original='Old', novo='New', aprovado=True, speaker='A',
+                 speaker_pendente=True, speaker_sugerido='B', inicio_ms=1, fim_ms=900)]}
+        T.write(T.plan_path(out), plan)
+        state = dict(estado='pausado', fase='textos', textos=False,
+                     config={'demanda': 'Valores: 2/3/6 → [79-69-49]'},
+                     mensagem='A VSL oferece o kit de 1, que não está na task (2/3/6).')
+        T.write(A.path(out), state)
+        result = E.project_state(out)
+        self.assertEqual(result['acao']['tipo'], 'speakers')
+        self.assertEqual(result['revisao']['itens'][0]['sugestao'], 'B')
+        with patch.object(A, 'submit'):
+            E.apply_review(out, 'speakers', {'speakers': {'r': 'B'}})
+        self.assertEqual(T.load(out)['itens'][0]['speaker'], 'B')
+        result = E.project_state(out)
+        self.assertEqual(result['acao']['tipo'], 'kits')
+        kits = result['revisao']['kits']
+        self.assertEqual([k['total'] for k in kits], ['158', '207', '294'])
+        for bad in ([], ['1', '3', '0'], ['1', '1', '6']):
+            with self.assertRaises(ValueError):
+                E.apply_review(out, 'kits', dict(originais=bad, kits=kits))
+        self.assertFalse((out / 'trocas/ofertas.json').exists())
+        for message, expected in [('Informe o produto original em Falas.', 'identificar'),
+                                  ('Erro inesperado', 'retomar')]:
+            T.write(A.path(out), dict(state, mensagem=message))
+            self.assertEqual(E.project_state(out)['acao']['tipo'], expected)
+
+    def test_overlap_choice_survives_automatic_selection(self):
+        out = self.root / 'projeto'
+        short = dict(id='curta', original='Old', novo='New', inicio_ms=100, fim_ms=200, aprovado=True)
+        long = dict(id='longa', original='Old deal', novo='New deal', inicio_ms=100, fim_ms=300, aprovado=True)
+        T.write(T.plan_path(out), {'itens': [short, long]})
+        review = E.review_for(out, 'Há frases aprovadas sobrepostas.')
+        self.assertEqual(review['sugestao'], 'longa')
+        with patch.object(A, 'submit'):
+            E.apply_review(out, 'sobreposicao', {'manter': 'longa', 'ids': ['curta', 'longa']})
+        saved = T.load(out)
+        self.assertEqual([r['id'] for r in A.candidates(saved)], ['longa'])
+        self.assertFalse(saved['itens'][0]['aprovado'])
+
+    def test_script_alert_can_create_replacement_for_original_audio(self):
+        from plataforma import coerencia
+        out = self.root / 'projeto'
+        T.write(T.plan_path(out), {'speakers': ['A'], 'itens': [], 'produto_novo': 'New'})
+        T.write(out / 'transcricao_bruta.json', {'words': [{'text': 'Price', 'speaker': 'A', 'start': 100, 'end': 500}]})
+        pending = {'id': 'alerta', 'inicio_ms': 100, 'fim_ms': 500, 'texto': 'Price', 'id_fala': None}
+        with patch.object(coerencia, 'check', return_value={'pendencias': [pending]}), patch.object(A, 'submit'):
+            E.apply_review(out, 'alerta-roteiro', {'alerta': 'alerta', 'decisao': 'editar', 'texto': 'New price'})
+        plan = T.load(out)
+        [row] = plan['itens']
+        self.assertEqual((row['novo'], row['speaker'], row['aprovado']), ('New price', 'A', True))
+        self.assertEqual(plan['recuperadas_visuais'][0]['origem'], 'revisao_roteiro')
+
     def test_speaker_and_audio_review_one_excerpt_at_a_time(self):
         out = self.root / 'projeto'
         audio = {'fit': 'trocas/audio/r2.wav', 'aprovado': False, 'texto_hash': 'h2', 'analise': {'alertas': [{'texto': 'today today'}]}}
@@ -469,9 +524,9 @@ class FlowTests(unittest.TestCase):
             E.apply_review(out, 'speakers', {'speakers': {'r1': 'A', 'r3': 'B'}})
             self.assertEqual(sorted(c.args[1]['speaker'] for c in assign.call_args_list), ['A', 'B'])
             assign.reset_mock()
-            E.apply_review(out, 'audios', {'aprovar': {'r2': 'h2'}, 'speaker': {'r9': 'B'}})
+            E.apply_review(out, 'audios', {'aprovar': {'r2': 'h2'}, 'speaker': {'r3': 'B'}})
             approve.assert_called_once_with(out, 'r2', 'h2')
-            assign.assert_called_once_with(out, {'speaker': 'B', 'ids': ['r9']})
+            assign.assert_called_once_with(out, {'speaker': 'B', 'ids': ['r3']})
             self.assertEqual(submit.call_count, 2)
             for body in ({'speakers': {'r1': 'Z'}}, {'speakers': {'r1': 'A_CONFIRMAR'}}, {}):
                 with self.assertRaises(ValueError):

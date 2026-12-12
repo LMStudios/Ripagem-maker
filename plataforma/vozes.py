@@ -139,7 +139,7 @@ def selected_rows(plan,options,out=None):
         plan = dict(plan, itens=eligible)
     rows=T.approved(plan)
     if options.get('somente_pendentes'):
-        rows=[r for r in rows if not r.get('audio',{}).get('fit') or r.get('audio',{}).get('texto_hash')!=T.digest([r['novo'],r['speaker']]) or (out is not None and not (Path(out)/r['audio']['fit']).exists())]
+        rows=[r for r in rows if not r.get('audio',{}).get('fit') or r.get('audio',{}).get('texto_hash')!=T.digest([r['novo'],r['speaker']]) or r.get('audio', {}).get('modo_duracao', 'fixo') != plan.get('modo_duracao', 'fixo') or (out is not None and not (Path(out)/r['audio']['fit']).is_file())]
         if not rows:raise ValueError('Nenhuma frase precisa de geração. Os áudios prontos foram preservados.')
     return rows
 
@@ -193,6 +193,8 @@ def generate(job,out,options,key):
             audio=row.get('audio',{})
             if not options.get('regenerar') and audio.get('assinatura')==fingerprint and audio.get('fit') and (Path(out)/audio['fit']).exists():
                 results.append({'id':row['id'],'status':'reutilizado'});progress('Áudio reutilizado',row);continue
+            stage = 'preparar_voz'
+            already_blocked = row['speaker'] in blocked
             try:
                 speaker=row['speaker']
                 if speaker in blocked:raise ValueError(blocked[speaker])
@@ -206,7 +208,9 @@ def generate(job,out,options,key):
                         raise ValueError(blocked[speaker])
                 job.step=f'Gerando frase {i+1} de {len(rows)} · Speaker {speaker}';progress('Gerando áudio',row)
                 # Frases selecionadas podem estar minutos distantes: não enviar vizinhos como contexto.
+                stage = 'gerar_audio'
                 data=speech(provider,key,voice,spoken,model,job=job)
+                stage = 'encaixar_audio'
                 if job.cancel:raise M.Cancelled()
                 path=T.audio_path(out,row,'GERADO','.mp3');path.write_bytes(data);progress('Conferindo duração e ajustando áudio',row)
                 audio=T.fit(job,out,row,path,options.get('autofit',True),trim_edges=True);audio.update(assinatura=fingerprint,provider=provider,model=model,voice_id=voice,texto_enviado=spoken,contexto_usado=False)
@@ -215,6 +219,9 @@ def generate(job,out,options,key):
             except Exception as error:
                 message=str(error).replace(key,'[chave omitida]')
                 results.append({'id':row['id'],'speaker':row['speaker'],'erro':message})
+                if not already_blocked:
+                    from . import relatorio_ripagem as report
+                    report.record_voice_failure(out, row, spoken, provider, model, stage, message)
             progress('Frase processada',row)
             job.result={'resultados':results,'avisos':warnings}
     finally:

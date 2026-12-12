@@ -3,7 +3,7 @@ import hashlib,json,re
 from decimal import Decimal
 from pathlib import Path
 from . import trocas as T,otimizacao as OT
-from .valores import INPUT_AMOUNT_PATTERN, ONES,TENS,currency,format_amount,input_amount
+from .valores import INPUT_AMOUNT_PATTERN, ONES,TENS,currency,format_amount,input_amount,offer_prices
 
 PT_NUM=dict(zip('um uma dois duas três tres quatro cinco seis sete oito nove dez'.split(),(1,1,2,2,3,3,4,5,6,7,8,9,10)))
 NUM=r'(?:\d{1,2}|'+ '|'.join([*ONES,*TENS,*PT_NUM])+r')'
@@ -66,8 +66,9 @@ def blocks(raw,price_pattern,price_key):
             row=rows[j]
             if row['speaker']!=start['speaker'] or row['end']-start['start']>65000:break
             if j>index and (qty(row['text']) or row['start']-rows[j-1]['end']>8000):break
-            prices=list(price_pattern.finditer(row['text']))
-            if prices and (PRICE.search(row['text']) or prices[0].start()==0):end=j;break
+            prices=offer_prices(row['text'], price_pattern)
+            if prices and len(prices) == len(list(price_pattern.finditer(row['text']))) and (
+                    PRICE.search(row['text']) or prices[0].start()==0):end=j;break
         if end is None:continue
         price_end=end
         original_price=price_key(prices[-1])
@@ -76,7 +77,9 @@ def blocks(raw,price_pattern,price_key):
         for j in range(end+1,min(end+4,len(rows))):
             row=rows[j]
             if row['speaker']!=start['speaker'] or row['start']-rows[j-1]['end']>2500 or qty(row['text']):break
-            continuation=list(price_pattern.finditer(row['text']))
+            continuation=offer_prices(row['text'], price_pattern)
+            if len(continuation) != len(list(price_pattern.finditer(row['text']))):
+                break
             if continuation and (TOTAL_START.search(row['text']) or re.search(r'\b(?:in total|total|ao todo)\b',row['text'],re.I) and continuation[0].start()==0):
                 amounts.extend(price_key(m) for m in continuation)
                 currencies.update(currency(m) for m in continuation)
@@ -149,7 +152,7 @@ def derived(raw,source,tiers,cfg,price_pattern,price_key,symbol):
     full=Decimal(cfg['preco_cheio']) if cfg.get('preco_cheio') else None;days=cfg.get('dias_por_frasco')
     for row in rows:
         if not first<=row['start']<=last or any(a<row['end'] and row['start']<b for a,b in covered):continue
-        text=row['text'];prices=list(price_pattern.finditer(text));percent=PERCENT.search(text);free=FREE.search(text)
+        text=row['text'];prices=offer_prices(text, price_pattern);percent=PERCENT.search(text);free=FREE.search(text)
         if not prices and not percent and not free:continue
         if not (PER_DAY.search(text) or SAVE.search(text) or REGULAR.search(text) or percent or free):continue
         explicit=EXPLICIT.search(text)

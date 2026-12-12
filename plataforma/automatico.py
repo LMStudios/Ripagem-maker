@@ -160,7 +160,22 @@ def resume_on_edit(out, action):
 
 def candidates(plan):
     return [row for row in plan['itens']
-            if (not row.get('mencao_descartada') or row.get('novo_sem_sugestoes')) and (row['novo'].strip() != row['original'].strip() or row.get('forma_pendente'))]
+            if not row.get('falha_voz_aceita') and not row.get('sobreposicao_resolvida') and not row.get('oferta_original_mantida')
+            and (not row.get('mencao_descartada') or row.get('novo_sem_sugestoes')) and (row['novo'].strip() != row['original'].strip() or row.get('forma_pendente'))]
+
+
+def pending_voice_failures(out, plan, failures):
+    """Só mantém falhas de falas selecionadas que ainda precisam de áudio."""
+    return {row['id']: failures[row['id']] for row in plan['itens']
+            if row['id'] in failures and row.get('aprovado') and not row.get('falha_voz_aceita')
+            and not ready_audio(out, plan, row)}
+
+
+def ready_audio(out, plan, row):
+    audio = row.get('audio', {})
+    return (bool(audio.get('fit')) and (out / audio['fit']).is_file()
+            and audio.get('texto_hash') == T.digest([row['novo'], row['speaker']])
+            and audio.get('modo_duracao', 'fixo') == plan.get('modo_duracao', 'fixo'))
 
 
 def offer_row(plan, row):
@@ -256,7 +271,7 @@ def run(job, out):
             checkpoint('textos', 'Falas identificadas', textos=True)
         plan = T.load(out)
         selected = {row['id'] for row in candidates(plan)}
-        if not selected:
+        if not selected and not any(r.get('falha_voz_aceita') for r in plan['itens']):
             raise ValueError('Nenhuma fala para trocar foi encontrada. Confira o produto ou a oferta em Falas.')
         if any(row.get('mencoes_revisar') and not row.get('aprovado') and not row.get('mencao_descartada') for row in candidates(plan)):
             raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
@@ -270,18 +285,24 @@ def run(job, out):
         if changes:
             plan = T.save(out, changes)
         T.approved(plan)
+        from . import coerencia as CO
+        CO.require(out, plan)
         X.cached_pitch(out)
 
         phase('vozes', 'Verificando vozes e gerando os áudios que faltam')
+        retry = state.pop('repetir_fala', None)
+        state['falhas_voz'] = pending_voice_failures(out, plan, state.get('falhas_voz') or {})
+        failure_message = 'Não foi possível gerar esta fala. Regere o trecho ou importe uma gravação.'
+        if state['falhas_voz'] and retry not in state['falhas_voz']:
+            raise ValueError(failure_message)
         speech = W.state(out)
-        if speech['estado'] == 'pronto_para_gerar':
+        if selected and speech['estado'] == 'pronto_para_gerar':
             prefs = X.preferences(out)
             provider = prefs.get('provider', 'elevenlabs')
             model = prefs.get('model') or ('speech-2.8-hd' if provider == 'minimax' else 'eleven_multilingual_v2')
             options = {'provider': provider, 'model': model, 'autofit': True,
                        'somente_pendentes': True, 'autoriza_envio': True}
-            retry = state.pop('repetir_fala', None)
-            if retry:
+            if retry in state['falhas_voz']:
                 options['row_ids'] = [retry]
             rows = V.selected_rows(T.load(out), options, out)
             mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items() if voice.strip()}
@@ -301,10 +322,9 @@ def run(job, out):
                         failures[row['id']] = row['erro']
                     else:
                         failures.pop(row['id'], None)
-                current = {row['id'] for row in T.load(out)['itens'] if not row.get('audio', {}).get('fit')}
-                state['falhas_voz'] = {rid: error for rid, error in failures.items() if rid in current}
+                state['falhas_voz'] = pending_voice_failures(out, T.load(out), failures)
                 if state['falhas_voz']:
-                    raise ValueError('Não foi possível gerar esta fala. Regere o trecho ou importe uma gravação.')
+                    raise ValueError(failure_message)
             else:
                 error = next((r['erro'] for r in result['resultados'] if 'erro' in r), None)
                 if error:

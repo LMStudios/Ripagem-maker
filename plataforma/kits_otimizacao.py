@@ -225,12 +225,13 @@ def _clause_start(text, end, floor=0):
 
 def scan(sentences):
     """Cada preço da fala com o kit a que pertence (ou None), papel e contexto."""
+    from .valores import offer_prices
     rows = []
     for index, sentence in enumerate(sentences):
         text = sentence['text']
         anchors = _anchors(text)
         prices, last_end = [], 0
-        for m in RX_PRICE.finditer(text):
+        for m in offer_prices(text):
             before = [a for a in anchors if a['end'] <= m.start()]
             after = [a for a in anchors if a['start'] >= m.end() and a['start'] - m.end() <= 30]
             anchor = before[-1] if before else (after[0] if after else None)

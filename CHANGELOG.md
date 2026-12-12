@@ -1,5 +1,26 @@
 # Notas de versão
 
+## 3.30.5
+- Ouça a fala original e localize o arquivo isolado na pasta pela tela de falhas de voz.
+- Quando três ou mais falas falham, confirme o pulo em lote. O XML conserva o áudio original e marca cada pendência.
+- O relatório local registra decisões editoriais, timecodes e falhas recorrentes de geração de voz.
+- Comparações explícitas de preço são preservadas. O cartão da fala mostra tentativas com falha e quantas falas receberam o mesmo erro HTTP.
+
+## 3.30.4
+- Em Regerar VSL, duplique com as edições ou recomece do zero usando o vídeo já baixado. O trabalho original é preservado.
+- Crie um novo speaker pela tela simplificada. A próxima letra aparece nas falas seguintes.
+- Mantenha a fala original durante a revisão da oferta ou confirme um alerta do roteiro com um clique.
+- Importe um áudio e passe para a próxima falha sem repetir a geração em lote. Você também pode aceitar o áudio original e marcar a pendência no XML.
+
+## 3.30.3
+- Quando duas falas ocuparem o mesmo trecho, compare os textos e escolha qual fica na própria VSL.
+- Edite ou confirme com justificativa os alertas do roteiro na tela simplificada. A checagem volta a rodar antes de continuar.
+
+## 3.30.2
+- Resolva as pendências de texto, identificação e speakers na própria VSL. O estúdio completo fica em Mais ferramentas.
+- Em Usar sugestões restantes, o app preenche apenas os speakers sem resposta. Confira e clique em Confirmar speakers para continuar.
+- Quando a oferta divergir, confira os três kits originais e revise as frases com os novos preços antes de gerar áudio.
+
 ## 3.30.1
 - A busca visual em segundo plano deixa as falas avançarem. A edição reaproveita os quadros já lidos quando chega aos takes.
 - A conferência de falas inclui sugestões de grafias semelhantes do produto. Projetos interrompidos antes da aprovação podem recuperar as sugestões usando a transcrição salva.

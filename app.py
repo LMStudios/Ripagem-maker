@@ -1132,6 +1132,7 @@ def recheck_automatic_mentions(out, plan):
 from plataforma import automatico as AUTOMATICO
 AUTOMATICO.RECHECK_MENTIONS = recheck_automatic_mentions
 from plataforma import esteira as ESTEIRA, esteira_api as ESTEIRA_API
+ESTEIRA.SEARCH_PRODUCT = write_phrases
 ESTEIRA.STARTER, ESTEIRA.TRANSCRIPTIONS, ESTEIRA.UPLOADS = start_transcription, JOBS, UPLOADS
 
 

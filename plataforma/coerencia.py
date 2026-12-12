@@ -103,6 +103,7 @@ def check(out, plan=None):
     prices = offer(out)
     skip = ignored(out)
     issues = []
+    preserved = [r for r in plan['itens'] if r.get('oferta_original_mantida') and not r.get('aprovado')]
 
     def add(kind, sentence, detail):
         issue_id = T.digest([kind, sentence['inicio_ms'], sentence['texto']])
@@ -120,7 +121,14 @@ def check(out, plan=None):
             if old_form and old_form != product and any(m['forma'] == old_form and m['papel'] == 'produto' for m in roles):
                 add('forma_antiga_como_produto', sentence, f'O produto agora é {F.FORMS[product]["pt"][0]}.')
         if prices:
-            found = [amount(VAL.price_key(m)) for m in VAL.RX_PRICE.finditer(text)]
+            accepted_spans = []
+            if sentence['fonte'] == 'original':
+                for row in preserved:
+                    if row['inicio_ms'] < sentence['fim_ms'] and row['fim_ms'] > sentence['inicio_ms']:
+                        for match in re.finditer(re.escape(row['original']), text, re.I):
+                            accepted_spans.append(match.span())
+            found = [amount(VAL.price_key(m)) for m in VAL.offer_prices(text)
+                     if not any(start <= m.start() and m.end() <= end for start, end in accepted_spans)]
             stale = [v for v in found if v in prices['antigos']]
             if stale:
                 add('valor_antigo', sentence, 'Valores: ' + ', '.join(sorted(set(stale))) + '.')
@@ -132,7 +140,7 @@ def check(out, plan=None):
                     add('valor_derivado', sentence, 'Valores sem conta na oferta nova: ' + ', '.join(sorted(set(unknown))) + '.')
             if inside and sentence['fonte'] == 'original':
                 quantity = O.qty(text)
-                if quantity and quantity not in prices['quantidades']:
+                if quantity and quantity not in prices['quantidades'] and (0, len(text)) not in accepted_spans:
                     add('kit_antigo', sentence, f'Kit de {quantity}.')
     pending = [i for i in issues if not i['ignorado']]
     return {'itens': issues, 'pendencias': pending, 'forma_produto': product, 'forma_antiga': old_form, 'checa_valores': bool(prices)}
@@ -162,7 +170,15 @@ def ignore(out, issue_id, reason='', value=True):
         else:
             items.pop(issue_id, None)
         T.write(ignored_path(out), {'itens': items})
-        from . import aprendizado as A
+        from . import aprendizado as A, relatorio_ripagem as review_report
+        issue = known[issue_id]
+        review_report.record_review_decisions(out, [{
+            'id': issue_id, 'etapa': 'alertas_roteiro',
+            'decisao': 'manter_trecho' if value else 'reabrir_alerta',
+            'inicio_ms': issue['inicio_ms'], 'fim_ms': issue['fim_ms'],
+            'texto': issue['texto'], 'alerta': issue['motivo'],
+            'motivo_registrado': items[issue_id]['motivo'] if value else None,
+        }])
         A.record(out, 'coerencia_ignorada' if value else 'coerencia_restaurada', {'checagem': known[issue_id]['tipo'], 'original': known[issue_id]['texto'],
                                                                                    'forma_produto': report.get('forma_produto'), 'forma_antiga': report.get('forma_antiga')})
     return check(out)

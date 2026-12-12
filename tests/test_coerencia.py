@@ -71,6 +71,12 @@ class FormCoherenceTests(Base):
         self.plan(forma=FORM)
         issue = C.check(self.out)['pendencias'][0]
         self.assertEqual(C.ignore(self.out, issue['id'], 'Fala do concorrente')['pendencias'], [])
+        from plataforma.relatorio_ripagem import review_decisions
+        [event] = review_decisions(self.out)
+        self.assertEqual(event['motivo_registrado'], 'Fala do concorrente')
+        self.assertEqual(event['inicio_ms'], issue['inicio_ms'])
+        self.assertEqual(event['texto'], issue['texto'])
+        self.assertTrue(event['timecode_inicio'] and event['decidido_em'])
         self.assertEqual(A.events(['coerencia_ignorada'])[0]['tipo'], 'coerencia_ignorada')
         self.assertEqual(len(C.ignore(self.out, issue['id'], value=False)['pendencias']), 1)
         with self.assertRaises(ValueError):

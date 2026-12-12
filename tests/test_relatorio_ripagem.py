@@ -9,6 +9,24 @@ from plataforma import equipe_auth as auth, projetos, relatorio_ripagem as repor
 
 
 class ReportTests(unittest.TestCase):
+    def test_report_separates_phrase_retries_from_provider_errors(self):
+        with TemporaryDirectory() as root:
+            out = Path(root)
+            first = {'id': 'a', 'inicio_ms': 2622000, 'fim_ms': 2625000, 'speaker': 'A'}
+            second = dict(first, id='b', inicio_ms=2630000, fim_ms=2632000)
+            for row, text in [(first, 'GoldenBrain carries four compounds'),
+                              (first, 'GoldenBrain carries four compounds'),
+                              (second, 'GoldenBrain carries a new formula')]:
+                reports.record_voice_failure(out, row, text, 'elevenlabs', 'eleven_v3',
+                                             'gerar_audio', 'Serviço respondeu HTTP 404.')
+            report = reports.voice_failures(out)
+            self.assertEqual(report['total_falhas'], 3)
+            [repeated] = report['falas_reincidentes']
+            self.assertEqual((repeated['timecode'], repeated['falhas']), ('43:42', 2))
+            [shared] = report['falhas_em_varias_falas']
+            self.assertEqual((shared['http'], shared['falas']), (404, 2))
+            self.assertIn({'texto': 'goldenbrain carries', 'falas': 2}, report['expressoes_em_comum'])
+
     def test_time_owner_and_revision_preserved_and_sensitive_feedback_local(self):
         with TemporaryDirectory() as root:
             out = Path(root) / 'projeto'

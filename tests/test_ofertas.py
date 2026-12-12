@@ -4,6 +4,18 @@ from unittest.mock import patch
 from plataforma import ofertas as O,valores as V
 import app
 
+class ComparisonPriceTests(unittest.TestCase):
+    def test_goldenbrain_comparisons_do_not_become_kit_prices(self):
+        from plataforma import kits_otimizacao as kits, ofertas, valores
+        text = "If they release stock again, I'll buy six bottles on the spot. I'd pay $500 a bottle if I had to."
+        mixed = 'I got messages from people offering $200, $300, even $500 for a bottle. Our price is $49 per bottle.'
+        self.assertEqual([valores.price_key(m) for m in valores.offer_prices(mixed)], ['49'])
+        raw = {'words': [dict(text=w, speaker='A', start=i*100, end=i*100+90)
+                         for i,w in enumerate(text.split())]}
+        self.assertEqual(ofertas.blocks(raw, valores.RX_PRICE, valores.price_key), [])
+        self.assertFalse(any(row['prices'] for row in kits.scan(ofertas.sentences(raw['words']))))
+
+
 class OfferTests(unittest.TestCase):
  def raw(self,sentences):
   words=[];time=0
