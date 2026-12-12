@@ -71,6 +71,15 @@ class VoiceCheckTests(unittest.TestCase):
         self.assertEqual(T.sample_job(self.job(), self.out)['vozes_a_conferir'], {})
         self.assertFalse(any(r.get('speaker_pendente') for r in T.load(self.out)['itens']))
 
+    def test_voice_of_a_third_person_merged_into_a_speaker_is_flagged(self):
+        # Um depoimento de outra pessoa que a transcrição juntou com o speaker A: não combina com nenhum speaker.
+        self.project([('A', 'A'), ('B', 'B'), ('A', 'A'), ('B', 'B'), ('A', 'A'), ('B', 'B'), ('C', 'A'), ('A', 'A'), ('B', 'B'), ('A', 'A')])
+        flagged = T.sample_job(self.job(), self.out)['vozes_a_conferir']
+        self.assertEqual(list(flagged), ['r6'])
+        row = T.load(self.out)['itens'][6]
+        self.assertTrue(row['speaker_pendente'])
+        self.assertEqual(row['speaker_aviso'], T.STRANGER_NOTICE)
+
     def test_unreadable_audio_is_no_evidence(self):
         self.assertIsNone(P.features(P.decode(M.FFMPEG, self.out / 'ausente.wav', 0, 3)))
         self.assertFalse(P.Profiles({'A': [None, None]}).ok)

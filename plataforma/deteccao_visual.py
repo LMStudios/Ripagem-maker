@@ -286,7 +286,7 @@ def run_workers(job, out, pending, info, directory=None, extra=(), label='Lendo 
     count, threads = RL.budget(len(pending), background)
     commands = [[M.PY, str(M.BASE / 'ocr_worker.py'), str(video or T.source(out)), str(directory), '--ffmpeg', M.FFMPEG,
                  '--unidades', ','.join(f'{u:.3f}' for u in group), '--duracao', str(UNIT_S),
-                 '--largura', str(width), '--altura', str(height), '--threads', str(threads), *extra, *AC.args()]
+                 '--largura', str(width), '--altura', str(height), '--threads', str(threads), *extra, *AC.args(count)]
                 for group in RL.spread(pending, count)]
     RL.run_many(job, commands, len(pending), 'UNIDADE ', label, phase, span, background, unit=' minuto(s)')
 
@@ -646,7 +646,7 @@ def refine_limits(job, out, raws, info, wanted, changes):
             T.write(request, {'grupos': chunk, 'nomes': wanted, 'referencias': shared})
             requests.append(request)
             commands.append([M.PY, str(M.BASE / 'ocr_worker.py'), str(T.source(out)), str(directory), '--ffmpeg', M.FFMPEG, '--unidades', '0',
-                             '--largura', str(width), '--altura', str(height), '--threads', str(threads), '--limites', str(request), *AC.args()])
+                             '--largura', str(width), '--altura', str(height), '--threads', str(threads), '--limites', str(request), *AC.args(count)])
         try:
             _run_tracked(job, commands, len(pending), 'LIMITE ', 'Ajustando a entrada e a saída das aparições', 'Limites das aparições', (.9, .05))
             for request in requests:

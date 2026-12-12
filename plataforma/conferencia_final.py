@@ -112,7 +112,7 @@ def _ocr(job, out, path, info, aliases, prices):
         count, threads = RL.budget(len(pending))
         commands = [[M.PY, str(M.BASE / 'ocr_worker.py'), str(path), str(directory), '--ffmpeg', M.FFMPEG,
                      '--unidades', ','.join(f'{u:.3f}' for u in g), '--duracao', str(D.UNIT_S),
-                     '--largura', str(width), '--altura', str(height), '--threads', str(threads), *AC.args()] for g in RL.spread(pending, count)]
+                     '--largura', str(width), '--altura', str(height), '--threads', str(threads), *AC.args(count)] for g in RL.spread(pending, count)]
         RL.run_many(job, commands, len(pending), 'UNIDADE ', 'Lendo a imagem do vídeo final', 'Leitura da imagem', (.55, .35),
                     unit=' minuto(s)', poll=.5, kind='conferencia_final')
     samples, changes = D.read_samples(directory, units, start, end)

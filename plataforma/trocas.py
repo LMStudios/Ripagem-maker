@@ -317,8 +317,23 @@ def approved(plan,with_audio=False):
     return rows
 
 VOICE_NOTICE='A voz deste trecho parece ser do speaker {}, não do {}. Ouça o original e confirme a pessoa.'
+STRANGER_NOTICE='A voz deste trecho não combina com nenhum speaker. Pode ser outra pessoa: ouça o original e confirme quem fala.'
+VOICE_CHECK='voz-2'  # versão da conferência: falas conferidas por uma versão anterior são conferidas de novo
+SHORT_S=1.5          # fala curta demais para ter timbre: usa o trecho inteiro da transcrição em que ela está
 
-def voice_check(job,out,plan,profiles,src):
+
+def _voice_window(row,utterances):
+    """Início e duração (s) do áudio usado para conferir a voz de uma fala."""
+    length=(row['fim_ms']-row['inicio_ms'])/1000
+    if length>=SHORT_S or not utterances:return row['inicio_ms']/1000,length
+    from . import perfil_voz as PV
+    middle=(row['inicio_ms']+row['fim_ms'])/2
+    around=next((u for u in utterances if u.get('start',0)<=middle<=u.get('end',0) and str(u.get('speaker'))==str(row['speaker'])),None)
+    if not around:return row['inicio_ms']/1000,length
+    start,size=PV.utterance_bounds(around)
+    return (start,size) if size>length else (row['inicio_ms']/1000,length)
+
+def voice_check(job,out,plan,profiles,src,utterances=None):
     """Marca para conferência as falas cuja voz está mais perto de outro speaker.
     Só avisa: a pessoa confirma ou troca o speaker na etapa Falas."""
     from . import perfil_voz as PV
@@ -327,20 +342,22 @@ def voice_check(job,out,plan,profiles,src):
     for row in plan['itens']:
         speaker=row['speaker']
         if job.cancel:raise M.Cancelled()
-        if speaker=='A_CONFIRMAR' or row.get('speaker_confirmado') or row.get('speaker_pendente') or row.get('voz_conferida')==speaker:continue
-        length=(row['fim_ms']-row['inicio_ms'])/1000
-        vector=PV.features(PV.decode(M.FFMPEG,src,row['inicio_ms']/1000,min(length,20))) if length>=1.2 else None
+        if speaker=='A_CONFIRMAR' or row.get('speaker_confirmado') or row.get('speaker_pendente') or (row.get('voz_conferida')==speaker and row.get('voz_versao')==VOICE_CHECK):continue
+        start,length=_voice_window(row,utterances)
+        vector=PV.features(PV.decode(M.FFMPEG,src,start,min(length,20))) if length>=1.2 else None
         suggestion=profiles.suggest(vector,speaker)
-        flagged[row['id']]=(speaker,suggestion,profiles.ambiguous(vector,speaker))
+        stranger=not suggestion and profiles.stranger(vector,speaker)
+        flagged[row['id']]=(speaker,suggestion,profiles.ambiguous(vector,speaker) or stranger,stranger)
     if not flagged:return flagged
     with LOCK:
         current=load(out)
         for row in current['itens']:
             checked=flagged.get(row['id'])
             if not checked or checked[0]!=row['speaker'] or row.get('speaker_confirmado'):continue
-            row['voz_conferida']=row['speaker']
+            row['voz_conferida']=row['speaker'];row['voz_versao']=VOICE_CHECK
             if checked[1] or checked[2]:
-                message=VOICE_NOTICE.format(checked[1],row['speaker']) if checked[1] else 'Há vozes parecidas neste trecho. Ouça a fala e a amostra antes de confirmar.'
+                message=(VOICE_NOTICE.format(checked[1],row['speaker']) if checked[1] else STRANGER_NOTICE if checked[3]
+                         else 'Há vozes parecidas neste trecho. Ouça a fala e a amostra antes de confirmar.')
                 row.update(speaker_pendente=True,speaker_sugerido=checked[1] or row['speaker'],speaker_aviso=message)
                 current['revisao']=None
         write(plan_path(out),current)
@@ -348,7 +365,7 @@ def voice_check(job,out,plan,profiles,src):
 
 def check_generation_voices(job,out,rows):
     from . import perfil_voz as PV
-    unchecked=[row for row in rows if not row.get('speaker_confirmado') and row.get('voz_conferida')!=row['speaker']]
+    unchecked=[row for row in rows if not row.get('speaker_confirmado') and (row.get('voz_conferida')!=row['speaker'] or row.get('voz_versao')!=VOICE_CHECK)]
     if not unchecked:return
     raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
     utterances=raw.get('utterances') or []
@@ -356,7 +373,7 @@ def check_generation_voices(job,out,rows):
     src=source(out)
     job.step='Conferindo as vozes antes de gerar'
     profiles,_=PV.build(M.FFMPEG,src,utterances,cancel=lambda:job.cancel)
-    if voice_check(job,out,{'itens':unchecked},profiles,src):
+    if voice_check(job,out,{'itens':unchecked},profiles,src,utterances):
         raise ValueError('Há vozes parecidas ou atribuídas a outro speaker. Confira os avisos na etapa Falas e retome a geração.')
 
 def sample_job(job,out):
@@ -365,7 +382,7 @@ def sample_job(job,out):
     utterances=raw.get('utterances') or []
     job.step='Conferindo as vozes dos speakers'
     profiles,vectors=PV.build(M.FFMPEG,src,utterances,cancel=lambda:job.cancel)
-    suspicious=voice_check(job,out,plan,profiles,src)
+    suspicious=voice_check(job,out,plan,profiles,src,utterances)
     plan=load(out)
     for speaker in plan['speakers']:
         if speaker=='A_CONFIRMAR':continue
