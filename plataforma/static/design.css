@@ -269,7 +269,7 @@ html body .guide-kicker,html body .graphite-tag{color:var(--acc)}
   html body .rm-search-trigger{width:38px;flex:none;justify-content:center;padding:0}
   html body .nav{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;flex:1;gap:2px;scrollbar-width:none}
   html body .nav::-webkit-scrollbar{display:none}
-  html body .nav-h,html body .side .foot,html body .side .equipe-conta{display:none!important}
+  html body .nav-h,html body .side .foot,html body .side .side-work,html body .side .equipe-conta{display:none!important}
   html body .nav a{flex:none;white-space:nowrap;font-size:13px;padding:7px 10px}
   html body .nav a.on::after{left:10px;right:10px;top:auto;bottom:-9px;width:auto;height:2px;border-radius:2px}
   html body #view{padding:22px 16px 64px}
@@ -464,3 +464,24 @@ html body .setup-manual input{width:100%;box-sizing:border-box;padding:10px 12px
 html body .setup-v2 #setup-status{min-height:1em;margin:12px 0 0;font-size:13px;color:var(--mute)}
 html body .setup-v2 #setup-status.err{color:var(--err)}
 @media(max-width:520px){html body .setup-v2{padding:24px 20px}html body .setup-actions{flex-direction:column}}
+
+/* ------------------------------------------------------------------ barra lateral: selo de pendências e trabalho ao vivo */
+html body .nav-badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:99px;display:inline-grid;place-items:center;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--warn);color:#fff;line-height:1}
+html body .nav-badge.err{background:var(--err)}
+html body .nav a{font-size:13.5px}
+html body .nav a:active{background:var(--panel-3)}
+html body .side-work{margin:14px 2px 10px;padding:12px;border-radius:12px;background:var(--panel);border:1px solid var(--line)}
+html body .side-work-h{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:12px;font-weight:650;color:var(--ink)}
+html body .side-work-dot{width:8px;height:8px;border-radius:50%;background:var(--acc);animation:side-pulse 1.4s ease-in-out infinite}
+@keyframes side-pulse{50%{opacity:.35;transform:scale(.8)}}
+html body .side-work-item{display:grid;gap:2px;padding:6px 4px;border-radius:8px;color:var(--ink);text-decoration:none}
+html body .side-work-item:hover{background:var(--panel-2)}
+html body .side-work-item>span:first-child{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body .side-work-item small{font-size:11px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body .side-work-bar{height:4px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:3px}
+html body .side-work-bar i{display:block;height:100%;background:var(--acc);border-radius:99px;transition:width .5s}
+html body .side .foot .sys-action{color:var(--acc)}
+html body .side .foot .sys-action:hover{border-color:var(--acc-line)}
+@media(prefers-reduced-motion:reduce){html body .side-work-dot{animation:none}html body .side-work-bar i{transition:none}}
+/* Barra recolhida: o selo vira um ponto sobre o ícone. */
+html.rm-compact body .nav-badge{position:absolute;top:5px;left:22px;min-width:0;width:9px;height:9px;padding:0;font-size:0;box-shadow:0 0 0 2px var(--side)}
