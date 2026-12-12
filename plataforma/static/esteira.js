@@ -587,7 +587,7 @@
     for (const [key, label] of [['arquivo', 'Salvar vídeo'], ['xml', 'Salvar XML']]) {
      if (output[key]) list.push({label, href: '/media/out/' + encodeURIComponent(output[key]) + '?dl=1', download: true, ghost: !!list.length});
     }
-   } else if (a.tipo === 'estudio') list.push({label: 'Abrir estúdio completo', href: studio(item, a.etapa, a.corrigir_produto), kind: 'estudio'});
+   } else if (a.tipo === 'estudio') list.push({label: a.rotulo || 'Abrir estúdio completo', href: studio(item, a.etapa, a.corrigir_produto), kind: 'estudio'});
    else if (a.tipo === 'baixar') {
     const e = item.entrega || {}, rel = e.xml || e.pacote;
     list.push(rel ? {label: e.xml ? 'Salvar XML' : a.rotulo, href: files(item.pasta, rel) + '?dl=1', download: true, xml: e.xml, kind: 'baixar'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});

@@ -475,6 +475,30 @@ class FlowTests(unittest.TestCase):
             T.write(A.path(out), dict(state, mensagem=message))
             self.assertEqual(E.project_state(out)['acao']['tipo'], expected)
 
+    def test_states_that_need_the_editor_do_not_offer_a_blind_retry(self):
+        out = self.root / 'projeto'
+        T.write(T.plan_path(out), {'produto': 'Olacept', 'produto_novo': 'Novo', 'speakers': ['A'], 'itens': []})
+        base = dict(fase='takes', textos=False, config={})
+        # Produto ainda não confirmado para a busca na imagem: pede a confirmação, não "Tentar novamente".
+        T.write(A.path(out), dict(base, estado='pausado', mensagem='Confirme o nome do produto original em Falas antes da busca visual.'))
+        result = E.project_state(out)
+        self.assertEqual(result['acao']['tipo'], 'identificar')
+        self.assertTrue(result['revisao']['so_visual'])
+        with self.assertRaisesRegex(ValueError, 'Olacept'):
+            E.apply_review(out, 'identificar', {'produto': 'Outro', 'aliases': '', 'novo': 'Novo'})
+        # Chave ou créditos do serviço de voz: leva aos Ajustes e mantém a nova tentativa como secundária.
+        T.write(A.path(out), dict(base, estado='pausado', mensagem='A chave do serviço de voz é inválida ou expirou (HTTP 401).'))
+        result = E.project_state(out)
+        self.assertEqual(result['acao']['tipo'], 'ajustes')
+        self.assertEqual(result['secundaria']['tipo'], 'retomar')
+        # Entrega invalidada depois de pronta: não mostra "Entrega pronta" sem arquivo.
+        T.write(A.path(out), dict(base, estado='concluido', entrega={'xml': 'x.xml'}, mensagem='Entrega pronta.'))
+        with patch.object(A, 'view', return_value={'ativo': True, 'estado': 'concluido', 'fase': 'takes', 'entrega': None,
+                                                     'mensagem': 'A montagem ou os arquivos mudaram. Prepare uma nova entrega na etapa Entrega.', 'job': None}):
+            result = E.project_state(out)
+        self.assertEqual(result['status'], 'revisao')
+        self.assertEqual(result['acao']['rotulo'], 'Preparar nova entrega')
+
     def test_overlap_choice_survives_automatic_selection(self):
         out = self.root / 'projeto'
         short = dict(id='curta', original='Old', novo='New', inicio_ms=100, fim_ms=200, aprovado=True)

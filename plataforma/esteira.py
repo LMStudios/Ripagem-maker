@@ -77,11 +77,30 @@ def _usage_file():
 
 
 def _read(path, default):
+    path = Path(path)
     try:
-        data = json.loads(Path(path).read_text(encoding='utf-8'))
+        data = json.loads(path.read_text(encoding='utf-8'))
         return data if isinstance(data, type(default)) else default
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return default
+    except (OSError, UnicodeDecodeError):
+        return default
+    except ValueError:
+        pass
+    # Arquivo danificado (gravação interrompida, disco cheio): separa o arquivo ruim e volta à
+    # última versão boa. Voltar ao padrão vazio faria a próxima gravação apagar as demandas.
+    try:
+        path.replace(path.with_name(path.name + '.ilegivel-' + time.strftime('%Y%m%d-%H%M%S')))
+    except OSError:
+        pass
+    try:
+        data = json.loads(path.with_name(path.name + '.bak').read_text(encoding='utf-8'))
+        if isinstance(data, type(default)):
+            _write(path, data)
+            return data
+    except (OSError, ValueError):
+        pass
+    return default
 
 
 def _write(path, data):
@@ -91,6 +110,10 @@ def _write(path, data):
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
         tmp.replace(path)
+        try:
+            shutil.copyfile(path, path.with_name(path.name + '.bak'))  # cópia da última versão boa
+        except OSError:
+            pass
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -1251,7 +1274,13 @@ def view(did, demand=None, *, detailed=False):
             'interrompida': {'tipo': 'reiniciar', 'rotulo': 'Retomar transcrição'},
         }.get(block.get('tipo'), {'tipo': 'reiniciar', 'rotulo': 'Tentar novamente'})
         if block.get('tipo') == 'erro':
-            return info | {'status': 'erro', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': 0, 'acao': action,
+            text = block.get('mensagem', '')
+            if 'ID de voz' in text or 'Voice ID' in text:
+                # As vozes da demanda vêm de Ajustes → Automação. Repetir sem corrigir dá o mesmo erro.
+                return info | {'status': 'erro', 'mensagem': text, 'etapas': rows, 'progresso': 0,
+                               'acao': {'tipo': 'ajustes', 'rotulo': 'Corrigir vozes em Ajustes'},
+                               'secundaria': {'tipo': 'reiniciar', 'rotulo': 'Tentar novamente'}}
+            return info | {'status': 'erro', 'mensagem': text, 'etapas': rows, 'progresso': 0, 'acao': action,
                            'secundaria': {'tipo': 'video', 'rotulo': 'Selecionar outro vídeo'}}
         return info | {'status': 'pendencia', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': 0, 'acao': action}
     return info | {'status': 'nova', 'mensagem': 'Pronta para começar.', 'etapas': rows, 'progresso': 0,
@@ -1273,6 +1302,11 @@ def project_state(out, detailed=False):
         phase = auto.get('fase') or 'textos'
         if auto['estado'] in ('preparando', 'executando') and auto.get('job'):
             return result | {'status': 'processando', 'mensagem': auto['job'].get('passo') or auto['mensagem'], 'acao': {'tipo': 'pausar', 'rotulo': 'Pausar'}}
+        if auto['estado'] == 'concluido' and not auto.get('entrega'):
+            # A montagem mudou depois da entrega: não mostrar "Entrega pronta" sem arquivo para baixar.
+            return result | {'status': 'revisao', 'fase': phase, 'retomavel': False, 'revisao': None, 'secundaria': None,
+                             'mensagem': auto.get('mensagem') or 'A montagem mudou. Prepare uma nova entrega.',
+                             'acao': {'tipo': 'estudio', 'rotulo': 'Preparar nova entrega', 'etapa': 6}}
         if auto['estado'] == 'concluido':
             delivery = auto.get('entrega') or {}
             report = _read(out / delivery['json'], {}) if detailed and delivery.get('json') else {}
@@ -1309,13 +1343,23 @@ def project_state(out, detailed=False):
                     review = {'tipo': 'identificar', 'titulo': 'Confira o nome do produto na VSL.',
                               'produto': plan.get('produto') or raw.get('produto', ''),
                               'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', '')}
+        if not review and phase == 'takes' and 'produto original em falas' in message.lower() and not plan.get('somente_valores'):
+            review = {'tipo': 'identificar', 'titulo': 'Confirme o nome do produto antigo para a busca na imagem.',
+                      'produto': plan.get('produto') or raw.get('produto', ''),
+                      'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', ''), 'so_visual': True}
+        # Erros que só o editor resolve nos Ajustes: repetir sozinho dá o mesmo erro.
+        account = not review and any(k in message for k in (
+            'chave do serviço de voz', 'créditos do serviço de voz', 'conta do serviço de voz precisa',
+            'modelo de voz escolhido não está disponível', 'não tem permissão para gerar fala'))
         labels = {'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Buscar menções'}
         action = ({'tipo': 'takes', 'rotulo': 'Escolher takes'} if takes_folder else
+                  {'tipo': 'ajustes', 'rotulo': 'Abrir Ajustes → Integrações'} if account else
                   {'tipo': 'regenerar', 'rotulo': 'Regenerar trecho'} if review and review['tipo'] == 'falha-voz' else
                   {'tipo': review['tipo'], 'rotulo': labels.get(review['tipo'], 'Confirmar e continuar')} if review else
                   {'tipo': 'retomar', 'rotulo': 'Continuar' if resumable or raw.get('pausa_manual') else 'Tentar novamente'})
         return result | {'status': 'revisao', 'mensagem': review.pop('titulo') if review else message, 'fase': phase,
-                         'acao': action, 'retomavel': resumable, 'revisao': review, 'secundaria': None}
+                         'acao': action, 'retomavel': resumable, 'revisao': review,
+                         'secundaria': {'tipo': 'retomar', 'rotulo': 'Tentar novamente'} if account else None}
     delivery = plan.get('entrega') if isinstance(plan.get('entrega'), dict) else {}
     if delivery.get('xml'):
         return result | {'status': 'concluida', 'mensagem': 'Entregue.', 'progresso': 100, 'entrega': delivery,
@@ -1598,14 +1642,21 @@ def apply_review(out, action, body):
             raise ValueError('Confira os nomes original e novo.')
         with T.LOCK:
             state = AUTO.load(out)
-            if not state or state.get('fase') != 'textos' or AUTO.active(out) or otimizacao.active(out):
+            if not state or state.get('fase') not in ('textos', 'takes') or AUTO.active(out) or otimizacao.active(out):
                 raise ValueError('A etapa mudou. Atualize a VSL.')
-            raw = json.loads((out / 'transcricao_bruta.json').read_text())
-            SEARCH_PRODUCT(out, raw, product, aliases, new, False, 0)
-            T.build(out, product, _plan(out).get('incluir_precos', False))
-            visual.confirm_product(out, product, aliases)
-            state.update(produto=product, textos=False)
-            T.write(AUTO.path(out), state)
+            if state.get('fase') == 'takes':
+                # Falas já prontas: só libera a busca na imagem, sem refazer o plano das falas.
+                current = (_plan(out).get('produto') or state.get('produto') or '').strip()
+                if current and product.casefold() != current.casefold():
+                    raise ValueError('As falas já foram feitas com o produto ' + current + '. Para trocar o nome, volte às falas no estúdio.')
+                visual.confirm_product(out, product, aliases)
+            else:
+                raw = json.loads((out / 'transcricao_bruta.json').read_text())
+                SEARCH_PRODUCT(out, raw, product, aliases, new, False, 0)
+                T.build(out, product, _plan(out).get('incluir_precos', False))
+                visual.confirm_product(out, product, aliases)
+                state.update(produto=product, textos=False)
+                T.write(AUTO.path(out), state)
     elif action == 'kits':
         with T.LOCK:
             _confirm_kits(out, body)
