@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="pt-BR">
 <head>
+<script src="/static/rm-core.js?v=3.26.0"></script>
 <script src="/static/tema.js?v=3.17.0"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -42,15 +43,15 @@
   .hidden{display:none}
 [hidden]{display:none!important}.wizard-nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.wizard-nav [aria-current="step"]{background:var(--acc);color:white}.wizard-panel>h2{scroll-margin-top:20px}.wizard-panel>h2:focus{outline:none}.wizard-panel details{margin-top:12px}
 </style>
-<link rel="stylesheet" href="/static/fatiador-ux.css?v=3.10.17">
+<link rel="stylesheet" href="/static/fatiador-ux.css?v=3.17.0">
 <link rel="icon" type="image/png" href="/static/assets/app-icon.png">
 <link rel="stylesheet" href="/static/studio.css?v=3.7.1">
-<link rel="stylesheet" href="/static/fluxo-pratico.css?v=3.7.1">
-<link rel="stylesheet" href="/static/graphite.css?v=3.8.2">
-<link rel="stylesheet" href="/static/fluxo-guiado.css?v=3.16.24">
+<link rel="stylesheet" href="/static/fluxo-pratico.css?v=3.25.0">
+<link rel="stylesheet" href="/static/graphite.css?v=3.28.0">
+<link rel="stylesheet" href="/static/fluxo-guiado.css?v=3.25.0">
 <link rel="stylesheet" href="/static/interface-polish.css?v=3.10.11">
 <link rel="stylesheet" href="/static/clean-studio.css?v=3.16.24">
-<link rel="stylesheet" href="/static/equipe.css?v=3.11.1">
+<link rel="stylesheet" href="/static/equipe.css?v=3.28.0">
 </head>
 <body>
 <main>
@@ -271,7 +272,7 @@ const fail=m=>{wizardBusy=false;updateWizard();wizardStep(2);$("step").className
 async function checkTranscriptionUpload(source){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
   let response;
-  try{response=await fetch('/upload/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bytes:source.size}),signal:controller.signal});}
+  try{response=await fetch('/upload/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bytes:source.linkedSource?1:source.size}),signal:controller.signal});}
   catch(error){throw Error(OFF);}
   finally{clearTimeout(timer);}
   let data;try{data=await response.json();}catch(error){throw Error('O app enviou uma resposta inválida ao conferir o arquivo. Feche e abra a versão atual do aplicativo.');}
@@ -300,6 +301,8 @@ async function startTranscription(automatic=null){
   const x=new XMLHttpRequest(); x.open("POST","/upload");
   const optimization=window.RipagemOptimization?.mode()||"0";
   x.setRequestHeader("X-Optimization",optimization);
+  if(optimization!=="0")x.setRequestHeader("X-Optimization-Task",encodeURIComponent(window.RipagemOptimization.task?.()||""));
+  if(file.linkedSource)x.setRequestHeader("X-Linked-Source",file.linkedSource);
   if(automatic)x.setRequestHeader('X-Ripagem-Automatica',encodeURIComponent(JSON.stringify(automatic)));
   const h={"X-Nomenclatura":encodeURIComponent(JSON.stringify(naming)),"X-Filename":encodeURIComponent(file.name),"X-Lang":$("lang").value,"X-Speakers":$("spk").value,
     "X-Pad-Ms":$("pad").value,"X-Min-Ms":$("minms").value,
@@ -497,6 +500,10 @@ function warnDup(){
   return !bad;
 }
 async function applyPrices(){
+  await applyPricesNow();
+  await RM.emit('precos:aplicados');
+}
+async function applyPricesNow(){
   if(!warnDup())return;
   const {p,q}=maps();
   if(!Object.keys(p).length&&!Object.keys(q).length){$("pwarn").textContent=Number.isFinite(PD.inicio_precos_ms)?"Informe pelo menos um preço novo.":"Preencha pelo menos um valor ou quantidade novo.";return}
@@ -531,7 +538,15 @@ function renderPR(d){
   $("preset")&&($("preset").onclick=()=>{PIGN=new Set();applyPrices()});
   $("pupd")&&($("pupd").onclick=()=>{document.querySelectorAll("[data-pi]").forEach(c=>{if(!c.checked)PIGN.add(+c.dataset.pi)});applyPrices()});
 }
-function show(s){
+// Mostra um projeto transcrito. Outros módulos ajustam os dados antes (projeto:antes-de-mostrar,
+// podendo cancelar) e reagem depois (projeto:mostrado), sem reescrever esta função.
+async function show(s){
+  s=await RM.pipe('projeto:antes-de-mostrar',s);
+  if(!s)return;
+  showProject(s);
+  await RM.emit('projeto:mostrado',s);
+}
+function showProject(s){
   folder=s.folder; colorOf={}; s.speakers.forEach((x,i)=>colorOf[x.speaker]=COLORS[i%COLORS.length]);
   const tag=k=>`<span class="tag" style="background:${colorOf[k]}">Speaker ${k}</span>`;
   $("dl").innerHTML=`<a href="#" onclick="fetch('/open/'+encodeURIComponent(folder));return false">Abrir pasta no Finder</a>
@@ -661,51 +676,59 @@ initWizard();
 <script src="/static/visual-draft.js?v=3.10.19"></script>
 <script src="/static/visuais.js?v=3.10.19"></script>
 <script src="/static/fatiador-ux.js?v=3.20.0"></script>
-<script src="/static/fluxo.js?v=3.20.0"></script>
+<script src="/static/fluxo.js?v=3.25.0"></script>
 <script src="/static/formas.js?v=3.23.0"></script>
 <script src="/static/demanda-troca.js?v=3.23.0"></script>
 <script src="/static/coerencia.js?v=3.23.0"></script>
-<script src="/static/falas-simples.js?v=3.7.1"></script>
-<script src="/static/fatiador-fluxo-claro.js?v=3.16.27"></script>
+<script src="/static/falas-simples.js?v=3.25.0"></script>
+<script src="/static/fatiador-fluxo-claro.js?v=3.25.0"></script>
 <script src="/static/regenerar-audio.js?v=3.16.27"></script>
-<script src="/static/native-files.js?v=3.19.1"></script>
-<script src="/static/editorial.js?v=3.16.18"></script>
+<script src="/static/comparador.js?v=3.26.0"></script>
+<script src="/static/native-files.js?v=3.30.0"></script>
+<script src="/static/editorial.js?v=3.25.0"></script>
 <script src="/static/studio.js?v=3.16.24"></script>
 <script src="/static/take-resolver.js?v=3.16.27"></script>
 <script src="/static/speakers-conferir.js?v=3.23.1"></script>
 <script src="/static/gemini-formas.js?v=3.20.0"></script>
 <script src="/static/conferencia-uso.js?v=3.20.0"></script>
-<script src="/static/equipe.js?v=3.16.29"></script>
+<script src="/static/equipe.js?v=3.28.0"></script>
 <script src="/static/entrega-identidade.js?v=3.16.30"></script>
 <script src="/static/primeiro-acesso.js?v=3.7.1"></script>
-<script src="/static/fluxo-pratico.js?v=3.16.30"></script>
+<script src="/static/fluxo-pratico.js?v=3.25.0"></script>
 <script src="/static/deteccao-visual.js?v=3.16.29"></script>
 <script src="/static/legendas.js?v=3.10.1"></script>
 <script src="/static/legendas-video.js?v=1"></script>
-<script src="/static/otimizacao.js?v=3.16.24"></script>
-<script src="/static/otimizacao-ofertas.js?v=3.23.0"></script>
+<script src="/static/otimizacao.js?v=3.24.0"></script>
+<script src="/static/otimizacao-ofertas.js?v=3.27.0"></script>
 <script src="/static/tarefas-ui.js?v=3.8.0"></script>
 <script src="/static/fatiador-projeto.js?v=3.10.16"></script>
-<script src="/static/graphite.js?v=3.10.23"></script>
-<script src="/static/finalizacao.js?v=3.20.0"></script>
-<script src="/static/automatico.js?v=3.20.0"></script>
-<script src="/static/fluxo-guiado.js?v=3.23.1"></script>
+<script src="/static/graphite.js?v=3.28.0"></script>
+<script src="/static/finalizacao.js?v=3.25.0"></script>
+<script src="/static/automatico.js?v=3.30.5"></script>
+<script src="/static/fluxo-guiado.js?v=3.30.5"></script>
 <script src="/static/audio-frase.js?v=3.16.24-r1"></script>
 <script src="/static/falas-visuais.js?v=3.16.27"></script>
 <script src="/static/conferencia-visual.js?v=3.16.27"></script>
 <script src="/static/relatorio-ripagem.js?v=3.11.1"></script>
 <script src="/static/conferencia-final.js?v=3.13.0"></script>
+<script src="/static/exportacoes.js?v=3.17.0"></script>
 <script src="/static/broll.js?v=3.15.0-r1"></script>
-<link rel="stylesheet" href="/static/studio-layout.css?v=3.23.0">
+<script src="/static/heygen.js?v=1"></script>
+<script src="/static/avatar-heygen.js?v=1"></script>
+<link rel="stylesheet" href="/static/studio-layout.css?v=3.31.4">
 <link rel="stylesheet" href="/static/squad.css?v=3.18.0">
 <link rel="stylesheet" href="/static/falas-layout.css?v=3.23.1">
 <link rel="stylesheet" href="/static/tema-squad.css?v=3.17.0">
-<link rel="stylesheet" href="/static/design.css?v=4.0.4">
+<link rel="stylesheet" href="/static/otimizacao-simples.css?v=1">
+<link rel="stylesheet" href="/static/design.css?v=3.25.0">
 <script src="/static/telemetria.js?v=3.23.1"></script>
-<script src="/static/shell.js?v=3.16.24"></script>
+<script src="/static/shell.js?v=3.28.0"></script>
 <script src="/static/novidades.js?v=1"></script>
 <script src="/static/squad-fatiador.js?v=3.19.0"></script>
-<script src="/static/etapas-desativadas.js?v=3.20.0"></script>
-<script src="/static/studio-layout.js?v=3.23.0"></script>
+<script src="/static/otimizacao-simples.js?v=3.27.0"></script>
+<script src="/static/demonstracao.js?v=3.25.0"></script>
+<script src="/static/acoes-rapidas.js?v=3.25.0"></script>
+<script src="/static/ajuda.js?v=3.29.0"></script>
+<script src="/static/studio-layout.js?v=3.29.0"></script>
 </body>
 </html>

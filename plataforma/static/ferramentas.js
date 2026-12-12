@@ -40,7 +40,7 @@
     <section id="home-jobs" class="card"><h2>Em andamento</h2><div id="home-jobs-list">${active.length ? '' : '<p class="small mute">Nenhuma tarefa em andamento.</p>'}</div></section>
    </div>
    <a class="clean-tool-shortcut" href="#/ferramentas"><span><b>Ferramentas avulsas</b><small>Transcrição, áudio, takes e legendas.</small></span><span class="clean-shortcut-link">Ver ferramentas <span aria-hidden="true">→</span></span></a>
-   <nav class="clean-home-utilities" aria-label="Mais recursos"><a href="#/demanda">Microlead’s</a><a href="#/nomes">Nomenclatura VTurb</a><a href="#/ajustes">Ajustes</a></nav>`;
+   <nav class="clean-home-utilities" aria-label="Mais recursos"><a href="#/demanda">Microlead’s</a><a href="#/nomes">Nomenclatura VTurb</a><a href="#/validacao">Validar produto e pitch</a><a href="#/ajustes">Ajustes</a></nav>`;
   const list = $('#home-jobs-list');
   active.slice(0, 4).forEach(j => { const box = document.createElement('div'); list.append(box); R.watch(j.id, box, {onDone: () => ''}); });
  };
@@ -60,20 +60,26 @@
 
  /* ------------------------------------------------------------------ ferramentas avulsas */
  const toolGroups = [
-  {name: 'Texto e transcrição', items: [
-   ['transcricao', 'Transcrever arquivo', 'Transforme áudio ou vídeo em texto por pessoa.', 'text'],
+  {name: 'Texto e transcrição', tone: 'text', items: [
+   ['transcricao', 'Transcrever arquivo', 'Transforme áudio ou vídeo em texto por pessoa.', 'transcribe'],
    ['mencoes', 'Encontrar menções', 'Localize e revise as falas sobre o produto antigo.', 'search'],
-   ['adaptacao', 'Adaptar produto e modo de uso', 'Reescreva as falas para o novo produto.', 'edit'],
+   ['adaptacao', 'Adaptar produto e modo de uso', 'Reescreva as falas para o novo produto.', 'swap'],
   ]},
-  {name: 'Voz e áudio', items: [
+  {name: 'Voz e áudio', tone: 'voice', items: [
    ['falas', 'Gerar falas por voz', 'Crie áudios para as frases aprovadas, por pessoa.', 'voice'],
-   ['tratamento', 'Limpar áudio', 'Apare o silêncio das bordas e reduza o ruído.', 'audio'],
+   ['tratamento', 'Limpar áudio', 'Apare o silêncio das bordas e reduza o ruído.', 'clean'],
    ['separacao', 'Separar voz e trilha', 'Extraia voz e música em arquivos separados.', 'split'],
-   ['lote-vozes', 'Gerar áudios em lote', 'Cole uma lista de falas e gere um áudio para cada, com clonagem.', 'voice'],
+   ['lote-vozes', 'Gerar áudios em lote', 'Cole uma lista de falas e gere um áudio para cada, com clonagem.', 'batch'],
   ]},
-  {name: 'Imagem e entrega', items: [
-   ['takes', 'Preparar takes', 'Escolha os vídeos que cobrem as falas substituídas.', 'film'],
-   ['broll', 'Caçar B-rolls', 'Busque, assista e baixe clipes para seus vídeos.', 'film'],
+  {name: 'Demandas e nomes', tone: 'demand', links: [
+   ['/fatiador?inicio=novo', 'Troca de potes manual', 'Fluxo completo etapa por etapa, sem demanda do squad.', 'jar'],
+   ['#/demanda', 'Microlead’s', 'Combine fontes e entregue novas aberturas em vídeo ou XML.', 'layers'],
+   ['#/nomes', 'Nomenclatura VTurb', 'Padronize nomes de VSL, versões, microleads e ofertas.', 'tag'],
+  ]},
+  {name: 'Imagem e entrega', tone: 'image', items: [
+   ['takes', 'Preparar takes', 'Escolha os vídeos que cobrem as falas substituídas.', 'takes'],
+   ['broll', 'Caçar B-rolls', 'Busque, assista e baixe clipes para seus vídeos.', 'broll'],
+   ['heygen', 'Avatar HeyGen', 'Foto e áudio viram um vídeo com lip-sync pela sua conta HeyGen.', 'avatar'],
    ['srt', 'Corrigir legendas SRT', 'Revise as referências ao produto nas legendas.', 'caption'],
    ['premiere', 'Exportar XML para o Premiere', 'Gere a sequência editável para importar.', 'export'],
   ]},
@@ -88,21 +94,34 @@
   film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
   caption: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 11h7m2 0h3M6 15h3m2 0h7"/>',
   export: '<path d="M12 15V3m-4 4 4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/>',
+  transcribe: '<path d="M4 6h9M4 10h6"/><path d="M4 18h3l2-5 2 9 2-6 1 2h2"/><rect x="15" y="3" width="5" height="8" rx="2.5"/>',
+  swap: '<path d="M4 8h13l-3-3m3 3-3 3M20 16H7l3-3m-3 3 3 3"/>',
+  clean: '<path d="M3 12h2l1.5-3 2 6 2-9 2 12 1.5-6"/><path d="m16 5 1 2.2L19.2 8 17 9l-1 2.2L15 9l-2.2-1L15 7z"/>',
+  batch: '<rect x="3" y="4" width="13" height="4" rx="1.2"/><rect x="3" y="10" width="13" height="4" rx="1.2"/><rect x="3" y="16" width="13" height="4" rx="1.2"/><path d="M19.5 6v12"/>',
+  jar: '<path d="M8 3h8v3H8z"/><path d="M7 6h10l1 3v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V9z"/><path d="M6 12h12"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.4"/>',
+  takes: '<rect x="3" y="7" width="13" height="11" rx="2"/><path d="m16 11 5-3v9l-5-3"/><path d="M3 4h13"/>',
+  broll: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4m10 0h4M3 15h4m10 0h4"/>',
+  avatar: '<circle cx="12" cy="9" r="4"/><path d="M5 20a7 7 0 0 1 14 0M10 9.5h.01M14 9.5h.01M10.5 11.5q1.5 1 3 0"/>',
  };
  const toolIcon = name => `<span class="rm-catalog-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${toolIcons[name]}</svg></span>`;
  routes['/ferramentas'] = async () => {
   const d = await api('/api/ferramentas');
   if (location.hash.split('?')[0] !== '#/ferramentas') return;
   const catalog = new Map(d.ferramentas.map(t => [t.id, t]));
-  const labels = new Map(toolGroups.flatMap(g => g.items).map(([id, name]) => [id, name]));
+  const labels = new Map(toolGroups.flatMap(g => g.items || []).map(([id, name]) => [id, name]));
   const options = d.projetos.map(p => `<option value="${esc(p.pasta)}">${esc(p.nome)}${p.produto ? ' · ' + esc(p.produto) : ''} · ${date(p.atualizado)}</option>`).join('');
   $('#view').innerHTML = `<div class="rm-catalog">
-   <header class="rm-catalog-header"><span class="rm-catalog-kicker">ÁREA DE EDIÇÃO</span><h1>Ferramentas avulsas</h1>
-    <p>Escolha o que você quer fazer agora. Você escolhe o arquivo ou o projeto no próximo passo.</p></header>
+   <header class="rm-catalog-header"><span class="rm-catalog-kicker">FORA DA ESTEIRA</span><h1>Ferramentas avulsas</h1>
+    <p>Tarefas independentes, sem precisar de uma demanda. Você escolhe o arquivo ou o projeto no próximo passo.</p>
+    <input type="search" class="rm-catalog-search" id="rm-catalog-search" placeholder="Buscar ferramenta" aria-label="Buscar ferramenta"></header>
    <div class="rm-catalog-groups">${toolGroups.map((g, i) => `
-    <section class="rm-catalog-group" aria-labelledby="rm-catalog-group-${i}">
+    <section class="rm-catalog-group" data-tone="${g.tone}" aria-labelledby="rm-catalog-group-${i}">
      <h2 id="rm-catalog-group-${i}">${esc(g.name)}</h2>
-     <ul>${g.items.filter(([id]) => catalog.has(id)).map(([id, title, summary, icon]) => {
+     <ul>${(g.links || []).map(([href, title, summary, icon]) => `<li><a class="rm-catalog-tool" href="${href}">
+       ${toolIcon(icon)}<span class="rm-catalog-copy"><strong>${esc(title)}</strong><span>${esc(summary)}</span></span>
+       <span class="rm-catalog-arrow" aria-hidden="true">›</span></a></li>`).join('')}${(g.items || []).filter(([id]) => catalog.has(id)).map(([id, title, summary, icon]) => {
       const t = catalog.get(id);
       return `<li><button type="button" class="ghost rm-catalog-tool" data-tool="${id}" aria-haspopup="dialog">
        ${toolIcon(icon)}<span class="rm-catalog-copy"><strong>${esc(title)}</strong><span>${esc(summary)}</span></span>
@@ -111,20 +130,30 @@
       </button></li>`;
      }).join('')}</ul>
     </section>`).join('')}</div>
-   <p class="rm-catalog-foot">Precisa fazer todas as etapas? <a href="/fatiador">Abrir o fluxo de troca de potes</a></p>
+   <p class="rm-catalog-foot">Recebeu uma demanda do squad? Ela anda sozinha em <a href="#/">VSL / Demandas</a>.</p>
    <dialog class="rm-catalog-dialog" aria-labelledby="rm-tool-title"></dialog>
   </div>`;
+  const search = $('#rm-catalog-search');
+  const plain = t => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  search.oninput = () => {
+   const q = plain(search.value).trim();
+   document.querySelectorAll('.rm-catalog-group').forEach(group => {
+    let shown = 0;
+    group.querySelectorAll('li').forEach(li => { const hit = !q || plain(li.textContent).includes(q); li.hidden = !hit; shown += hit; });
+    group.hidden = !shown;
+   });
+  };
   const dialog = $('.rm-catalog-dialog');
   let trigger;
   dialog.addEventListener('close', () => trigger?.focus());
-  $$('.rm-catalog-tool').forEach(button => button.onclick = () => {
+  $$('button.rm-catalog-tool').forEach(button => button.onclick = () => {
    const t = catalog.get(button.dataset.tool);
    const isTreatment = t.id === 'tratamento';
    const step = isTreatment ? 3 : t.etapa;
    const needsProject = t.reaproveita && step;
    const unavailable = t.disponivel === false;
    const direct = t.id === 'transcricao' ? ['Transcrever um arquivo', deep('', 1, t.id)]
-    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : t.id === 'lote-vozes' ? 'Abrir gerador' : 'Escolher arquivo', '#/ferramenta/' + t.id]
+    : t.avulsa ? [isTreatment ? 'Tratar arquivos avulsos' : t.id === 'broll' ? 'Abrir buscador' : t.id === 'heygen' ? 'Abrir Avatar HeyGen' : t.id === 'lote-vozes' ? 'Abrir gerador' : 'Escolher arquivo', '#/ferramenta/' + t.id]
     : null;
    const projectControl = needsProject ? d.projetos.length ? `
     <label class="f" for="rm-tool-project">${isTreatment ? 'Ou use os áudios de um projeto' : 'Escolher projeto'}
@@ -213,9 +242,5 @@
   };
  };
 
- const nav = document.querySelector('.nav a[href="/fatiador"]');
- if (nav && !document.querySelector('.nav a[data-r="/ferramentas"]')) {
-  nav.insertAdjacentHTML('afterend', '<a href="#/ferramentas" data-r="/ferramentas"><span class="ico" aria-hidden="true">▦</span>Ferramentas avulsas</a><a href="#/projetos" data-r="/projetos"><span class="ico" aria-hidden="true">▤</span>Projetos</a>');
-  nav.innerHTML = '<span class="ico" aria-hidden="true">✂</span>Troca de potes';
- }
+ // A navegação principal tem só três seções (VSL / Demandas, Ajustes, Ferramentas avulsas): nada é injetado na barra lateral.
 })();

@@ -3,6 +3,7 @@
 (() => {
   if (typeof routes === 'undefined' || !routes['/ajustes']) return;
   const GROUPS = [
+    ['automacao', 'Automação e demandas', /Automação|Demandas/i],
     ['geral', 'Aparência e fluxo', /Aparência|Fluxo de Troca|Notificaç|Experiência/i],
     ['integracoes', 'Integrações', /Integraç|API|chave|Equipe|Conta|login/i],
     ['takes', 'Takes e áudio', /Margem|Tratamento de áudio|Limpar o início|Transcrição e cortes/i],
@@ -12,11 +13,11 @@
   const css = document.createElement('style');
   css.textContent = `.aj-tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);margin:4px 0 16px;position:sticky;top:0;background:var(--bg);z-index:5;padding-top:6px}
   .aj-tabs button{background:none!important;border:0!important;border-bottom:2px solid transparent!important;border-radius:0!important;padding:9px 12px!important;color:var(--mute)!important;cursor:pointer;font:inherit;box-shadow:none!important}
-  .aj-tabs button[aria-selected=true]{color:var(--text,#eef0f5)!important;border-bottom-color:#8b5cf6!important}
+  .aj-tabs button[aria-selected=true]{color:var(--text,#eef0f5)!important;border-bottom-color:var(--acc-strong,#145d43)!important;font-weight:650}
   #view[data-aj] > [data-aj-group]:not([data-aj-group=""]):not(.aj-on){display:none!important}`;
   document.head.append(css);
   const key = 'rm.ajustes.aba';
-  let active = (() => { try { return sessionStorage.getItem(key) || 'geral'; } catch (e) { return 'geral'; } })();
+  let active = (() => { try { return sessionStorage.getItem(key) || 'automacao'; } catch (e) { return 'geral'; } })();
   let observer = null;
   const group = card => { const title = (card.querySelector('h1,h2,h3,summary')?.textContent || '').trim(); return (GROUPS.find(g => g[2].test(title)) || ['geral'])[0]; };
   function apply(view) {

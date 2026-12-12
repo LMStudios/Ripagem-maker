@@ -80,6 +80,7 @@ html body .nav a.on::after{content:"";position:absolute;left:-12px;top:8px;botto
   --i-merge:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 4v5a4 4 0 0 0 4 4h6'/%3E%3Cpath d='m14 10 3 3-3 3'/%3E%3Cpath d='M7 20v-3'/%3E%3C/svg%3E");
   --i-tools:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='7' height='7' rx='1.5'/%3E%3Crect x='14' y='3' width='7' height='7' rx='1.5'/%3E%3Crect x='3' y='14' width='7' height='7' rx='1.5'/%3E%3Crect x='14' y='14' width='7' height='7' rx='1.5'/%3E%3C/svg%3E");
   --i-type:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7V5h16v2'/%3E%3Cpath d='M12 5v14'/%3E%3Cpath d='M9 19h6'/%3E%3C/svg%3E");
+  --i-check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6Z'/%3E%3Cpath d='m8.5 12 2.5 2.5 4.5-5'/%3E%3C/svg%3E");
   --i-gear:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z'/%3E%3C/svg%3E");
   --i-spark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8'/%3E%3C/svg%3E");
   --i-squad:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='16' height='17' rx='2'/%3E%3Cpath d='M9 3h6v3H9z'/%3E%3Cpath d='m8.5 13 2.5 2.5 4.5-5'/%3E%3C/svg%3E");
@@ -91,6 +92,7 @@ html body .nav a.on::after{content:"";position:absolute;left:-12px;top:8px;botto
 .nav a[data-r="/demanda"]{--i:var(--i-merge)}
 .nav a[data-r="/ferramentas"]{--i:var(--i-tools)}
 .nav a[data-r="/nomes"]{--i:var(--i-type)}
+.nav a[data-r="/validacao"]{--i:var(--i-check)}
 .nav a[data-r="/ajustes"]{--i:var(--i-gear)}
 .nav a[data-r="/studio"]{--i:var(--i-spark)}
 .nav a[data-r="/equipe"]{--i:var(--i-users)}
@@ -206,8 +208,8 @@ html body .clean-tool-shortcut:hover{border-color:var(--acc-line);background:var
 html body .clean-shortcut-icon,html body .rm-catalog-icon{background:var(--acc-soft);color:var(--acc)}
 html body .clean-home-utilities a{color:var(--mute)}
 html body .rm-catalog-group{background:var(--panel);border-color:var(--line);border-radius:var(--r-lg)}
-html body .rm-catalog button.rm-catalog-tool{background:transparent;border:0;border-radius:0;min-height:76px}
-html body .rm-catalog button.rm-catalog-tool:not(:disabled):hover{background:var(--panel-2)}
+html body .rm-catalog .rm-catalog-tool{background:transparent;border:0;border-radius:0;min-height:76px}
+html body .rm-catalog .rm-catalog-tool:not(:disabled):hover{background:var(--panel-2)}
 
 /* ------------------------------------------------------------------ paleta de comandos */
 .rm-cmd{position:fixed;inset:0;z-index:200;display:none;align-items:flex-start;justify-content:center;padding:12vh 16px 16px;background:rgba(5,6,10,.6);backdrop-filter:blur(4px)}
@@ -388,3 +390,49 @@ html[data-theme="dark"] body .clean-home-start {
   margin-block: 12px 20px;
 }
 .rm-release-dialog li + li { margin-top: 6px; }
+
+/* Status do rodapé com a ação que resolve o problema. */
+html body .side .foot .sys-action{display:inline-block;margin-left:6px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--accent,#8b7cff);font:inherit;font-size:11px;cursor:pointer;text-decoration:none}
+html body .side .foot .sys-action:hover{border-color:var(--accent,#8b7cff)}
+html body .side .foot .sys-action:disabled{opacity:.6;cursor:default}
+/* pasta vigiada do Premiere */
+.watch-files{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.watch-files li{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm)}
+.watch-files li .meta{margin:4px 0 0}
+.watch-files li .links{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+.watch-files li[data-state=erro]{border-color:color-mix(in srgb,var(--line) 50%,#f87171)}
+
+/* sugestão de perfil do produto */
+.ux-profile-suggestion{margin:12px 0;padding:12px 14px;border:1px solid color-mix(in srgb,var(--acc) 45%,var(--line));border-radius:var(--r-sm);background:color-mix(in srgb,var(--acc) 8%,transparent)}
+.ux-profile-suggestion p{margin:0 0 8px}
+.ux-profile-suggestion .links{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ------------------------------------------------------------------ catálogo: um tom por grupo, ícone legível */
+html body .rm-catalog-groups{grid-template-columns:repeat(2,minmax(0,1fr))}
+html body .rm-catalog-group{--tone:var(--acc)}
+html body .rm-catalog-group[data-tone="text"]{--tone:#24607a}
+html body .rm-catalog-group[data-tone="voice"]{--tone:#a1471f}
+html body .rm-catalog-group[data-tone="demand"]{--tone:#145d43}
+html body .rm-catalog-group[data-tone="image"]{--tone:#8a5a00}
+html body .rm-catalog-group h2{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:13px;font-weight:650}
+html body .rm-catalog-group h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--tone)}
+html body .rm-catalog-icon{flex:0 0 40px;height:40px;border-radius:11px;background:color-mix(in srgb,var(--tone) 12%,var(--panel));color:var(--tone);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tone) 22%,transparent);transition:transform var(--motion),background var(--motion)}
+html body .rm-catalog-icon svg{width:21px;height:21px;stroke-width:1.8}
+html body .rm-catalog .rm-catalog-tool:not(:disabled):hover .rm-catalog-icon{background:var(--tone);color:#fff;transform:scale(1.04)}
+html body .rm-catalog .rm-catalog-tool .rm-catalog-arrow{transition:transform var(--motion),color var(--motion)}
+html body .rm-catalog .rm-catalog-tool:not(:disabled):hover .rm-catalog-arrow{transform:translateX(3px);color:var(--tone)}
+html body .rm-catalog .rm-catalog-tool:active{background:var(--panel-3)}
+html body .rm-catalog-unavailable{color:var(--warn);background:var(--warn-soft);padding:2px 7px;border-radius:99px;font-weight:600}
+@media(max-width:900px){html body .rm-catalog-groups{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){html body .rm-catalog-icon,html body .rm-catalog .rm-catalog-tool .rm-catalog-arrow{transition:none}}
+
+/* ------------------------------------------------------------------ botões de ação visíveis */
+/* .btn.ghost são ações (Colar demanda, Anterior/Próximo): contorno leve para parecerem botões, não texto solto. */
+html body .btn.ghost{background:var(--panel);border-color:var(--line-2);color:var(--ink)}
+html body .btn.ghost:not([aria-disabled=true]):hover{background:var(--panel-2);border-color:var(--acc-line);color:var(--acc)}
+/* Ação principal: sobe um pouco ao passar o mouse e afunda ao clicar. */
+html body button:not(.ghost):not(:disabled):hover,html body .btn:not(.ghost):not([aria-disabled=true]):hover{border-color:var(--line-2)}
+html body .btn.pri,html body button.pri,html body button.sl-primary{box-shadow:0 2px 10px var(--action-shadow)}
+html body .btn.pri:not([aria-disabled=true]):hover,html body button.pri:not(:disabled):hover,html body button.sl-primary:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 6px 16px var(--action-shadow)}
+html body button:disabled,html body .btn[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+@media(prefers-reduced-motion:reduce){html body button,html body .btn{transition:none}html body .btn.pri:hover,html body button.pri:hover{transform:none}}
