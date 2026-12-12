@@ -9,11 +9,10 @@
   panel.id = 'coherence-map';
   panel.className = 'card';
   panel.innerHTML = `<h3>Checagem final do roteiro</h3>
-    <p class="meta">Confere o vídeo inteiro (falas aprovadas + trechos originais): a forma do produto nunca pode ser criticada, a forma antiga não pode aparecer como o produto e os valores precisam bater com a oferta nova. O XML só sai com esta lista vazia.</p>
-    <button type="button" class="ghost" id="coherence-refresh">Conferir agora</button>
-    <p id="coherence-status" class="meta" role="status"></p>
+    <p class="meta">O XML só sai quando esta lista estiver vazia.</p>
+    <div class="help-row"><button type="button" class="ghost" id="coherence-refresh">Conferir agora</button><p id="coherence-status" class="meta" role="status"></p></div>
     <div id="coherence-list"></div>
-    <p id="coherence-learning" class="meta"></p>`;
+    <details class="help-more"><summary>Como funciona</summary><p class="meta">Confere o vídeo inteiro (falas aprovadas + trechos originais): a forma do produto nunca pode ser criticada, a forma antiga não pode aparecer como o produto e os valores precisam bater com a oferta nova.</p><p id="coherence-learning" class="meta"></p></details>`;
   controls.before(panel);
   let timer = null, busy = false, last = '';
 

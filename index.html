@@ -615,7 +615,7 @@ function initWizard(){
     ${[
       ['Escolha o arquivo','Para receber cortes de vídeo e áudio no Premiere, prefira o vídeo original. Também aceitamos áudio.'],
       ['Prepare e transcreva','Informe os produtos, escolha o trecho e confirme o idioma. A transcrição usa o serviço AssemblyAI configurado no aplicativo.'],
-      ['Confira os trechos que vão mudar','Leia e ouça as frases, confira o produto novo e ajuste a busca se necessário. Preços e kits são opcionais.'],
+      ['Confira os trechos que vão mudar','Leia, ouça e aprove cada fala. Preços e kits são opcionais.'],
       ['Leve as trocas ao Premiere','Gere os arquivos e siga o mini tutorial. A exportação usa os trechos que você conferiu na etapa anterior.'],
       ['Corrija as legendas sem mudar os tempos','Envie o SRT da versão final. Corrigimos somente o nome do produto e verificamos menções ao produto antigo.']
     ].map(([title,help],i)=>`<section class="wizard-panel" data-w-panel="${i+1}" ${i?'hidden':''}><h2 id="wizard-title-${i+1}" tabindex="-1">Etapa ${i+1} de 5 · ${title}</h2><p class="meta">${help}</p><div id="wizard-slot-${i+1}"></div><div class="row" style="margin:18px 0">${i?`<button class="ghost" data-w-back="${i}">Voltar</button>`:''}${i===0?'<button data-w-next="2">Continuar para transcrição</button>':i===2?'<button data-w-next="4">Conferi os trechos · ir ao Premiere</button>':i===3?'<button data-w-next="5">Continuar para corrigir o SRT</button>':''}</div></section>`).join('')}`;
@@ -675,11 +675,11 @@ initWizard();
 <script src="/static/lazy-details.js?v=1"></script>
 <script src="/static/visual-draft.js?v=3.10.19"></script>
 <script src="/static/visuais.js?v=3.10.19"></script>
-<script src="/static/fatiador-ux.js?v=3.20.0"></script>
+<script src="/static/fatiador-ux.js?v=3.31.15"></script>
 <script src="/static/fluxo.js?v=3.25.0"></script>
 <script src="/static/formas.js?v=3.23.0"></script>
 <script src="/static/demanda-troca.js?v=3.23.0"></script>
-<script src="/static/coerencia.js?v=3.23.0"></script>
+<script src="/static/coerencia.js?v=3.31.15"></script>
 <script src="/static/falas-simples.js?v=3.25.0"></script>
 <script src="/static/fatiador-fluxo-claro.js?v=3.25.0"></script>
 <script src="/static/regenerar-audio.js?v=3.16.27"></script>
@@ -707,7 +707,7 @@ initWizard();
 <script src="/static/automatico.js?v=3.30.5"></script>
 <script src="/static/fluxo-guiado.js?v=3.30.5"></script>
 <script src="/static/audio-frase.js?v=3.16.24-r1"></script>
-<script src="/static/falas-visuais.js?v=3.16.27"></script>
+<script src="/static/falas-visuais.js?v=3.31.15"></script>
 <script src="/static/conferencia-visual.js?v=3.16.27"></script>
 <script src="/static/relatorio-ripagem.js?v=3.11.1"></script>
 <script src="/static/conferencia-final.js?v=3.13.0"></script>
@@ -720,7 +720,7 @@ initWizard();
 <link rel="stylesheet" href="/static/falas-layout.css?v=3.23.1">
 <link rel="stylesheet" href="/static/tema-squad.css?v=3.17.0">
 <link rel="stylesheet" href="/static/otimizacao-simples.css?v=1">
-<link rel="stylesheet" href="/static/design.css?v=3.31.14">
+<link rel="stylesheet" href="/static/design.css?v=3.31.16">
 <script src="/static/telemetria.js?v=3.23.1"></script>
 <script src="/static/shell.js?v=3.28.0"></script>
 <script src="/static/novidades.js?v=1"></script>

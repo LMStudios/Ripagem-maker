@@ -514,3 +514,14 @@ html body .demo-banner{border-color:var(--acc-line)!important;background:var(--a
 html body .graphite-tour-target{outline-color:var(--acc)!important}
 /* O painel do Studio zera sombra e fundo dos botões; a fala selecionada precisa vencer essa regra. */
 html body.sl-on .wizard-panel #ux-list button[aria-current="true"]{background:var(--acc-soft)!important;box-shadow:inset 3px 0 0 var(--acc)!important}
+
+/* Explicações longas recolhidas: o editor vê a ação e o estado; o porquê fica a um clique. */
+html body .help-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+html body .help-row>p{margin:0}
+html body .help-more{margin-top:10px;font-size:13px}
+html body .help-more>summary{cursor:pointer;color:var(--mute);width:max-content;font-size:12.5px;list-style-position:inside}
+html body .help-more>summary:hover{color:var(--acc)}
+html body .help-more[open]>summary{margin-bottom:6px}
+html body .help-more>p{margin:4px 0}
+/* As quatro abas da revisão numa linha só (eram 3 colunas e a quarta caía sozinha). */
+html body.studio .ux-speech-stages{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))!important}

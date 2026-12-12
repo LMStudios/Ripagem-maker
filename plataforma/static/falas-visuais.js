@@ -8,7 +8,7 @@
   panel.innerHTML = '<summary><b>Conferência completa das menções</b><span data-recovery-count></span></summary><p class="meta">Confere toda a transcrição e complementa com os achados na imagem. Inclui falas que já existem, mas ficaram fora da seleção. Uma aparição no rótulo não confirma uma menção falada. A conferência local não usa créditos de API.</p><button class="ghost" data-recovery-refresh>Atualizar sugestões</button><p role="status" data-recovery-status></p><div class="links" data-recovery-pages hidden><button class="ghost" data-recovery-prev>← Anterior</button><span class="meta" data-recovery-page></span><button class="ghost" data-recovery-next>Próxima →</button></div><div data-recovery-list></div>';
   const anchor = document.createElement('span'); host.before(anchor, panel);
   const early = document.createElement('div'); early.className = 'ux-toast'; early.hidden = true;
-  early.innerHTML = '<p data-recovery-early></p><p data-recovery-coverage class="meta"></p><p class="meta">Autorizar em lote inclui e aprova os textos das menções exatas. Não gera vozes, não aprova áudios e não muda de etapa. Dúvidas de áudio, speaker, modo de uso ou sobreposição continuam pendentes.</p><div class="links"><button data-recovery-bulk></button><button class="ghost" data-recovery-open>Conferir todas as menções</button></div><p role="status" data-recovery-result></p>';
+  early.innerHTML = '<p data-recovery-early></p><div class="links"><button data-recovery-bulk></button><button class="ghost" data-recovery-open>Conferir todas as menções</button></div><p role="status" data-recovery-result></p><details class="help-more"><summary>O que o lote faz</summary><p data-recovery-coverage class="meta"></p><p class="meta">Autorizar em lote inclui e aprova os textos das menções exatas. Não gera vozes, não aprova áudios e não muda de etapa. Dúvidas de áudio, speaker, modo de uso ou sobreposição continuam pendentes.</p></details>';
   $('swap-controls').before(early);
   const status = panel.querySelector('[data-recovery-status]'), list = panel.querySelector('[data-recovery-list]');
   const bulk = early.querySelector('[data-recovery-bulk]'), report = early.querySelector('[data-recovery-result]');
@@ -153,10 +153,8 @@
   });
   document.addEventListener('visual:conferencia-atualizada', () => refresh());
   window.addEventListener('pagehide', releaseMedia);
-  const prev = window.loadSwapPlan;
-  window.loadSwapPlan = async (...args) => {
-    await prev(...args);
+  RM.on('plano:carregado', async () => {
     if (scope !== folder) {releaseMedia(); list.innerHTML = ''; editing = false; state = null; page = 0; scope = folder; workJob = null; report.textContent = '';}
     await refresh();
-  };
+  });
 })();
