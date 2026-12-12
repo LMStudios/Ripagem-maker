@@ -487,7 +487,7 @@ html body .side .foot .sys-action:hover{border-color:var(--acc-line)}
 html.rm-compact body .nav-badge{position:absolute;top:5px;left:22px;min-width:0;width:9px;height:9px;padding:0;font-size:0;box-shadow:0 0 0 2px var(--side)}
 
 /* ------------------------------------------------------------------ editor de falas: antes/depois claros, aprovar visível, player arredondado */
-html body .ux-list button{border-left:3px solid transparent;transition:background var(--motion),border-color var(--motion)}
+html body .ux-list button{transition:background var(--motion),border-color var(--motion)}
 html body .ux-list button:hover{background:var(--panel-2)!important}
 html body .ux-list button[aria-current=true]{background:var(--acc-soft)!important;box-shadow:inset 3px 0 0 var(--acc)!important}
 html body .ux-list button[aria-current=true] b{color:var(--acc)}
@@ -498,10 +498,10 @@ html body #flist label:has(>input[data-swap-approve]):hover{border-color:var(--a
 html body #flist label:has(>input[data-swap-approve]:checked){background:var(--acc);border-color:var(--acc);color:#fff}
 html body #flist input[data-swap-approve]{width:16px;height:16px;margin:0}
 /* Original: o que sai. Frase nova: o que entra. */
-html body #flist>.card>p:has(>b:first-child){margin:14px 0 10px;padding:12px 14px;border-radius:10px;background:var(--panel-2);color:var(--mute);font-size:14.5px;line-height:1.5;border-left:3px solid var(--line-2)}
+html body #flist>.card>p:has(>b:first-child){margin:14px 0 10px;padding:12px 14px;border-radius:10px;background:var(--panel-2);color:var(--mute);font-size:14.5px;line-height:1.5}
 html body #flist>.card>p:has(>b:first-child)>b:first-child{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin-bottom:3px}
 html body #flist>.card>label:has(>textarea[data-swap-text]){font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--acc)}
-html body #flist textarea[data-swap-text]{margin-top:5px;font-size:15px;line-height:1.5;text-transform:none;letter-spacing:0;color:var(--ink);font-weight:500;border:1px solid var(--acc-line);border-left:3px solid var(--acc);background:var(--panel)}
+html body #flist textarea[data-swap-text]{margin-top:5px;font-size:15px;line-height:1.5;text-transform:none;letter-spacing:0;color:var(--ink);font-weight:500;border:1.5px solid var(--acc);background:var(--panel)}
 html body #flist textarea[data-swap-text]:focus{box-shadow:0 0 0 3px var(--acc-soft);outline:none}
 /* Player da fala: mesmo desenho do player da esteira. */
 html body .review-audio-controls{display:flex;align-items:center;gap:12px;padding:5px 14px 5px 5px;border-radius:99px;background:var(--panel-3);border:0}

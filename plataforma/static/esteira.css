@@ -220,7 +220,7 @@ html body .rm-play-btn:active{transform:scale(.94)}
 @keyframes rm-track-run{from{background-position:100% 0}to{background-position:-50% 0}}
 .rm-squad-inbox h2{font-size:13px;font-weight:650;color:var(--mute);margin:0 0 10px}
 .rm-squad-inbox ul{display:grid;gap:10px}
-html body .rm-squad-inbox li.rm-task{padding:16px 18px;border-bottom:1px solid var(--line);border-left:3px solid var(--acc)}
+html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--acc-line);background:color-mix(in srgb,var(--acc) 4%,var(--panel))}
 @media (prefers-reduced-motion:reduce){.rm-track-steps i.now.run{animation:none}.rm-task,.rm-task:hover{transition:none;transform:none}}
 
 /* Ajustes → Automação: blocos com título, pastas com Escolher…, vozes em linhas e chaves liga/desliga. */
