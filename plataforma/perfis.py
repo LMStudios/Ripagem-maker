@@ -1,14 +1,36 @@
-"""Perfis reutilizáveis sem chaves, consentimentos ou áudios de outros trabalhos."""
+"""Perfis de produto reutilizáveis sem chaves, consentimentos ou áudios de outros trabalhos.
+
+Um perfil guarda o que se repete entre VSLs do mesmo produto: nomes e grafias, produto novo,
+preços e kits, a regra meses↔potes, a pasta dos takes e as vozes já existentes por speaker.
+"""
 import json
 import re
 import threading
+import unicodedata
 import uuid
 from pathlib import Path
 from . import trocas as T
 PATH=Path(__file__).resolve().parent/'workspace/perfis.json'
 LOCK=threading.RLock()
+
+
 def read():
-    with LOCK:return json.loads(PATH.read_text()) if PATH.exists() else []
+    with LOCK:
+        if not PATH.exists():return []
+        rows=json.loads(PATH.read_text(encoding='utf-8'))
+        return rows if isinstance(rows,list) else []
+
+
+def _months(value):
+    clean={}
+    for k,v in (value or {}).items():
+        if str(v).strip() in ('','0'):continue
+        if not re.fullmatch(r'\d{1,2}',str(k)) or not re.fullmatch(r'\d{1,2}',str(v).strip()) or not int(k) or not int(v):
+            raise ValueError('Use números de 1 a 99 na regra de meses e potes.')
+        clean[str(int(k))]=int(v)
+    return clean
+
+
 def save(body):
     with LOCK:
         name=str(body.get('nome','')).strip()
@@ -22,6 +44,7 @@ def save(body):
         for key in ('precos','kits'):
             clean[key]={str(k):str(v) for k,v in data.get(key,{}).items() if len(str(k))<100 and re.fullmatch(r'\d+(?:[.,]\d+)?',str(v))}
         if data.get('ficha'):clean['ficha']=sheet(data['ficha'])
+        clean['meses']=_months(data.get('meses'))
         rows=read();rid=body.get('id')
         if rid and not any(r['id']==rid for r in rows):raise ValueError('Perfil não encontrado.')
         row={'id':rid or uuid.uuid4().hex,'nome':name,'dados':clean}
@@ -54,3 +77,27 @@ def save_sheet(body):
             if not name or len(name)>100:raise ValueError('Dê um nome ao perfil (até 100 caracteres).')
             row={'id':uuid.uuid4().hex,'nome':name,'dados':{'ficha':ficha}};rows.append(row)
         T.write(PATH,rows);return row
+
+def delete(rid):
+    with LOCK:
+        rows=read()
+        if not any(r['id']==rid for r in rows):raise ValueError('Perfil não encontrado.')
+        T.write(PATH,[r for r in rows if r['id']!=rid])
+        return {'excluido':rid}
+
+
+def _norm(text):
+    text=unicodedata.normalize('NFKD',str(text)).casefold()
+    return re.sub(r'[^a-z0-9]+','',''.join(c for c in text if not unicodedata.combining(c)))
+
+
+def suggest(product,aliases=''):
+    """Perfis do mesmo produto antigo: nome ou alguma grafia coincide com o produto identificado."""
+    wanted={_norm(v) for v in [product,*re.split(r'[,;\n]',str(aliases or ''))] if _norm(v)}
+    if not wanted:return []
+    found=[]
+    for row in read():
+        data=row.get('dados') or {}
+        names={_norm(v) for v in [data.get('produto',''),*re.split(r'[,;\n]',data.get('aliases',''))] if _norm(v)}
+        if names&wanted:found.append(row)
+    return found

@@ -35,7 +35,15 @@ def handle(handler, method, path):
             SQ.SESSION.logout()
             result = {'conectado': False}
         elif method == 'GET' and path == '/api/squad/demandas':
-            result = SQ.demands()
+            scope = (parse_qs(query).get('escopo') or ['minhas'])[0]
+            result = SQ.demands(scope) if scope == 'todas' else SQ.demands()
+        elif method == 'POST' and path == '/api/squad/iniciar':
+            from . import squad_fluxo as SF
+            if SQ.STORAGE.MAINTENANCE:
+                raise SQ.SquadError('Aguarde a limpeza terminar antes de preparar a task.', 409)
+            data = _body(handler)
+            options = data.get('opcoes') if isinstance(data.get('opcoes'), dict) else {}
+            result = SF.start(data.get('id'), options, getattr(handler, 'editor_profile', None))
         elif method == 'POST' and (m := re.fullmatch(TASK + r'/acao', path)):
             data = _body(handler)
             result = SQ.perform(m[1], data.get('acao'), data.get('dados') or {}, data.get('status'))

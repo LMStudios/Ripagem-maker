@@ -1,4 +1,5 @@
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ class CleanupTests(unittest.TestCase):
   for p in reversed(self.patches):p.stop()
   self.temp.cleanup()
  def job(self):return M.Job('limpeza','Teste',None)
+ @unittest.skipUnless(sys.platform=='darwin','Clonagem de arquivos (cp -c) só existe no APFS do Mac')
  def test_analysis_clone_cache_and_reanalysis(self):
   self.media.joinpath('link.mp4').symlink_to(self.outside)
   result=L.analyze(self.job());self.assertEqual(result['duplicados'],1);self.assertEqual(result['caches'],1)
@@ -23,6 +25,11 @@ class CleanupTests(unittest.TestCase):
   with self.b.open('r+b') as f:f.write(b'CHANGED')
   self.assertTrue(self.a.read_bytes().startswith(b'original'))
   self.assertEqual(self.outside.read_bytes(),b'keep me')
+ def test_without_apfs_clone_nothing_is_replaced(self):
+  result=L.analyze(self.job());self.assertEqual(result['duplicados'],1);before=self.b.stat().st_ino
+  with patch.object(L.sys,'platform','win32'),patch.object(L.subprocess,'run',side_effect=FileNotFoundError('/bin/cp')):done=L.execute(self.job(),result['token'])
+  self.assertEqual(done['consolidados'],0);self.assertTrue(done['avisos']);self.assertEqual(self.b.stat().st_ino,before);self.assertFalse(self.cache.exists())
+  self.assertFalse(list(self.media.glob('.ripagem-clone-*')))
  def test_changed_file_not_replaced(self):
   result=L.analyze(self.job());self.b.write_bytes(b'new user content')
   with self.assertRaisesRegex(ValueError,'mudaram'):L.execute(self.job(),result['token'])
@@ -55,6 +62,6 @@ class CleanupTests(unittest.TestCase):
  def test_corrupt_clone_is_never_installed(self):
   result=L.analyze(self.job());before=self.b.read_bytes()
   def bad_copy(cmd,**kwargs):Path(cmd[-1]).write_bytes(b'corrupt');return type('R',(),{'returncode':0})()
-  with patch.object(L.subprocess,'run',side_effect=bad_copy):
+  with patch.object(L.subprocess,'run',side_effect=bad_copy),patch.object(L.sys,'platform','darwin'):
    with self.assertRaisesRegex(ValueError,'mudou'):L.execute(self.job(),result['token'])
   self.assertEqual(self.b.read_bytes(),before);self.assertFalse(list(self.media.glob('.ripagem-clone-*')))

@@ -9,7 +9,9 @@
   };
   const downloads = {};  // task id -> job id em andamento
   const failed = {};  // task id -> erro do último download
-  let data = null, filter = 'hoje', timer = null;
+  const preparing = (() => { try { return JSON.parse(sessionStorage.getItem('rm.squad.preparing') || '{}') || {}; } catch (e) { return {}; } })();
+  const savePreparing = () => sessionStorage.setItem('rm.squad.preparing', JSON.stringify(preparing));
+  let data = null, filter = 'hoje', scope = 'minhas', timer = null, polling = false;
 
   const usd = n => '$' + (Number.isInteger(Number(n)) ? Number(n) : Number(n).toFixed(2));
   const day = d => d ? d.split('-').reverse().slice(0, 2).join('/') : '';
@@ -86,6 +88,42 @@
     return `<div class="sq-mat">${error}<div class="row"><button class="btn sm pri" data-download="${t.id}">Baixar VSL</button>${external}<span class="small mute sq-link" title="${esc(m.link)}">${esc(m.origem || m.link)}</span></div></div>`;
   }
 
+  function localResult(t) {
+    const run = preparing[t.id];
+    if (!run) return '';
+    if (run.error) return `<p class="small warn-text" role="alert">${esc(run.error)}</p>`;
+    if (run.pasta) return `<p><a class="btn sm pri" href="${fatiador({ trabalho: run.pasta })}">Abrir projeto →</a></p>`;
+    if (run.outputs) return run.outputs.map(v => `<div><p class="small">${esc(v.nomenclatura)}</p>
+      ${v.arquivo ? `<a class="btn sm ghost" href="/media/out/${encodeURIComponent(v.arquivo)}?dl=1">Baixar vídeo</a>` : ''}
+      ${v.xml ? `<a class="btn sm ghost" href="/media/out/${encodeURIComponent(v.xml)}?dl=1">Salvar XML</a>` : ''}
+      ${v.aviso_pitch ? `<p class="small warn-text">${esc(v.aviso_pitch)}</p>` : ''}</div>`).join('');
+    return `<p class="small" role="status">${esc(run.step || 'Preparando a task…')}</p>
+      <progress max="100" value="${Number(run.percent) || 0}"></progress>
+      ${run.transcricao ? '' : '<button class="btn sm ghost" data-stop-local>Cancelar</button>'}`;
+  }
+
+  function preparationHTML(t) {
+    const type = t.task_type;
+    if (!t.pode_preparar || !['ml', 'otimizacao', 'ripagem'].includes(type)) return '';
+    const ml = type === 'ml';
+    const cuts = t.ml_cut || {};
+    const clip = (part, title) => `<p class="small"><b>${title}</b> ${link(part?.link, 'Abrir VSL') || 'Sem link'} · ${esc(part?.from || 'Começo')} → ${esc(part?.to || 'Fim')}</p>`;
+    const canStart = ml ? cuts.start?.link && cuts.end?.link
+      : t.material?.link && !t.material?.projeto && (type !== 'ripagem' || t.funnel || t.name?.includes(' - '));
+    const run = preparing[t.id];
+    const busy = run && !run.error && !run.outputs && !run.pasta;
+    const label = ml ? 'Montar ML' : type === 'otimizacao' ? 'Preparar otimização' : 'Preparar ripagem';
+    return `<div class="sq-mat">
+      ${ml ? clip(cuts.start, 'VSL do início') + clip(cuts.end, 'VSL do fim') : ''}
+      ${canStart ? `<div class="row">
+        ${ml ? `<label>Entrega<select data-ml-delivery><option value="video">Vídeo</option><option value="ambos">Vídeo + XML</option><option value="xml">XML</option></select></label>
+        <label><input type="checkbox" data-ml-validate ${t.pitch_curto ? '' : 'checked'}> Conferir vídeo e detectar pitch</label>` : ''}
+        <button class="btn sm pri" data-start-local ${busy ? 'disabled' : ''}>${label}</button>
+      </div>` : ''}
+      <div data-local-result>${localResult(t)}</div>
+    </div>`;
+  }
+
   function cardHTML(t) {
     const p = t.prevision || {}, corr = (t.prevision_corrections || {}).edicao;
     const late = t.atrasada ? '<span class="chip err">Atrasada</span>' : t.hoje ? '<span class="chip warn">Hoje</span>' : '';
@@ -104,7 +142,10 @@
       ${t.status === 'em_ajustes' && t.review_note ? `<p class="sq-obs small"><b>Nota da revisão:</b> ${esc(t.review_note)}</p>` : ''}
       ${alter && !t.alterations_completed ? `<p class="banner warn small">${t.comments_count} ${t.comments_count === 1 ? 'alteração solicitada' : 'alterações solicitadas'}. Veja os comentários no Frame.io, ajuste a VSL e suba a versão corrigida antes de prosseguir.</p>` : ''}
       ${t.price_table ? `<p class="small mute">Tabela de preço: <b>${esc(t.price_table.name || '')}</b></p>` : ''}
-      ${materialHTML(t)}
+      ${t.nome_final ? `<p class="small"><b>Nome da entrega</b> ${esc(t.nome_final)}</p>` : ''}
+      ${t.nome_faltando?.length ? `<p class="small mute">A confirmar no Squad · ${t.nome_faltando.map(esc).join(', ')}</p>` : ''}
+      ${preparationHTML(t)}
+      ${t.task_type !== 'ml' ? materialHTML(t) : ''}
       <div class="row sq-actions">${(t.acoes || []).map(a => `<button class="btn sm ${a === 'corrigir_previsao' ? 'ghost' : ''}" data-action="${a}">${ACTIONS[a]}</button>`).join('')}<span class="sp"></span>${links ? `<span class="small">${links}</span>` : ''}</div>
     </article>`;
   }
@@ -118,8 +159,8 @@
   }
 
   /* ------------------------------------------------------------------ carregamento */
-  async function load() {
-    data = await api('/api/squad/demandas');
+  async function load(requestedScope = 'minhas') {
+    data = await api('/api/squad/demandas?escopo=' + encodeURIComponent(requestedScope));
     for (const t of data.tasks) if (t.material?.baixando && !downloads[t.id]) downloads[t.id] = t.material.baixando;
     return data;
   }
@@ -134,7 +175,21 @@
     container.onclick = async e => {
       const b = e.target.closest('button'); if (!b) return;
       const card = b.closest('[data-task]'), task = card && data.tasks.find(t => t.id === card.dataset.task);
-      if (b.dataset.download) {
+      if (b.hasAttribute('data-start-local') && task) {
+        const entrega = card.querySelector('[data-ml-delivery]')?.value;
+        const validar = entrega !== 'xml' && !!card.querySelector('[data-ml-validate]')?.checked;
+        if (!entrega && !confirm('Baixar a VSL e enviar o áudio ao serviço de transcrição configurado?')) return;
+        b.disabled = true;
+        try {
+          const result = await post('/api/squad/iniciar', {id: task.id, opcoes: entrega ? {entrega, validar} : {}});
+          preparing[task.id] = {job: result.job.id};
+          savePreparing();
+          refresh();
+        } catch (error) { toast(error.message, true); b.disabled = false; }
+      } else if (b.hasAttribute('data-stop-local') && task) {
+        const run = preparing[task.id];
+        if (run?.job && !run.transcricao) await post('/api/ml/job/' + encodeURIComponent(run.job) + '/cancelar').catch(e => toast(e.message, true));
+      } else if (b.dataset.download) {
         b.disabled = true;
         try { await startDownload(b.dataset.download, refresh); }
         catch (error) { toast(error.message, true); b.disabled = false; }
@@ -146,11 +201,45 @@
     };
   }
 
+  async function watchLocalTasks(refresh) {
+    for (const task of data.tasks) {
+      const run = preparing[task.id];
+      if (!run || run.error || run.pasta || run.outputs) continue;
+      try {
+        if (run.transcricao) {
+          const status = await api('/status/' + encodeURIComponent(run.transcricao));
+          run.step = status.step;
+          run.percent = status.pct;
+          if (status.status === 'done') run.pasta = status.folder;
+          if (status.status === 'error') run.error = status.step || 'A transcrição falhou.';
+        } else {
+          const job = await api('/api/ml/job/' + encodeURIComponent(run.job));
+          run.step = job.step;
+          run.percent = (job.pct || 0) * 100;
+          if (job.status === 'concluido') {
+            run.pasta = job.result?.pasta;
+            run.transcricao = job.result?.transcricao;
+            if (!run.pasta && !run.transcricao) run.outputs = job.result?.versoes || [];
+          }
+          if (job.status === 'erro' || job.status === 'cancelado') run.error = job.error || 'Tarefa cancelada.';
+        }
+      } catch (error) {
+        if (/não encontrad|rota inválida/i.test(error.message)) run.error = 'A preparação foi interrompida. Você pode tentar novamente.';
+      }
+      const result = document.querySelector(`[data-task="${CSS.escape(task.id)}"] [data-local-result]`);
+      if (result) result.innerHTML = localResult(task);
+      if (run.error || run.pasta || run.outputs) { savePreparing(); refresh(); }
+    }
+  }
+
   function watchDownloads(refresh) {
     clearInterval(timer);
-    if (!Object.keys(downloads).length) return;
+    if (!Object.keys(downloads).length && !Object.keys(preparing).length) return;
     timer = setInterval(async () => {
       if (!document.querySelector('.sq-card')) { clearInterval(timer); return; }
+      if (polling || !data) return;
+      polling = true;
+      try { await watchLocalTasks(refresh); } finally { polling = false; }
       for (const [task, id] of Object.entries(downloads)) {
         let job; try { job = await api('/api/ml/job/' + id); } catch (e) { continue; }
         const box = document.querySelector(`[data-job="${id}"]`);
@@ -177,22 +266,23 @@
       bindLogin(page); return;
     }
     const refresh = async (reload) => {
-      if (reload) { try { await load(); } catch (error) { if (error.message) toast(error.message, true); } }
+      if (reload) { try { await load(scope); } catch (error) { if (error.message) toast(error.message, true); } }
       const body = $('#sq-body'); if (!body || !data) return;
       body.innerHTML = `${data.aviso ? `<div class="banner warn">${esc(data.aviso)}</div>` : ''}
         <div class="row sq-filter"><div class="seg" role="group" aria-label="Filtro">
           <button class="btn sm ${filter === 'hoje' ? 'pri' : 'ghost'}" data-filter="hoje">Hoje e em andamento</button>
           <button class="btn sm ${filter === 'todas' ? 'pri' : 'ghost'}" data-filter="todas">Todas (${data.tasks.length})</button></div>
-          <span class="sp"></span><button class="btn sm ghost" id="sq-reload">Atualizar</button></div>
+          <span class="sp"></span><label>Escopo <select id="sq-scope"><option value="minhas" ${scope === 'minhas' ? 'selected' : ''}>Minhas demandas</option><option value="todas" ${scope === 'todas' ? 'selected' : ''}>Todas em andamento</option></select></label><button class="btn sm ghost" id="sq-reload">Atualizar</button></div>
         <div id="sq-list" class="sq-list">${listHTML(false)}</div>`;
       body.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { filter = b.dataset.filter; refresh(); });
+      $('#sq-scope').onchange = e => { scope = e.target.value; filter = 'todas'; refresh(true); };
       $('#sq-reload').onclick = () => refresh(true);
       bindCards($('#sq-list'), refresh);
       watchDownloads(refresh);
     };
     $('#sq-account').innerHTML = `<span class="chip">Squad · ${esc(status.perfil?.nome || '')}</span> <button class="btn sm ghost" id="sq-logout">Sair do Squad</button>`;
     $('#sq-logout').onclick = async () => { await post('/api/squad/sair').catch(() => { }); data = null; page(); };
-    try { await load(); } catch (error) { $('#sq-body').innerHTML = `<div class="banner err">${esc(error.message)}</div>`; return; }
+    try { await load(scope); } catch (error) { $('#sq-body').innerHTML = `<div class="banner err">${esc(error.message)}</div>`; return; }
     refresh();
     // Mudanças feitas no site (gestor, copy) aparecem sem precisar recarregar.
     const auto = setInterval(() => { if (!$('#sq-list')) { clearInterval(auto); return; } if (!document.hidden && !document.querySelector('dialog[open]')) refresh(true); }, 60000);

@@ -21,6 +21,17 @@ class ProductDetectionTests(unittest.TestCase):
         with patch('app.DICT', set()), patch('app.NAMES', set()):
             return detect_product(transcript(text))
 
+    def test_contextual_variants_stay_in_review_without_picking_up_a_competitor(self):
+        from app import find_phrases
+
+        raw = transcript('Buy two bottles of Olacept. I found Oliscept. Try Oliscept. '
+                         'Taking Olisep daily. Try Olisep now. Aricept is a competitor.')
+        rows, _ = find_phrases(raw, 'Olacept', '', 'GoldenBrain')
+        self.assertEqual(len(rows), 5)
+        self.assertEqual({v.rstrip('.') for row in rows for v in row.get('mencoes_revisar', [])},
+                         {'Oliscept', 'Olisep'})
+        self.assertFalse(any('Aricept' in row['text'] for row in rows))
+
     def test_person_brand_like_ford_does_not_win(self):
         story = 'Back in 1913, Henry Ford changed everything. Ford built cars for everyone. Then Ford said no. ' * 8
         offer = ('That is why I created Soda Peak. Two bottles of Soda Peak changed my life. '

@@ -281,10 +281,15 @@ def _covered_mentions(out, state, plan, policy):
     margin = visual_margin_ms()
     info = T.probe(T.source(out))
     duration = round(info['duration'] * 1000)
-    first = 0 if prices else policy['primeira_mencao_ms']
-    previous = 0
+    first = (plan.get('inicio_precos_ms') or 0) if prices else policy['primeira_mencao_ms']
+    previous = first if prices else 0
     original_texts = {r['id']: r['original'] for r in plan.get('itens', []) if 'original' in r}
+    from . import avatares as AV
+    # A fala com avatar HeyGen aprovado mostra o speaker: não recebe takes de produto por cima.
+    avatars = AV.approved_takes(out, plan)
     for rid,start,end in windows:
+        if rid in avatars:
+            previous=end;continue
         left=MT.mute_start(round(start/1000*info['fps']),round(previous/1000*info['fps']),info['fps'])/info['fps']*1000;previous=end
         # Adaptações anteriores à apresentação continuam apenas marcadas.
         if first is not None and end>first:
@@ -382,15 +387,21 @@ def coverage_policy(out, *, plan=None):
     from .mencoes import names, compact
     if plan is None:
         plan = T.load(out)
+    from . import avatares as AV
+    avatars = AV.signature(out)
     if plan.get('somente_valores'):
-        return {'versao':3,'escopo':'somente_valores','primeira_mencao_ms':None,
-                'margem_visual_ms':visual_margin_ms(),'margem_fala_ms':MT.margin_ms()}
+        policy = {'versao':3,'escopo':'somente_valores','primeira_mencao_ms':None,
+                  'margem_visual_ms':visual_margin_ms(),'margem_fala_ms':MT.margin_ms()}
+        if avatars:policy['avatares']=avatars
+        return policy
     aliases=str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases',''))
     policy={'versao':4,'primeira_mencao_ms':first_product_mention(out, plan=plan),'margem_visual_ms':visual_margin_ms(),'margem_fala_ms':MT.margin_ms(),
             'nomes':sorted(set(compact(n) for n in names(plan['produto'],aliases)))}
     # Só entra quando há aprovados: trabalhos sem detecção mantêm os takes já preparados.
     old=DV.coverage_signature(out)
     if old:policy.update(produto_antigo=old,margem_aparicoes_ms=policy['margem_visual_ms'])
+    # Só entra com avatar aprovado: projetos sem avatar mantêm os takes já preparados.
+    if avatars:policy['avatares']=avatars
     return policy
 
 def covered_mentions(out,state):
@@ -503,8 +514,15 @@ def schedule(out,seed=None,job=None):
             elif row['kit'] is None:
                 desired='produto' if row.get('categoria_alvo')=='produto' or row.get('somente_visual') else 'apoio'
                 preferred=[a for a in choices if a.get('uso','apoio')==desired]
-                if len(preferred)>=2:choices=preferred
+                ugc=[a for a in choices if a.get('categoria')=='ugc']
+                # Fala sem quantidade: takes UGC da pasta, variando, quando houver ao menos 2.
+                if desired=='apoio' and len(ugc)>=2:choices=ugc
+                elif len(preferred)>=2:choices=preferred
                 elif desired=='produto' and choices:fallbacks.append({'mention':row['id'],'motivo':'Cobertura usa apoio porque faltam ao menos 2 takes genéricos classificados como produto.'})
+            elif not choices:
+                # Quantidade sem take na pasta: cobre com takes sem quantidade (UGC, esteira, estoque) em vez de parar.
+                choices=[a for a in state['assets'] if a['kit'] is None and a.get('categoria') in ('ugc','esteira','estoque','produto') or (a['kit'] is None and state.get('nomes_livres') and a.get('categoria') == 'outro')]
+                if choices:fallbacks.append({'mention':row['id'],'kit_detectado':row['kit'],'substituto':'generico','motivo':'Sem take da quantidade falada: coberta com takes sem quantidade (UGC, esteira ou estoque).'})
             old_bags=copy.deepcopy(bags);old_rng=rng.getstate();old_usage=dict(usage);old_time=dict(screen_time);local_last=last
             try:
                 if not choices:raise ValueError(('Produto antigo na imagem: classifique ao menos um take como Produto para cobrir este trecho.' if row.get('produto_antigo') else 'Apoio: adicione takes sem quantidade (ESTEIRA ou ESTOQUE) para cobrir as falas sem kit.' if row['kit'] is None else f'Kit {row["kit"]}: não há material associado.'))
@@ -538,7 +556,7 @@ def valid_prepared(out,require_include=True):
     prepared=state.get('prepared')
     if not prepared or prepared.get('signature')!=signature(state) or not basis_ok(out,state.get('basis')):raise ValueError('Prepare os vídeos do plano visual atualizado antes de exportar.')
     if state.get('issues'):raise ValueError('Há menções visuais pendentes. Ajuste ou desmarque essas menções.')
-    if not prepared['segments'] and not state.get('coverage_markers'):raise ValueError('Nenhuma sobreposição visual preparada.')
+    if not prepared['segments'] and not state.get('coverage_markers') and not state.get('manual_markers'):raise ValueError('Nenhuma sobreposição visual preparada.')
     for segment in prepared['segments']:
         file=(Path(out)/segment['file']).resolve()
         original=segment.get('source_original') and any(Path(a['path']).resolve()==file and a.get('kind')=='video' and a['stamp']==segment.get('stamp') for a in state['assets'])
@@ -700,7 +718,7 @@ def prepare(job,out):
     state=load(out)
     if state.get('cobrir_falas') and state.get('audio_windows')!=audio_windows(out):raise ValueError('As falas mudaram. Sorteie ou prepare automaticamente os takes novamente.')
     if not basis_ok(out,state.get('basis')):raise ValueError('A fonte ou as trocas de kits mudaram. Identifique e sorteie as menções novamente.')
-    if (not state.get('segments') and not state.get('coverage_markers')) or state.get('issues'):raise ValueError('Sorteie os materiais e resolva as pendências antes de preparar.')
+    if (not state.get('segments') and not state.get('coverage_markers') and not state.get('manual_markers')) or state.get('issues'):raise ValueError('Sorteie os materiais e resolva as pendências antes de preparar.')
     if state.get('modo_takes') in ('inteiro','encaixar'):
         from .takes_completos import prepare as full_prepare
         return full_prepare(job,out,state)
@@ -825,7 +843,25 @@ def automatic(job,out,root='',max_clip_s=6):
     if not covered_mentions(out,state) and not state.get('coverage_markers'):raise ValueError('Selecione as falas ou identifique as menções antes de preparar os takes.')
     phase('3/4 · Distribuindo os takes sem repetição')
     if not state.get('segments') or state.get('issues'):state=schedule(out,job=job)
-    if state.get('issues'):raise ValueError('Há menções sem takes suficientes: '+ ' · '.join(dict.fromkeys(i['error'] for i in state['issues'])))
+    if state.get('issues'):
+        # Sem nenhum take possível (nem UGC/esteira/estoque): o trecho vira marcador no XML e no relatório,
+        # para conferir no Premiere, e a montagem segue. Um clique nunca para por falta de material.
+        mentions={r['id']:r for r in covered_mentions(out,state)}
+        missing='Há menções sem takes suficientes: '+ ' · '.join(dict.fromkeys(i['error'] for i in state['issues']))
+        from .workflow import state as workflow_state
+        # Antes da conferência dos áudios não há montagem para marcar: mostra o que falta no material.
+        if not workflow_state(out)['takes_liberados']:raise ValueError(missing)
+        with T.LOCK:
+            state=load(out)
+            for issue in state['issues']:
+                row=mentions.get(issue['mention'],{})
+                issue.setdefault('inicio_ms',row.get('start',0));issue.setdefault('fim_ms',row.get('end',0))
+            write(out,state)
+        state=mark_manual(out,[i['mention'] for i in state['issues']],authorized=True)
+        with T.LOCK:
+            state=load(out);state['marcados_automaticamente']=[m['id'] for m in state.get('manual_markers',[])];write(out,state)
+        if state.get('modo_takes') in ('inteiro','encaixar'):state=schedule(out,job=job)
+        if state.get('issues'):raise ValueError('Há menções sem takes suficientes: '+ ' · '.join(dict.fromkeys(i['error'] for i in state['issues'])))
     phase('4/4 · Preparando os takes em tela inteira')
     try:valid_prepared(out)
     except ValueError:prepare(job,out)

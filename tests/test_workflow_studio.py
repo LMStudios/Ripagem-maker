@@ -1,4 +1,5 @@
 import copy,io,json,shutil,subprocess,tempfile,unittest
+import fixtures_sinteticas  # gera vídeos de teste se tests/fixtures faltar
 from pathlib import Path
 from unittest.mock import patch
 import xml.etree.ElementTree as ET

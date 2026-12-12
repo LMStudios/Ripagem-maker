@@ -73,7 +73,8 @@
   const profile = byId('ux-profile-setup')?.closest('details');
   if (profile) advanced.append(profile);
   const autoSetup = byId('auto-enabled')?.closest('section');
-  if (autoSetup) advanced.append(autoSetup);
+  // Piloto automático fica visível, entre os campos principais e as opções avançadas.
+  if (autoSetup) autoSetup.classList.add('guide-autopilot');
   const automatic = byId('op-auto-upload')?.closest('label');
   if (automatic) advanced.append(automatic);
 
@@ -86,7 +87,7 @@
   const launch = block('div', 'guide-launch', '');
   // Elementos opcionais: ausentes nesta tela, viravam o texto "null".
   launch.append(...[start, byId('transcription-naming-error'), byId('transcription-naming-fix'), saveTo].filter(Boolean));
-  upload.append(advanced, launch);
+  upload.append(...[autoSetup, advanced, launch].filter(Boolean));
   start.textContent = 'Começar ripagem →';
   slot(1).append(saved);
   setup.hidden = true;
@@ -531,11 +532,9 @@
 
   const previewButton = byId('flow-to-preview');
   const quickButton = byId('flow-quick');
-  const previewOn = () => localStorage.getItem(previewPreference) === '1';
-  const previewToggle = block('a', 'guide-preview-setting', 'Configurar prévia em Ajustes');
-  previewToggle.href = '/#/ajustes';
-  previewButton.after(previewToggle);
-  const stageNames = {1:'Arquivo', 2:'Transcrição', 3:'Falas', 4:'Takes', 5:'Prévia', 7:'Legenda · opcional', 6:'Entrega'};
+  // A prévia é sempre uma etapa opcional visível; a entrega não depende dela.
+  const previewOn = () => true;
+  const stageNames = {1:'Arquivo', 2:'Transcrição', 3:'Falas', 4:'Takes', 5:'Prévia · opcional', 6:'Entrega', 7:'Legenda · opcional'};
   for (const [n, label] of Object.entries(stageNames)) { step(n).textContent = label; step(n).setAttribute('aria-label',label); }
   previewButton.textContent = 'Ver prévia da montagem';
   quickButton.textContent = 'Continuar para a legenda →';
@@ -545,8 +544,7 @@
   optionalPreview.type = 'button';
   optionalPreview.onclick = () => step(5).click();
   const backFromCaptions = document.querySelector('[data-w-panel="5"] [data-w-back]');
-  if (backFromCaptions) backFromCaptions.onclick = () => step(previewOn() ? 5 : 4).click();
-  byId('final-checklist').after(optionalPreview);
+  if (backFromCaptions) backFromCaptions.onclick = () => step(6).click();
   function previewUI() {
     const enabled = previewOn();
     step(5).hidden = !enabled;

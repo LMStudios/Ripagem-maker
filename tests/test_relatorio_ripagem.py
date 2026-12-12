@@ -50,6 +50,16 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(errors, {'voz': 1})
             self.assertEqual(rework, 8000)
             self.assertEqual(count, 3)
+            # 100–108 s de vozes e 103–107 s de takes: 8 s em que o editor esperava alguma tarefa.
+            self.assertEqual(reports._waiting(out), 8000)
+
+    def test_waiting_is_unknown_without_measured_start(self):
+        with TemporaryDirectory() as root:
+            out = Path(root)
+            with patch.object(reports.armazenamento, 'is_job', return_value=True):
+                reports.record_operation(out, '1', 'vozes', 'concluido', 5)
+            self.assertIsNone(reports._waiting(out))
+
 
 
 class ProjectProgressTests(unittest.TestCase):

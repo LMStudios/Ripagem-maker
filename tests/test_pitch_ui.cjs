@@ -20,7 +20,7 @@ test('a entrada guiada mantém a correção de nomenclatura junto ao botão de i
  const guided = fs.readFileSync('plataforma/static/fluxo-guiado.js', 'utf8');
  const code = guided.slice(guided.indexOf('  const launch ='), guided.indexOf("  start.textContent ="));
  const added = [];
- const scope = {start: 'início', saveTo: 'destino', advanced: 'opções', byId: id => id,
+ const scope = {start: 'início', saveTo: 'destino', advanced: 'opções', autoSetup: 'piloto automático', byId: id => id,
    block: () => ({append: (...children) => added.push(...children)}), upload: {append() {}}};
  vm.runInNewContext(code, scope);
  assert.deepEqual(added, ['início', 'transcription-naming-error', 'transcription-naming-fix', 'destino']);

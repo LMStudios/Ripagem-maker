@@ -45,6 +45,7 @@
  // sem depender de salvar a cópia (que pode falhar ou ser feita depois).
  function reportGenerated(root){
   (root.querySelectorAll?root.querySelectorAll('a[data-studio-xml]'):[]).forEach(a=>{
+   if(a.hasAttribute('data-finalizar-no-clique'))return;
    const xml=a.dataset.studioXml;let address;try{address=new URL(a.href,location.href);}catch{return;}
    if(!xml||address.origin!==location.origin||!address.pathname.startsWith('/files/'))return;
    const encodedProject=address.pathname.split('/')[2];
@@ -60,7 +61,10 @@
   if(address.origin!==location.origin||!address.pathname.startsWith('/files/')||(!a.hasAttribute('download')&&address.searchParams.get('dl')!=='1'))return;
   const saver=bridge(),xml=a.dataset.studioXml;
   const classicMac=!!(xml&&!saver?.save_file&&window.webkit?.messageHandlers?.chooseStorage);
-  if(!saver?.save_file&&!(xml&&(classicMac||window.showSaveFilePicker)))return;
+  if(!saver?.save_file&&!(xml&&(classicMac||window.showSaveFilePicker))){
+   if(xml&&a.hasAttribute('data-finalizar-no-clique'))finishStudio(decodeURIComponent(address.pathname.split('/')[2]),xml).catch(e=>notify(e.message,true));
+   return;
+  }
   const [, ,encodedProject,...file]=address.pathname.split('/');
   const project=xml?decodeURIComponent(encodedProject):null;
   e.preventDefault();if(a.dataset.saving)return;

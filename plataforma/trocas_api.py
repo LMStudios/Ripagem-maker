@@ -23,6 +23,29 @@ def _report_progress(h,out):
             RR.touch(out,profile)
     except Exception:pass
 
+
+def _avatar(h,out,action,body):
+    """Etapa Speaker em cena → avatar HeyGen. A conta é a do editor logado (perfil da equipe) ou a deste computador."""
+    from . import avatares as AV
+    H=AV._H()
+    profile=getattr(h,'editor_profile',None)
+    slot=H.slot_for(profile)
+    editor=str((profile or {}).get('email') or '') if isinstance(profile,dict) else ''
+    rid=str(body.get('id',''))
+    if action=='avatar-estado':return AV.state(out,slot)
+    if action=='avatar-quadros':return AV.frames(out,rid)
+    if action=='avatar-autorizar':AV.authorize(out,str(body.get('speaker','')),body.get('autorizado'),editor)
+    elif action=='avatar-marcar':AV.mark(out,rid,body.get('em_cena'),body.get('quadro_ms'))
+    elif action=='avatar-gerar':
+        ids=body.get('ids',body.get('linhas'))
+        return AV.submit_generate(out,ids,{k:body.get(k) for k in ('motor','resolucao','menos_movimento','autoriza_creditos')},slot,editor).to_dict()
+    elif action=='avatar-retomar':return AV.submit_resume(out,rid,slot).to_dict()
+    elif action=='avatar-aprovar':AV.approve(out,rid,str(body.get('assinatura','')))
+    elif action=='avatar-refazer':AV.redo(out,rid)
+    elif action=='avatar-descartar':AV.discard(out,rid)
+    else:raise ValueError('Ação do avatar desconhecida.')
+    return AV.state(out,slot)
+
 def handle(h,path,root):
     if not path.startswith('/fatiador/trocas/'):return False
     upload_lease=None
@@ -121,6 +144,8 @@ def handle(h,path,root):
             elif path=='/fatiador/trocas/perfis':result=P.read()
             elif path=='/fatiador/trocas/perfil-salvar':result=P.save(body)
             elif path=='/fatiador/trocas/perfil-ficha':result=P.save_sheet(body)
+            elif path=='/fatiador/trocas/perfil-excluir':result=P.delete(str(body.get('id','')))
+            elif path=='/fatiador/trocas/perfil-sugerido':result=P.suggest(body.get('produto',''),body.get('aliases',''))
             elif path=='/fatiador/trocas/chave-status':
                 from . import credenciais as C
                 result={'configurados':[p for p in V.MODELS if C.status(p)['configurada'] or p in V.KEYS]}
@@ -130,7 +155,7 @@ def handle(h,path,root):
                 from . import projetos as PR
                 if PR.moving(out) and not path.endswith(('-estado','/plano','/fluxo-estado','/perfis')):raise ValueError('Este projeto está sendo movido para outra pasta. Aguarde a conclusão para continuar editando.')
                 action=path.rsplit('/',1)[1]
-                read_only=action.endswith('-estado') or action in {'estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo'}
+                read_only=action.endswith('-estado') or action in {'comparar-troca','estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo','avatar-quadros'}
                 read_only=read_only or action=='plano' and not body.get('rebuild') or action=='preferencias-voz' and body.get('salvar') is not True
                 read_only = read_only or action=='nomenclatura' and body.get('salvar') is not True
                 read_only = read_only or action=='otimizacao' and 'ativar' not in body
@@ -241,6 +266,18 @@ def handle(h,path,root):
                 elif path=='/fatiador/trocas/visual-frestas-marcar':result=VIS.mark_gaps(out,[str(i) for i in body.get('ids',[])],body.get('autorizado'))
                 elif path=='/fatiador/trocas/visual-frestas-desmarcar':result=VIS.unmark_gaps(out,[str(i) for i in body.get('ids',[])])
                 elif path=='/fatiador/trocas/visual-frestas-repreparar':result=M.submit('visual_fresta','Refazer takes do intervalo',VIS.reprepare_gap_job,'render',dedupe_key=str(out),out=str(out),ids=[str(i) for i in body.get('ids',[])]).to_dict()
+                elif path=='/fatiador/trocas/exportacoes-estado':
+                    from . import exportacoes as EXP
+                    result=EXP.scan(out,paused=AUTO.active(out))
+                elif path=='/fatiador/trocas/exportacoes-ajustes':
+                    from . import exportacoes as EXP
+                    result=EXP.configure(out,body.get('automatico') is True)
+                elif path=='/fatiador/trocas/exportacoes-processar':
+                    from . import exportacoes as EXP
+                    result=EXP.process(out,str(body.get('arquivo','')))
+                elif path=='/fatiador/trocas/comparar-troca':
+                    from . import comparador as CMP
+                    result=CMP.compare(out,str(body.get('id','')))
                 elif path=='/fatiador/trocas/conferencia-final-estado':
                     from . import conferencia_final as CF
                     result=CF.view(out)
@@ -266,6 +303,8 @@ def handle(h,path,root):
                 elif path=='/fatiador/trocas/broll-escolher':
                     from . import broll as BR
                     result=BR.choose(out,str(body.get('frase','')),str(body.get('candidato') or ''))
+                elif path.startswith('/fatiador/trocas/avatar-'):
+                    result=_avatar(h,out,action,body)
                 elif path=='/fatiador/trocas/visual-conferencia':
                     from . import conferencia_visual as CV
                     result=CV.summary(out)
@@ -293,6 +332,11 @@ def handle(h,path,root):
                     if path.endswith('estado'):
                         file=Path(out)/'trocas/ofertas.json'
                         result=json.loads(file.read_text()) if file.exists() else {}
+                        if not result.get('config'):
+                            from .squad_fluxo import offer_suggestion
+                            suggestion = offer_suggestion(out)
+                            if suggestion:
+                                result['sugestao'] = suggestion
                     else:
                         result=O.apply(out,O.preview(out,body,VAL.RX_PRICE,VAL.price_key))
                         from . import fichas as FI

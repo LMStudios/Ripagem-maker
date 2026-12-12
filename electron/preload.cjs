@@ -1,6 +1,7 @@
 'use strict';
-const {contextBridge,ipcRenderer}=require('electron');
+const {contextBridge,ipcRenderer,webUtils}=require('electron');
 const bridge=Object.freeze({
+ path_for_file:file=>webUtils.getPathForFile(file),
  choose_folder:()=>ipcRenderer.invoke('files:choose'),
  choose_video:()=>ipcRenderer.invoke('files:choose-video'),
  collect_broll:(site,query,limit)=>ipcRenderer.invoke('broll:collect',String(site),String(query),Number(limit)||8),

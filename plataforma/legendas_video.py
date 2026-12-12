@@ -251,7 +251,7 @@ class Montage:
             label = f'r{r}'
             filters.append(''.join(base) + f'concat=n={len(base)}:v=1:a=0[{label}base]')
             current = f'{label}base'
-            for k, piece in enumerate(self.layout['visuals']):
+            for k, piece in enumerate(self.layout['visuals'] + self.layout.get('avatares', [])):
                 s, e = max(x, piece['start']), min(y, piece['end'])
                 if e <= s:
                     continue

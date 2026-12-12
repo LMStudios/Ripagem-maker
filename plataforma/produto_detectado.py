@@ -115,6 +115,38 @@ def _similar(a, b):
     return SequenceMatcher(None, a, b, autojunk=False).ratio() >= .82
 
 
+def review_variants(words, names):
+    """Sugere grafias parecidas para revisão, sem promovê-las a nomes confirmados."""
+    anchors = {compact(name) for name in names if len(name.split()) == 1 and len(compact(name)) >= 6}
+    if not anchors:
+        return []
+    spellings = defaultdict(Counter)
+    signals = Counter()
+    for i, word in enumerate(words):
+        spelling = _base(_clean(word.get('text', '')))
+        key = compact(spelling)
+        if len(key) < 5 or key in anchors or _blocked(spelling):
+            continue
+        if not any(key[:2] == anchor[:2] for anchor in anchors):
+            continue
+        before = ' '.join(compact(words[j].get('text', '')) for j in range(max(0, i - 2), i))
+        after = compact(words[i + 1].get('text', '')) if i + 1 < len(words) else ''
+        strong = any(weight >= 2 and rx.search(before) for rx, weight in _BEFORE)
+        strong |= any(weight >= 2 and rx.search(after) for rx, weight in _AFTER)
+        if spelling[:1].isupper() or strong:
+            spellings[key][spelling] += 1
+            signals[key] += strong
+
+    def similarity(key, terms):
+        return max(SequenceMatcher(None, _sound(key), _sound(term), autojunk=False).ratio() for term in terms)
+
+    close = {key for key in spellings if similarity(key, anchors) >= .78}
+    supported = anchors | {key for key in close if spellings[key].total() >= 2 or signals[key]}
+    return [spellings[key].most_common(1)[0][0] for key in spellings
+            if (key in close and (spellings[key].total() >= 2 or signals[key]))
+            or ((spellings[key].total() >= 2 or signals[key]) and similarity(key, supported) >= .69)]
+
+
 def rank(words, *, limit=6):
     """Lista de candidatos [{nome, mencoes, contexto, maiusculas, motivo}], do mais provável ao menos.
 

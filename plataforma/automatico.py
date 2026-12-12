@@ -1,12 +1,15 @@
 """Fluxo opt-in por projeto. Reusa o motor manual e deixa pendências recuperáveis."""
 import json
+import time
 import re
 from pathlib import Path
 
-from . import formas as FORMS, ml_core as M, ofertas as O, trocas as T
+from . import formas as FORMS, kits_otimizacao as KITS, ml_core as M, ofertas as O, trocas as T
 
 KIND = 'ripagem_automatica'
 RUNNING = {'na_fila', 'executando'}
+VISUAL_READS = {'deteccao_preparacao'}
+RECHECK_MENTIONS = None
 
 
 def path(out):
@@ -22,18 +25,25 @@ def validate(config, prices):
     if config.get('autoriza') is not True:
         raise ValueError('Autorize este projeto a usar a transcrição e as vozes configuradas.')
     root = str(config.get('pasta', '')).strip()
-    if not root or not Path(root).is_absolute() or not Path(root).is_dir():
-        raise ValueError('Escolha uma pasta de takes que exista neste computador.')
-    from .visuais import inventory
-    if not inventory(root):
-        raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
+    # A esteira pode começar sem a pasta dos takes: o projeto pausa na etapa Takes e pede só esse dado.
+    optional = config.get('pasta_opcional') is True and not root
+    if not optional:
+        if not root or not Path(root).is_absolute() or not Path(root).is_dir():
+            raise ValueError('Escolha uma pasta de takes que exista neste computador.')
+        from .visuais import inventory
+        if not inventory(root):
+            raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
     demand = str(config.get('demanda', '')).strip()
     from . import demanda_troca as DT
     parsed = DT.parse(demand)
     offers = parsed.get('ofertas') or {}
     extra = {k: config.get(k) or offers.get(k) for k in ('preco_cheio', 'dias_por_frasco') if config.get(k) or offers.get(k)}
     if prices:
-        O.config({'demanda': demand, **extra})
+        from . import kits_otimizacao as K
+        if K.is_task(demand):
+            K.parse_task(demand)
+        else:
+            O.config({'demanda': demand, **extra})
     requested = config.get('forma') or {}
     # A demanda pode trazer a troca de forma; o que foi preenchido na tela tem prioridade.
     if not requested.get('ativo') and (parsed.get('forma') or {}).get('ativo') and not prices:
@@ -47,8 +57,8 @@ def validate(config, prices):
         raise ValueError('Use um ID de voz válido por speaker, como A=id_da_voz.')
     product_form = form['destino'] if form.get('ativo') else parsed.get('forma_produto')
     return {**extra, **({'forma_produto': product_form} if product_form else {}), 'avisos_demanda': parsed['avisos'],
-            'pasta': str(Path(root).resolve()), 'demanda': demand, 'forma': form,
-            'vozes': voices, 'autoriza': True, 'renderizar_video': config.get('renderizar_video') is True}
+            'pasta': '' if optional else str(Path(root).resolve()), 'demanda': demand, 'forma': form,
+            'vozes': voices, 'autoriza': True, 'fluxo_squad': config.get('fluxo_squad') is True, 'renderizar_video': config.get('renderizar_video') is True}
 
 
 def initialize(out, config, product):
@@ -80,7 +90,9 @@ def view(out):
     job = active(out)
     status = state['estado']
     message = state['mensagem']
-    if not job and status in ('preparando', 'executando'):
+    if job:
+        status = 'executando'
+    elif status in ('preparando', 'executando'):
         status, message = 'pausado', 'A execução foi interrompida. Retome a partir do último material salvo.'
     delivery = state.get('entrega')
     if delivery and not job:
@@ -106,7 +118,7 @@ def submit(out):
             return running
         if state['estado'] == 'concluido':
             raise ValueError('A execução automática já concluiu este projeto.')
-        if jobs_for(out):
+        if any(job.kind not in VISUAL_READS for job in jobs_for(out)):
             raise ValueError('Aguarde terminar a tarefa em execução neste projeto antes de retomar.')
         return M.submit(KIND, 'Ripagem automática', run, 'render', dedupe_key=str(out), out=str(out))
 
@@ -125,7 +137,7 @@ def pause(out):
 
 def resume_on_edit(out, action):
     state = load(out)
-    if state.get('estado') != 'pausado' or state.get('pausa_manual') or jobs_for(out):
+    if state.get('estado') != 'pausado' or state.get('pausa_manual') or any(job.kind not in VISUAL_READS for job in jobs_for(out)):
         return
     triggers = {
         'textos': {'salvar', 'speaker-confirmar', 'forma', 'ofertas-adaptar', 'plano'},
@@ -151,17 +163,26 @@ def candidates(plan):
             if (not row.get('mencao_descartada') or row.get('novo_sem_sugestoes')) and (row['novo'].strip() != row['original'].strip() or row.get('forma_pendente'))]
 
 
+def offer_row(plan, row):
+    return plan.get('somente_valores') or row.get('origem') in ('preco_kit', 'produto_e_preco')
+
+
 def prepare_offer_mentions(out, rows):
     from . import visuais as VIS
 
-    if any(len(row.get('ofertas_incluidas', [])) != 1 for row in rows):
+    def kit(row):
+        kits = row.get('ofertas_incluidas', [])
+        # Fala com mais de um kit (inclusive um kit inserido pela otimização): um único take mostraria
+        # a quantidade errada durante parte da fala, então os takes são associados no editor.
+        return kits[0] if len(kits) == 1 else None
+    if any(kit(row) is None for row in rows):
         raise ValueError('Uma fala reúne vários kits ou usa troca avulsa. Associe os takes aos kits em Takes para evitar mostrar uma quantidade errada.')
     if not T.load(out).get('somente_valores') and VIS.first_product_mention(out) is None:
         raise ValueError('Não encontrei a primeira menção do produto no vídeo. Confira a identificação em Falas e os intervalos em Takes.')
     state = VIS.load(out)
     state.update(mentions=[
         {'id': T.digest(['oferta', row['id']]), 'start': row['inicio_ms'], 'end': row['fim_ms'],
-         'kit': row['ofertas_incluidas'][0], 'selected': True, 'text': row['novo']}
+         'kit': kit(row), 'selected': True, 'text': row['novo']}
         for row in rows
     ], basis=VIS.basis(out))
     VIS.write(out, state)
@@ -216,12 +237,22 @@ def run(job, out):
             T.build(out, state['produto'])
         plan = T.load(out)
         if not state['textos']:
-            if prices:
-                saved = out / 'trocas' / 'ofertas.json'
-                if not saved.exists():
-                    O.apply(out, O.preview(out, config, VAL.RX_PRICE, VAL.price_key))
-            elif config['forma']['ativo'] and not plan.get('forma', {}).get('ativo'):
-                T.build(out, plan['produto'], plan.get('incluir_precos', False), config['forma'])
+            if (not prices and RECHECK_MENTIONS
+                    and not any(row.get('aprovado') or row.get('audio') or row.get('mencoes_revisar')
+                                or row.get('novo') != row.get('base_novo', row.get('novo')) for row in plan['itens'])):
+                plan = RECHECK_MENTIONS(out, plan)
+            if any(row.get('mencoes_revisar') and not row.get('aprovado') and not row.get('mencao_descartada')
+                   for row in candidates(plan)):
+                raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
+            if not prices and config['forma']['ativo'] and not plan.get('forma', {}).get('ativo'):
+                plan = T.build(out, plan['produto'], plan.get('incluir_precos', False), config['forma'])
+            if (prices or config.get('fluxo_squad') and config.get('demanda')) and not (out / 'trocas' / 'ofertas.json').exists():
+                if config.get('fluxo_squad') and KITS.is_task(config['demanda']):
+                    result = O.preview_task(out, config, insert_kits=not prices)
+                    O.apply(out, result, combined=not prices)
+                else:
+                    O.apply(out, O.preview(out, config, VAL.RX_PRICE, VAL.price_key, combined=not prices),
+                            combined=not prices)
             checkpoint('textos', 'Falas identificadas', textos=True)
         plan = T.load(out)
         selected = {row['id'] for row in candidates(plan)}
@@ -229,6 +260,11 @@ def run(job, out):
             raise ValueError('Nenhuma fala para trocar foi encontrada. Confira o produto ou a oferta em Falas.')
         if any(row.get('mencoes_revisar') and not row.get('aprovado') and not row.get('mencao_descartada') for row in candidates(plan)):
             raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
+        if config.get('fluxo_squad') and any(row.get('forma_pendente') and not row.get('forma_confirmada')
+                                             for row in candidates(plan)):
+            raise ValueError('O modo de uso requer conferência antes de gerar as falas.')
+        if config.get('fluxo_squad') and any(offer_row(plan, row) and not row.get('aprovado') for row in candidates(plan)):
+            raise ValueError('A oferta requer conferência antes de gerar as falas.')
         changes = [{'id': row['id'], 'aprovado': row['id'] in selected} for row in plan['itens']
                    if bool(row.get('aprovado')) != (row['id'] in selected)]
         if changes:
@@ -244,6 +280,9 @@ def run(job, out):
             model = prefs.get('model') or ('speech-2.8-hd' if provider == 'minimax' else 'eleven_multilingual_v2')
             options = {'provider': provider, 'model': model, 'autofit': True,
                        'somente_pendentes': True, 'autoriza_envio': True}
+            retry = state.pop('repetir_fala', None)
+            if retry:
+                options['row_ids'] = [retry]
             rows = V.selected_rows(T.load(out), options, out)
             mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items() if voice.strip()}
             missing = sorted({r['speaker'] for r in rows if not mapping.get(r['speaker'], '').strip()})
@@ -255,9 +294,21 @@ def run(job, out):
             key = V.validate(out, options)
             T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
-            error = next((r['erro'] for r in result['resultados'] if 'erro' in r), None)
-            if error:
-                raise ValueError(error)
+            if config.get('fluxo_squad'):
+                failures = dict(state.get('falhas_voz') or {})
+                for row in result['resultados']:
+                    if row.get('erro'):
+                        failures[row['id']] = row['erro']
+                    else:
+                        failures.pop(row['id'], None)
+                current = {row['id'] for row in T.load(out)['itens'] if not row.get('audio', {}).get('fit')}
+                state['falhas_voz'] = {rid: error for rid, error in failures.items() if rid in current}
+                if state['falhas_voz']:
+                    raise ValueError('Não foi possível gerar esta fala. Regere o trecho ou importe uma gravação.')
+            else:
+                error = next((r['erro'] for r in result['resultados'] if 'erro' in r), None)
+                if error:
+                    raise ValueError(error)
         if job.cancel:
             raise M.Cancelled()
         with T.LOCK:
@@ -279,15 +330,49 @@ def run(job, out):
         if not prices and visual.get('automatico') and visual.get('tem_video'):
             if visual.get('nome_confirmado') is False:
                 raise ValueError('Confirme o nome do produto original em Falas antes da busca visual.')
+            # Busca visual aberta pelo estúdio: espera terminar em vez de pausar a esteira.
+            waited = 0
+            while visual.get('tarefa') and waited < 3600:
+                if job.cancel:
+                    raise M.Cancelled()
+                job.step = 'Aguardando a busca do produto antigo na imagem'
+                time.sleep(2)
+                waited += 2
+                visual = DV.view(out)
             if visual.get('tarefa'):
                 raise ValueError('A busca visual está em andamento. Retome quando ela terminar.')
             if not visual.get('analise') or visual.get('desatualizado'):
+                DV.yield_early(out)
+                while jobs_for(out, 'deteccao_preparacao'):
+                    if job.cancel:
+                        raise M.Cancelled()
+                    job.step = 'Reaproveitando a leitura visual já iniciada'
+                    time.sleep(.25)
                 DV.analyze_job(job, out)
                 visual = DV.view(out)
-            if any(r['status'] == 'sugerido' and not r['coberto_pela_fala'] for r in visual['intervalos']):
-                raise ValueError('Há possíveis aparições do produto antigo. Confira as sugestões em Takes.')
+            # Takes sem gargalo: toda aparição provável do produto antigo é coberta. Cobrir a mais só põe um take;
+            # deixar de cobrir mostraria o produto antigo. Ficam marcadas como automáticas no relatório.
+            suggested = [r for r in visual['intervalos'] if r['status'] == 'sugerido' and not r['coberto_pela_fala']]
+            if suggested:
+                DV.review(out, {'itens': [{'id': r['id'], 'status': 'aprovado'} for r in suggested]})
+                with T.LOCK:
+                    detection = DV.load(out)
+                    chosen = {r['id'] for r in suggested}
+                    for item in detection.get('intervalos', []):
+                        if item['id'] in chosen:
+                            item['aprovacao_automatica'] = True
+                    DV.write(out, detection)
         visual_plan = VIS.load(out)
+        if prices and config.get('fluxo_squad') and not visual_plan.get('root') and not config['pasta']:
+            # A otimização da task altera a locução dos preços e preserva a imagem existente por padrão.
+            visual_plan['sem_takes'] = True
+            VIS.write(out, visual_plan)
+        if config.get('fluxo_squad') and not visual_plan.get('nomes_livres'):
+            visual_plan['nomes_livres'] = True
+            VIS.write(out, visual_plan)
         if not visual_plan.get('sem_takes'):
+            if not (visual_plan.get('root') or config['pasta']):
+                raise ValueError('Escolha a pasta dos takes deste produto para montar as sobreposições.')
             if prices and not visual_plan.get('mentions'):
                 prepare_offer_mentions(out, T.approved(T.load(out)))
             VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6))

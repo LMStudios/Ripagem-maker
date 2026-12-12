@@ -159,6 +159,24 @@ class SquadTests(Base):
                                                    'projeto': None, 'baixando': '', 'origem': 'CDN · cdn.example.com'})
         self.assertEqual(by['VSL 2']['material']['aviso'], 'A task não tem link da VSL. Peça ao gestor para preencher o link no Squad.')
 
+    def test_all_open_demands_still_respect_preparation_permissions(self):
+        own = task(1, funnel='CLEANLUNG', vsl_number=2, pitch_time='00:43:49:12')
+        other = task(2, editor_ids=[OTHER], editor_id=OTHER)
+        closed = task(3, status='concluido')
+        self.remote.tasks = {t['id']: t for t in (own, other, closed)}
+        self.login()
+
+        all_open = {item['id']: item for item in SQ.demands('todas')['tasks']}
+        self.assertEqual(set(all_open), {own['id'], other['id']})
+        self.assertIn('FUNIL VSL 02 MOD - CLEANLUNG', all_open[own['id']]['nome_final'])
+        self.assertEqual(all_open[own['id']]['pitch_curto'], '43:49')
+        self.assertTrue(all_open[own['id']]['pode_preparar'])
+        self.assertFalse(all_open[other['id']]['pode_preparar'])
+        with self.assertRaises(SQ.SquadError) as denied:
+            SQ.raw(other['id'])
+        self.assertEqual(denied.exception.status_code, 403)
+        self.assertEqual(self.remote.patches, [])
+
     def test_start_edit_writes_prevision_only_if_status_unchanged(self):
         t = task(1)
         self.remote.tasks = {t['id']: t}

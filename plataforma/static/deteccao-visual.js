@@ -197,7 +197,7 @@
   const nextStep=document.querySelector('[data-flow-step="4"]');
   if(nextStep)new MutationObserver(()=>{$('op-open-takes').disabled=nextStep.disabled;})
     .observe(nextStep,{attributes:true,attributeFilter:['disabled']});
-  const previous=window.loadSwapPlan;if(previous)window.loadSwapPlan=async(...args)=>{await previous(...args);await refresh();};
+  RM.on('plano:carregado',()=>refresh());
   window.OldProductUX={refresh,render,set,post,file,clock,parse,start,act,
     get scope(){return scope;},get state(){return state;},set state(v){state=v;},get busy(){return busy||!!running;},
     analyze:()=>analyze($('op-window').value),open(){panel.open=true;panel.scrollIntoView({block:'start',behavior:'smooth'});},

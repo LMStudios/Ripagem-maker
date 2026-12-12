@@ -55,6 +55,13 @@ class AutomaticFlowTests(unittest.TestCase):
         return [[{'w': word, 's': start, 'e': start + .2} for word, start in line]
                 for line in [[('Newbrand', 1.05), ('works.', 1.45)], [('Try', 5.1), ('Newbrand.', 5.5)]]]
 
+    def test_background_visual_reader_allows_automatic_resume(self):
+        early = M.Job('deteccao_preparacao', 'Leitura visual', None, out=str(self.out))
+        early.status = 'executando'
+        with patch.object(M, 'JOBS', {early.id: early}), patch.object(M, 'submit') as submit:
+            self.assertIs(A.submit(self.out), submit.return_value)
+            self.assertEqual(submit.call_args.args[0], A.KIND)
+
     @patch.object(A, 'CAPTIONS', True)
     def test_one_job_prepares_real_takes_subtitles_and_xml(self):
         job = self.job()

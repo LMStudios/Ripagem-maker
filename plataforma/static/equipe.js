@@ -217,6 +217,7 @@
             <button type="button" class="btn" data-report-export disabled>Exportar CSV</button>
           </div>
           <p class="equipe-detalhe" data-report-status role="status"></p>
+          <div class="pp" data-report-panel></div>
           <div class="equipe-admin-table"><table class="t">
             <thead><tr><th>Editor</th><th>Data</th><th>Produto e etapa</th><th>Tempo</th><th>Espera</th><th>Retrabalho</th><th>Fora do app</th><th>Falhas e tentativas</th><th>Entrega</th></tr></thead>
             <tbody data-report-list></tbody>
@@ -396,6 +397,7 @@
           return row;
         }));
         find('[data-report-export]').disabled = !visibleReports.length;
+        window.RipagemPainel?.render(find('[data-report-panel]'), visibleReports, names);
       }
       async function fetchAllReports() {
         const list = [];
@@ -533,10 +535,8 @@
     team.href = '/#/equipe';
     team.textContent = 'Equipe';
     team.hidden = true;
-    if (sidebar) {
-      team.dataset.r = '/equipe';
-      sidebar.closest('.side').querySelector('.nav').append(team);
-    } else { account.querySelector('.equipe-menu').prepend(team); }
+    // Equipe é configuração administrativa: fica no menu da conta, não na navegação principal.
+    account.querySelector('.equipe-menu').prepend(team);
 
     const status = account.querySelector('[data-eq-status]');
     const logout = account.querySelector('button');

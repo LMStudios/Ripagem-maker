@@ -1,4 +1,5 @@
 """Limpeza conservadora: caches recriáveis e cópias APFS, sem apagar mídias."""
+import sys
 import hashlib
 import json
 import os
@@ -122,8 +123,10 @@ def execute(job,token):
             if not allowed(target) or not allowed(canonical) or stamp(target)!=row['stamp'] or stamp(canonical)!=row['canonical_stamp']:raise ValueError('Arquivos mudaram desde a análise. Analise novamente antes de continuar.')
             tmp=target.with_name('.ripagem-clone-'+uuid.uuid4().hex);st=target.stat()
             try:
-                p=subprocess.run(['/bin/cp','-c','-p',str(canonical),str(tmp)],capture_output=True)
-                if p.returncode:warnings.append('O volume não permitiu otimizar esta cópia; original preservado: '+target.name);continue
+                # Clonagem do APFS (cp -c, só no Mac): sem ela, nada é trocado e o original fica como está.
+                try:p=subprocess.run(['/bin/cp','-c','-p',str(canonical),str(tmp)],capture_output=True)
+                except OSError:p=None
+                if sys.platform!='darwin' or p is None or p.returncode:warnings.append('O volume não permitiu otimizar esta cópia; original preservado: '+target.name);continue
                 os.utime(tmp,ns=(st.st_atime_ns,st.st_mtime_ns))
                 if digest(job,tmp)!=row['hash'] or stamp(target)!=row['stamp'] or stamp(canonical)!=row['canonical_stamp']:raise ValueError('Arquivo mudou durante a limpeza; a cópia original foi mantida.')
                 check(job);os.replace(tmp,target);potential+=row['bytes'];done.append(str(target))

@@ -1,6 +1,7 @@
 """Adaptadores de voz. Chaves ficam somente na memória do processo, nunca nos jobs."""
 import re
 import threading
+import time
 import uuid
 from pathlib import Path
 import requests
@@ -24,39 +25,92 @@ def forget():
     return {'configurado':False}
 
 
+# Novas tentativas automáticas só para falhas passageiras, em que o serviço não gerou o áudio:
+# limite de uso (429), erro do servidor (5xx), conexão recusada ou caída e códigos equivalentes do MiniMax.
+# Chave inválida, falta de créditos, conteúdo recusado e parâmetros errados nunca são repetidos.
+RETRY_DELAYS=(3,8,20)
+MAX_WAIT_S=60
+MINIMAX_TRANSIENT={1000,1001,1002,1013,1039}
+
+
+class Transient(ValueError):
+    """Falha passageira: a mesma solicitação pode dar certo daqui a pouco."""
+    def __init__(self,message,wait=None,status=None):
+        super().__init__(message);self.wait=wait;self.status=status
+
+
+def _retry_after(response):
+    value=(getattr(response,'headers',None) or {}).get('Retry-After','')
+    try:return max(0.0,float(value))
+    except (TypeError,ValueError):return None
+
+
 def response_ok(response,key):
     if not response.ok:
-        raise ValueError(f'Falha no serviço de voz (HTTP {response.status_code}). Confira chave, permissões, créditos e disponibilidade do modelo.')
+        status=getattr(response,'status_code',0)
+        if status==429:raise Transient('Limite de uso do serviço de voz atingido no momento (HTTP 429).',_retry_after(response),status)
+        if status>=500:raise Transient(f'Serviço de voz instável (HTTP {status}).',_retry_after(response),status)
+        raise ValueError(f'Falha no serviço de voz (HTTP {status}). Confira chave, permissões, créditos e disponibilidade do modelo.')
     return response
 
 def minimax_ok(response,key):
     data=response_ok(response,key).json()
     if data.get('base_resp',{}).get('status_code',0)!=0:
         code=data['base_resp']['status_code']
+        if code in MINIMAX_TRANSIENT:raise Transient(f'MiniMax ocupado ou instável no momento (código {code}).',None,429 if code in (1002,1039) else 500)
         raise ValueError(f'MiniMax recusou a solicitação (código {code}). Confira permissões, créditos e voz/modelo selecionados.')
     return data
 
-def clone(provider,key,path,label):
+
+def retrying(call,job=None,label='Serviço de voz',*,only_rate_limit=False,delays=RETRY_DELAYS,sleep=None):
+    """Executa call() repetindo falhas passageiras com espera crescente (ou a pedida pelo serviço).
+
+    only_rate_limit: para chamadas que criam algo na conta (clonagem), repete só quando o pedido
+    com certeza não foi processado: limite de uso (429) ou conexão que nem chegou a abrir.
+    """
+    for attempt in range(len(delays)+1):
+        try:return call()
+        except (Transient,requests.ConnectionError) as error:
+            safe=isinstance(error,requests.ConnectTimeout) or getattr(error,'status',None)==429
+            if only_rate_limit and not safe:raise
+            if attempt==len(delays):
+                raise ValueError(f'{error} Tentamos {attempt+1} vezes sem sucesso; tente novamente em alguns minutos.') from None
+            wait=min(MAX_WAIT_S,getattr(error,'wait',None) or delays[attempt])
+            if job is not None:job.step=f'{label}: nova tentativa em {wait:.0f} s ({attempt+2} de {len(delays)+1})'
+            deadline=time.monotonic()+wait
+            while time.monotonic()<deadline:
+                if job is not None and job.cancel:raise M.Cancelled()
+                (sleep or time.sleep)(min(.25,max(0,deadline-time.monotonic())))
+
+def clone(provider,key,path,label,job=None):
     if provider=='elevenlabs':
-        with open(path,'rb') as fp:r=requests.post('https://api.elevenlabs.io/v1/voices/add',headers={'xi-api-key':key},data={'name':label,'remove_background_noise':'true'},files=[('files',(Path(path).name,fp,'audio/mpeg'))],timeout=(20,180))
-        data=response_ok(r,key).json();voice=data.get('voice_id')
+        def add():
+            with open(path,'rb') as fp:r=requests.post('https://api.elevenlabs.io/v1/voices/add',headers={'xi-api-key':key},data={'name':label,'remove_background_noise':'true'},files=[('files',(Path(path).name,fp,'audio/mpeg'))],timeout=(20,180))
+            return response_ok(r,key).json()
+        data=retrying(add,job,'Clonagem',only_rate_limit=True);voice=data.get('voice_id')
         if not voice:raise ValueError('ElevenLabs não retornou o identificador da voz.')
         return voice,bool(data.get('requires_verification'))
     if T.probe(path)['duration']<10:raise ValueError('MiniMax exige pelo menos 10 segundos de amostra deste speaker. Use um ID de voz existente ou outro trecho.')
     headers={'Authorization':'Bearer '+key}
-    with open(path,'rb') as fp:r=requests.post('https://api.minimax.io/v1/files/upload',headers=headers,data={'purpose':'voice_clone'},files={'file':(Path(path).name,fp,'audio/mpeg')},timeout=(20,180))
-    fileid=minimax_ok(r,key).get('file',{}).get('file_id')
+    def upload():
+        with open(path,'rb') as fp:r=requests.post('https://api.minimax.io/v1/files/upload',headers=headers,data={'purpose':'voice_clone'},files={'file':(Path(path).name,fp,'audio/mpeg')},timeout=(20,180))
+        return minimax_ok(r,key)
+    fileid=retrying(upload,job,'Envio da amostra',only_rate_limit=True).get('file',{}).get('file_id')
     if not fileid:raise ValueError('MiniMax não retornou o identificador da amostra.')
     voice='DRStudio'+uuid.uuid4().hex
-    r=requests.post('https://api.minimax.io/v1/voice_clone',headers=headers,json={'file_id':fileid,'voice_id':voice,'need_noise_reduction':False,'need_volume_normalization':False},timeout=(20,180))
-    minimax_ok(r,key);return voice,False
+    retrying(lambda:minimax_ok(requests.post('https://api.minimax.io/v1/voice_clone',headers=headers,json={'file_id':fileid,'voice_id':voice,'need_noise_reduction':False,'need_volume_normalization':False},timeout=(20,180)),key),job,'Clonagem',only_rate_limit=True)
+    return voice,False
 
 def delete_created(provider,key,voice):
     if provider=='elevenlabs':r=requests.delete('https://api.elevenlabs.io/v1/voices/'+voice,headers={'xi-api-key':key},timeout=(20,60));response_ok(r,key)
     else:
         r=requests.post('https://api.minimax.io/v1/delete_voice',headers={'Authorization':'Bearer '+key},json={'voice_type':'voice_cloning','voice_id':voice},timeout=(20,60));minimax_ok(r,key)
 
-def speech(provider,key,voice,text,model,previous='',following=''):
+def speech(provider,key,voice,text,model,previous='',following='',job=None):
+    return retrying(lambda:_speech(provider,key,voice,text,model,previous,following),job,'Geração de voz')
+
+
+def _speech(provider,key,voice,text,model,previous='',following=''):
     if provider=='elevenlabs':
         body={'text':text,'model_id':model}
         if model!='eleven_v3':body.update(previous_text=previous[-300:],next_text=following[:300])
@@ -105,6 +159,10 @@ def validate(out,options):
     return key
 
 def submit(out,options):
+    from . import demonstracao as DEMO
+    if DEMO.is_demo(out):
+        # Projeto de demonstração: falas locais, sem chave, envio ou créditos.
+        return DEMO.submit_voices(out,options)
     key=validate(out,options)
     rows=selected_rows(T.load(out),options,out)
     # O segredo é capturado pela função, não colocado nos parâmetros serializados.
@@ -141,14 +199,14 @@ def generate(job,out,options,key):
                 voice=mapping.get(speaker)
                 if not voice:
                     sample=plan['samples'][speaker];job.step='Clonando speaker '+speaker;progress('Criando voz do speaker',row)
-                    voice,verification=clone(provider,key,Path(out)/sample['arquivo'],'DR Studio · Speaker '+speaker+' · '+job.id)
+                    voice,verification=clone(provider,key,Path(out)/sample['arquivo'],'DR Studio · Speaker '+speaker+' · '+job.id,job=job)
                     created.append(voice);mapping[speaker]=voice
                     if verification:
                         blocked[speaker]='Esta voz exige verificação no ElevenLabs. Confira sua conta e informe o ID de uma voz verificada.'
                         raise ValueError(blocked[speaker])
                 job.step=f'Gerando frase {i+1} de {len(rows)} · Speaker {speaker}';progress('Gerando áudio',row)
                 # Frases selecionadas podem estar minutos distantes: não enviar vizinhos como contexto.
-                data=speech(provider,key,voice,spoken,model)
+                data=speech(provider,key,voice,spoken,model,job=job)
                 if job.cancel:raise M.Cancelled()
                 path=T.audio_path(out,row,'GERADO','.mp3');path.write_bytes(data);progress('Conferindo duração e ajustando áudio',row)
                 audio=T.fit(job,out,row,path,options.get('autofit',True),trim_edges=True);audio.update(assinatura=fingerprint,provider=provider,model=model,voice_id=voice,texto_enviado=spoken,contexto_usado=False)
@@ -183,7 +241,7 @@ def sample(out,options):
     except RuntimeError as error:raise ValueError(str(error)) from None
     def run(job):
         target=Path(out)/'trocas'/'amostras'/('PRONUNCIA_'+uuid.uuid4().hex[:8]+'.mp3');target.parent.mkdir(parents=True,exist_ok=True)
-        target.write_bytes(speech(provider,key,voice,spoken,model))
+        target.write_bytes(speech(provider,key,voice,spoken,model,job=job))
         with T.LOCK:
             current=T.load(out);current['voz_teste']={'arquivo':str(target.relative_to(out)),'texto':text,'texto_enviado':spoken,'provider':provider,'voice_id':voice};T.write(T.plan_path(out),current)
         job.step='Amostra pronta — ouça antes de gerar o lote';return {'arquivo':str(target.relative_to(out))}

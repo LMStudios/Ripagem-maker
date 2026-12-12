@@ -24,8 +24,8 @@ body button:not(.ghost), body .btn:not(.pri), .studio button:not(.ghost) {
 body button.ghost, .studio button.ghost { background: transparent; border-color: var(--line); color: var(--ink); box-shadow: none; }
 body .btn.pri, .studio #go, .studio #flow-quick,
 .studio #flow-approve-texts, .studio #swap-generate, .studio #swap-approve-all-audio,
-.studio #practical-generate-xml, .studio #final-prepare,
-.studio .guide-entry-actions [data-entry="new"] {
+.studio #practical-generate-xml,
+.studio .guide-entry-actions [data-entry="new"]{
   background: var(--gradient);
   color: #fff;
   border: 1px solid #9c96f866;

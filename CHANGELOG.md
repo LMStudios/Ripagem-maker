@@ -1,5 +1,53 @@
 # Notas de versão
 
+## 3.30.1
+- A busca visual em segundo plano deixa as falas avançarem. A edição reaproveita os quadros já lidos quando chega aos takes.
+- A conferência de falas inclui sugestões de grafias semelhantes do produto. Projetos interrompidos antes da aprovação podem recuperar as sugestões usando a transcrição salva.
+- A ação Corrigir identificação abre os campos de produto e grafias diretamente no estúdio.
+
+## 3.30.0
+- Abra uma demanda atribuída pelo Squad em VSL / Demandas para aproveitar a identificação, a nomenclatura e os dados já preenchidos na task.
+- Na troca de potes, confira as falas que pedem decisão. A busca visual começa em paralelo quando o produto original já é conhecido. Escolha uma pasta de takes e confira no Premiere os intervalos marcados no XML.
+- A microlead usa os dois recortes informados no Squad. A otimização de valores analisa os preços na segunda metade e preserva a imagem por padrão.
+- As opções do estúdio ficam em Mais ferramentas. Salvar o XML encerra a medição do projeto. A legenda segue opcional.
+
+## 3.29.0
+- Revise menções, speakers e alertas de áudio trecho a trecho em VSL / Demandas. Ouça a frase com a forma de onda, compare as vozes e confirme as escolhas para seguir.
+- Novas demandas da pasta ou do feed começam a ser preparadas enquanto o painel está aberto. O download pode começar antes da autorização de créditos, que continua necessária para transcrever e gerar falas.
+- A cobertura tenta takes genéricos quando falta material do kit e marca os intervalos restantes para ajuste no Premiere.
+- A montagem de áudio é compatível com FFmpeg 6. O app explica quando a limpeza de cópias depende do macOS.
+
+## 3.28.0
+- VSL / Demandas reúne o andamento dos projetos e aponta a próxima ação do editor. A lista avisa quando uma VSL fica pronta, requer revisão ou encontra um erro.
+- Importe uma demanda colando o texto, configurando uma pasta compartilhada ou usando um endereço JSON. O fluxo pode localizar a VSL e avançar após autorização, respeitando os limites de transcrição.
+- O menu principal reúne VSL / Demandas, Ajustes e Ferramentas avulsas. O painel tem acesso direto às Demandas do Squad.
+- Em Ajustes → Automação e demandas, configure as pastas, as vozes, o idioma e os limites de transcrição.
+
+## 3.27.0
+- Em Demandas do Squad, prepare microleads, otimizações e ripagens a partir dos dados da task. Acompanhe o andamento no mesmo painel.
+- Monte a microlead com os dois trechos da task e exporte o vídeo, o XML ou os dois. O app pode detectar o pitch no vídeo final.
+- Abra a otimização com a tabela de preços da task e busque valores na segunda metade da VSL.
+- Confira os nomes previstos para a entrega e os dados ainda pendentes no Squad. Os nomes de arquivo são adaptados aos caracteres aceitos pelo Windows.
+
+## 3.26.0
+- Compare o áudio original e o novo de cada fala com alguns segundos de contexto.
+- Transcrições enviadas ao serviço podem ser retomadas, e o Whisper local reaproveita o modelo carregado.
+- Exporte XMLs do Premiere com a mesma base de geração e use a pasta vigiada para conferência do vídeo e tratamento de SRT.
+- Veja gráficos de produtividade nos relatórios da equipe e gerencie os perfis do produto, incluindo a regra de meses por kit.
+- O Microlead’s detecta o pitch da VSL base. Falhas passageiras de geração de voz recebem novas tentativas automáticas.
+
+## 3.25.0
+- Projeto de demonstração com VSL, takes e falas geradas no computador, sem chave ou créditos.
+- A etapa Falas mostra o número de áudios por gerar, os caracteres e o custo estimado quando o preço do serviço está configurado.
+- Entrega concentra a geração do XML. Prévia fica opcional e a legenda pode ser feita depois, com opção de baixar o pacote XML + SRT.
+- A navegação da Troca de potes dá acesso ao Painel e aos Projetos. A paleta Ctrl/⌘ K ganhou atalhos para as ações do projeto aberto.
+
+## 3.24.0
+- A otimização pode preencher os valores dos kits a partir da task do Squad e mostra as falas antes e depois para revisão.
+- A otimização continua limitada à segunda metade da VSL. A troca manual de valores está disponível quando o projeto começa sem task.
+- Avatar HeyGen agora funciona como ferramenta avulsa e em Speaker em cena. Takes aprovados entram no XML com o áudio da fala separado.
+- Inclui as correções da 3.23.1 na entrada do fluxo, na revisão dos speakers, na busca visual e nas novas tentativas do Gemini.
+
 ## 3.23.1
 - Quando o Gemini está sobrecarregado (HTTP 503), o app tenta de novo sozinho até 3 vezes antes de avisar. Antes, essas falhas passageiras interrompiam a adaptação do modo de uso.
 - A atualização online passa a conferir se o motor do Mac tem todos os módulos que o código usa. Isso evita falhas como a de Preparar áudio e espaço na timeline, que parou 9 vezes seguidas por falta de um módulo. Os próximos instaladores incluem esses módulos.

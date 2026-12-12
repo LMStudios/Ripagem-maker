@@ -34,6 +34,28 @@ FFMPEG = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
 FFPROBE = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
 PY = sys.executable
 
+
+_FFMPEG_MAJOR = {}
+
+
+def ffmpeg_major(binary=None):
+    """Versão principal do FFmpeg instalado (0 se não der para ler, como em builds de git)."""
+    binary = binary or FFMPEG
+    if binary not in _FFMPEG_MAJOR:
+        try:
+            line = subprocess.run([binary, "-version"], capture_output=True, text=True, timeout=20).stdout.split("\n", 1)[0]
+            found = re.search(r"version n?(\d+)\.", line)
+            _FFMPEG_MAJOR[binary] = int(found[1]) if found else 0
+        except (OSError, subprocess.SubprocessError):
+            _FFMPEG_MAJOR[binary] = 0
+    return _FFMPEG_MAJOR[binary]
+
+
+def filter_complex_file(path):
+    """Filtros lidos de arquivo. "-/filter_complex" só existe do FFmpeg 7 em diante; antes, "-filter_complex_script"."""
+    major = ffmpeg_major()
+    return ["-filter_complex_script" if 0 < major < 7 else "-/filter_complex", str(path)]
+
 DEFAULT_RULES = {
     "lead_min_s": 6,
     "lead_max_s": 120,
@@ -135,7 +157,8 @@ class Job:
 JOBS = {}
 # "visual": leitura de quadros não espera nem trava renders e amostras de voz.
 # "download": material das demandas do Squad baixa sem esperar renders.
-QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "download": queue.Queue()}
+# "avatar": espera longa do HeyGen (minutos por vídeo) sem travar renders nem vozes; um por vez.
+QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "avatar": queue.Queue(), "download": queue.Queue(), "esteira": queue.Queue()}
 HISTORY = WS / "tarefas_concluidas.json"
 HISTORY_LOCK = threading.Lock()
 
@@ -297,6 +320,27 @@ def _telemetria_onde(e):
         return None
 
 
+def download_error(error):
+    """Falhas de rede ou de link em frase de editor. O requests deriva de OSError: sem isto viraria "espaço em disco"."""
+    try:
+        import requests
+    except ImportError:
+        return ""
+    if not isinstance(error, requests.RequestException):
+        return ""
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    if status in (401, 403):
+        return ("O link da VSL não está liberado para download. No Drive, compartilhe como \"Qualquer pessoa com o link\" "
+                "e clique em Tentar novamente, ou selecione o vídeo do computador.")
+    if status == 404:
+        return "O arquivo do link da VSL não foi encontrado. Confira o link na task ou selecione o vídeo do computador."
+    if status:
+        return f"O site do link da VSL não respondeu direito (código {status}). Tente novamente em alguns minutos."
+    if isinstance(error, requests.Timeout):
+        return "O download da VSL ficou lento demais e parou. Confira a internet e clique em Tentar novamente."
+    return "Não consegui me conectar para baixar a VSL. Confira a internet e clique em Tentar novamente."
+
+
 def friendly_error(error, job=None):
     """Mensagens escritas para o usuário (ValueError/RuntimeError) passam; o resto vira texto claro, com o detalhe no diagnóstico."""
     if isinstance(error, (ValueError, RuntimeError)):
@@ -310,6 +354,11 @@ def friendly_error(error, job=None):
             return ('O Windows bloqueou a gravação do plano dos takes (plano.json). '
                     'Feche programas que estejam usando a pasta do projeto e tente preparar novamente. '
                     'O plano salvo e os arquivos do projeto foram preservados.')
+
+
+    link = download_error(error)
+    if link:
+        return link
     if isinstance(error, OSError):
         reason = error.strerror or str(error)
         return f"Não foi possível ler ou gravar um arquivo ({reason}). Confira o espaço em disco e se a pasta ainda existe; seus arquivos foram preservados."
@@ -528,9 +577,9 @@ def analyze_job(job, vid):
         elif line.startswith("ERROR "):
             job.log.append(line)
     job.step = "Transcrevendo localmente (sem internet)"
-    run_proc(job, [PY, str(BASE / "asr_worker.py"), str(wav), str(out), "--engine", engine,
-                   "--lang", m.get("idioma", "auto"), "--cuts", ",".join(map(str, cuts))], on_line)
-    tr = json.loads(out.read_text())
+    from . import asr_servico
+    asr_servico.run(job, wav, out, engine, m.get("idioma", "auto"), cuts, on_line)
+    tr = json.loads(out.read_text(encoding="utf-8"))
     words = tr["words"]
     if not words:
         raise RuntimeError("A transcrição não encontrou fala neste vídeo.")

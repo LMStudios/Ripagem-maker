@@ -76,7 +76,7 @@ def summary(out):
     elif visual.get('incluir') and not prepared_ok and not visual.get('sem_takes'):
         result['proxima'] = {'acao': 'preparar_takes', 'rotulo': 'Preparar os takes', 'etapa': 4}
     elif not flow.get('entrega_atual'):
-        result['proxima'] = {'acao': 'salvar_xml', 'rotulo': 'Salvar XML', 'etapa': 6}
+        result['proxima'] = {'acao': 'salvar_xml', 'rotulo': 'Ir para a entrega', 'etapa': 6}
     else:
         result['proxima'] = {'acao': 'concluido', 'rotulo': 'Entrega atual salva', 'etapa': 6}
     return result

@@ -9,7 +9,7 @@ def main():
     if platform.system()!='Darwin' or platform.machine()!='arm64':
         raise SystemExit('Prepare o app Mac completo em um Mac Apple Silicon. O Windows pode ser gerado separadamente com npm run build:windows em electron.')
     version=(ROOT/'VERSION').read_text().strip();shell=ROOT/'electron';packages=ROOT/'distribuicao/pacotes';dest=packages/('Ripagem-Maker-'+version)
-    package=shell/'package.json';settings=json.loads(package.read_text());settings['build']['artifactName']='Ripagem-Maker-'+version+'-Mac-${arch}.${ext}';package.write_text(json.dumps(settings,ensure_ascii=False,indent=2)+'\n')
+    package=shell/'package.json';settings=json.loads(package.read_text());settings['version']=version;settings['build']['artifactName']='Ripagem-Maker-'+version+'-Mac-${arch}.${ext}';package.write_text(json.dumps(settings,ensure_ascii=False,indent=2)+'\n')
     # Somente a cópia de código gerada é recriada. O runtime e os dados do usuário são preservados.
     code=shell/'engine/code'
     if code.exists():shutil.rmtree(code)

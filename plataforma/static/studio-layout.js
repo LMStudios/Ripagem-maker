@@ -13,13 +13,29 @@
   const head = make('header', 'sl-head', '<a class="sl-brand" href="/" title="Painel"><img class="sl-brand-logo" src="/static/assets/app-icon.png" alt="" width="28" height="28">Ripagem Maker</a><span class="sl-project" id="sl-project">Troca de potes</span><span id="sl-head-slot" style="display:flex;align-items:center;gap:10px"></span><button type="button" class="ghost" id="sl-folder" hidden>Pasta do projeto</button><button type="button" class="ghost" id="sl-tools" hidden>Ferramentas da etapa</button><button type="button" class="ghost" id="sl-theme" title="Alternar tema claro e escuro">Tema</button><a class="sl-link" href="/#/ajustes">Ajustes</a>');
   document.body.prepend(head);
   $('sl-theme').onclick=()=>window.toggleRipagemTheme();
+  // Aberto a partir de VSL / Demandas: o cabeçalho volta para a mesma VSL.
+  const fromVsl = new URLSearchParams(window.location.search).get('vsl');
+  if (fromVsl) {
+    const brand = head.querySelector('.sl-brand');
+    // voltou=1: a tela da VSL continua o processamento sozinha, sem botão de "retomar".
+    brand.href = '/#/vsl?id=' + encodeURIComponent(fromVsl) + '&voltou=1';
+    brand.title = 'Voltar para a VSL. O app continua sozinho a partir daqui.';
+    brand.lastChild.textContent = '← Voltar para a VSL';
+  } else head.querySelector('.sl-brand').title = 'VSL / Demandas';
   const slot = $('sl-head-slot');
   for (const node of [$('ov-next'), guided.querySelector('.graphite-help'), document.querySelector('.equipe-conta')]) if (node) slot.append(node);
 
   /* ---------- etapas à esquerda ---------- */
+  // Mesma navegação do Painel: a Troca de potes é um item do app, com as etapas aninhadas.
   const rail = make('aside', 'sl-rail');
-  rail.append(nav, make('p', 'sl-rail-note', 'O ✓ indica etapa preparada.'));
+  rail.setAttribute('aria-label', 'Navegação');
+  const link = (href, text) => `<a href="${href}">${text}</a>`;
+  const appnav = make('nav', 'sl-appnav', link('/#/', 'Painel') + link('/#/projetos', 'Projetos') + '<div class="sl-nav-h">Criar</div><a href="/fatiador" class="on" aria-current="page" id="sl-swap-link">Troca de potes</a><div class="sl-steps" id="sl-steps"></div>' + link('/#/demanda', 'Microlead’s') + link('/#/ferramentas', 'Ferramentas avulsas') + '<div class="sl-nav-h">Utilitários</div>' + link('/#/nomes', 'Nomenclatura VTurb') + '<div class="sl-nav-h">Sistema</div>' + link('/#/ajustes', 'Ajustes') + link('/#/studio', 'Experiência Studio'));
+  appnav.setAttribute('aria-label', 'Principal');
+  rail.append(appnav);
+  appnav.querySelector('#sl-steps').append(nav, make('p', 'sl-rail-note', '✓ etapa pronta · apagada: libera quando a anterior termina.'));
   document.body.append(rail);
+  head.querySelector('a.sl-link[href="/#/ajustes"]')?.remove();
 
   /* ---------- barra de ação ---------- */
   const bar = make('footer', 'sl-bar', '<span class="sl-status" id="sl-status" role="status"></span><div id="sl-actions" class="row"></div>');
@@ -43,7 +59,7 @@
   const tools = {
     3: () => [document.querySelector('section.practical-form'), document.querySelector('section.studio-summary'), document.querySelector('section.practical-pitch'), document.querySelector('details.studio-extras'), $('treat-panel')],
     4: () => [document.querySelector('section.studio-quick'), $('practical-take-config')],
-    6: () => [bySummary(guided, 'Exportações avulsas'), bySummary(guided, 'Identificação e nome do XML'), bySummary(guided, 'Opcional · entregar também a legenda')],
+    6: () => [bySummary(guided, 'Exportações avulsas'), bySummary(guided, 'Identificação e nome do XML')],
     7: () => [$('subtitle-video-panel')],
   };
   const counts = {};
@@ -146,10 +162,10 @@
   const current = () => Number(nav.querySelector('[aria-current="step"]')?.dataset.flowStep || 1);
   const visible = n => !!n && !n.hidden && !n.closest('[hidden]') && getComputedStyle(n).display !== 'none';
   // Ação principal de cada etapa quando ela não é o "Continuar" da própria etapa.
-  const speechStage = id => $(id)?.getAttribute('aria-current') === 'step';
+  const stage33 = () => $('speech-listen')?.getAttribute('aria-current') === 'step';
   // Próxima etapa pela barra de etapas, quando o fluxo libera e a etapa não tem botão próprio.
   const stepButton = n => { const b = nav.querySelector(`[data-flow-step="${n}"]`); return b && !b.disabled ? Object.assign(b, {slLabel: 'Continuar para ' + b.textContent.trim()}) : null; };
-  const primaryOf = {1: () => $('go'), 3: () => { const next = document.querySelector('[data-w-panel="3"] [data-w-next]'); return next && !next.hidden ? null : speechStage('speech-texts') ? $('swap-all') : speechStage('speech-generate') && !$('swap-generate')?.disabled ? $('swap-generate') : stepButton(4); }, 4: () => { const v = window.VisualUX?.state; if(v?.sem_takes&&Number.isFinite(window.SwapUX?.plan?.inicio_precos_ms))return $('flow-quick'); return v?.prepared && !v.issues?.length && !v.cobertura_desatualizada ? stepButton(6) : $('flow-auto-takes'); }, 5: () => $('flow-finish'), 6: () => $('final-xml-files')?.querySelector('a[data-studio-xml]') || $('final-xml'), 7: () => $('final-caption-save')};
+  const primaryOf = {1: () => $('go'), 3: () => { const next = document.querySelector('[data-w-panel="3"] [data-w-next]'); return next && !next.hidden ? null : speechStage('speech-texts') ? $('swap-all') : speechStage('speech-generate') ? $('voice-next') : stage33() && !$('swap-approve-all-audio')?.disabled ? $('swap-approve-all-audio') : stepButton(4); }, 4: () => { const v = window.VisualUX?.state; if(v?.sem_takes)return stepButton(6); return v?.prepared && !v.issues?.length && !v.cobertura_desatualizada ? stepButton(6) : $('flow-auto-takes'); }, 5: () => $('flow-approve-preview'), 6: () => $('final-xml-files')?.querySelector('a[data-studio-xml]') || $('final-xml'), 7: () => $('final-caption-save')};
   const proxy = make('button', 'sl-primary'); proxy.type = 'button'; proxy.hidden = true;
   let target = null, movedRow = null, rowHome = null;
   proxy.onclick = () => {
@@ -172,8 +188,24 @@
     if (step === 6) return pick('final-error', 'final-xml-error') || 'Confira os itens e salve o XML para o Premiere.';
     return '';
   }
+  let shownStep = 0;
+  // Ajuda ao passar o mouse (ajuda.js): o que cada etapa e cada botão fixo da tela fazem.
+  const stepHelp = {1: 'O vídeo original da VSL usado neste trabalho.', 2: 'A transcrição com quem fala e o tempo de cada frase.',
+    3: 'As frases com o produto antigo, o texto novo de cada uma e os áudios gerados. Confira e aprove aqui.',
+    4: 'Os vídeos que cobrem os trechos trocados e as aparições do produto antigo.', 5: 'A prévia da montagem para conferir antes de exportar.',
+    6: 'O XML para o Premiere e o relatório da entrega.', 7: 'A legenda SRT da versão nova. Opcional.'};
+  $('sl-folder').dataset.ajuda = 'Mostra onde os arquivos deste trabalho estão no computador.';
+  $('sl-tools').dataset.ajuda = 'Opções extras desta etapa. Use só se precisar ajustar algo que o app não fez sozinho.';
+  const settingsLink = appnav.querySelector('a[href="/#/ajustes"]');
+  if (settingsLink) settingsLink.dataset.ajuda = 'Abre os Ajustes do app.';
+  function helpTexts() {
+    qa('[data-flow-step]', nav).forEach(b => { const t = stepHelp[b.dataset.flowStep]; if (t) b.dataset.ajuda = b.disabled ? t + ' Libera quando a etapa anterior terminar.' : t; });
+  }
   function sync() {
+    helpTexts();
     const step = current(), panel = qa('.wizard-panel').find(p => !p.hidden);
+    // Etapa nova abre no topo; antes herdava a rolagem da etapa anterior.
+    if (step !== shownStep) { if (shownStep) window.scrollTo(0, 0); shownStep = step; }
     // Números das etapas na ordem visível; o título não repete "Etapa N de 7".
     qa('[data-flow-step]', nav).filter(b => !b.dataset.desativada).forEach((b, i) => {
       b.dataset.slN = String(i + 1);
@@ -190,15 +222,16 @@
     if (target && !fromNav && (target.hidden || target.closest('[hidden]') || (!target.dataset.slProxied && !visible(target)) || (target.parentElement && !visible(target.parentElement)))) { delete target.dataset.slProxied; target = null; }
     if (target) {
       if (!fromNav) { target.dataset.slProxied = '1'; }
-      proxy.textContent = fromNav ? target.slLabel : target.textContent.trim(); proxy.disabled = target.disabled; proxy.hidden = false;
+      proxy.textContent = fromNav ? target.slLabel : target.textContent.trim(); proxy.disabled = target.disabled; proxy.hidden = false; proxy.dataset.ajuda = 'O próximo passo desta etapa: ' + proxy.textContent + '.';
       if (proxy.parentElement !== actions) actions.append(proxy);
     } else proxy.hidden = true;
     // Uma ação principal: o "Continuar" da etapa só é principal quando não há outra.
     qa('button', movedRow || document.createElement('div')).forEach(b => b.classList.toggle('sl-primary', !target && !b.classList.contains('ghost') && !b.hasAttribute('data-w-back') && !/^Voltar/.test(b.textContent.trim()) && visible(b)));
     $('sl-status').textContent = statusText(step);
     const plan = window.SwapUX?.plan;
-    $('sl-project').textContent = Number.isFinite(plan?.inicio_precos_ms) || guided.dataset.entry === 'optimize'
-      ? 'Otimização de preços' : plan ? `${plan.produto || ''} → ${plan.produto_novo || ''}` : 'Troca de potes';
+    const optimize = plan?.somente_valores || guided.dataset.entry === 'optimize';
+    $('sl-project').textContent = optimize ? (plan?.produto ? plan.produto + ' · Otimização' : 'Otimização de preços')
+      : plan ? plan.produto + ' → ' + plan.produto_novo : 'Troca de potes';
     let work = ''; try { work = folder; } catch (e) { work = ''; }
     $('sl-folder').hidden = !work;
     $('sl-tools').hidden = !counts[step];

@@ -38,20 +38,25 @@
     document.dispatchEvent(new CustomEvent('optimization:state'));
     if(active&&$('pdetect')&&!$('pdet')?.textContent.trim())$('pdetect').click();
   }
-  const previousShow=window.show;
-  if(previousShow)window.show=async function(s){
+  // Antes de mostrar o projeto, confirma o modo de otimização; sem confirmação, o projeto não é mostrado.
+  let confirmed=null;
+  RM.on('projeto:antes-de-mostrar',async s=>{
+    confirmed=null;
     try{
       const response=await fetch('/fatiador/trocas/otimizacao',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:s.folder})});
       const state=await response.json();if(!response.ok)throw Error(state.erro||'Não foi possível confirmar o modo de otimização.');
-      await previousShow.call(this,state.ativo?{...s,frases:[],resumo_frases:'Informe os valores novos em Falas.'}:s);present(state);
-      if(state.ativo&&folder===s.folder&&(!window.SwapUX?.plan||!window.SwapUX.plan.somente_valores))await window.loadSwapPlan?.();
-    }catch(e){$('wizard-error').textContent=e.message;}
-  };
+      confirmed=state;
+      return state.ativo?{...s,frases:[],resumo_frases:'Somente preços e kits: informe os valores novos abaixo.'}:s;
+    }catch(e){$('wizard-error').textContent=e.message;return null;}
+  });
+  RM.on('projeto:mostrado',async s=>{
+    if(!confirmed)return;
+    present(confirmed);
+    if(confirmed.ativo&&folder===s.folder&&(!window.SwapUX?.plan||!window.SwapUX.plan.somente_valores))await window.loadSwapPlan?.();
+  });
   const style=document.createElement('style');style.textContent='.optimization-only .practical-form,.optimization-only .product-form,.optimization-only #old-product-early,.optimization-only [data-filter="form"]{display:none!important}';document.head.append(style);
-  const previousApply=window.applyPrices;
-  if(previousApply)window.applyPrices=async function(){
-    await previousApply.apply(this,arguments);
-    // Com valores novos gerados, a lista única é refeita incluindo as frases de preço e kit.
+  // Com valores novos gerados, a lista única é refeita incluindo as frases de preço e kit.
+  RM.on('precos:aplicados',async()=>{
     if(active&&typeof PR!=='undefined'&&window.loadSwapPlan&&!document.querySelector('#pres .err'))await window.loadSwapPlan(true);
-  };
+  });
 })();

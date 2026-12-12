@@ -158,7 +158,7 @@ class TranscriptionFlowTests(unittest.TestCase):
             jid = 'test-leitura-previa'
             app.JOBS[jid] = {'status': 'running'}
 
-            def fake_transcribe(jid, path, *args, keyterms=()):
+            def fake_transcribe(jid, path, *args, keyterms=(), resume_key=None):
                 # A nuvem demora: enquanto isso, a leitura da imagem avança neste computador.
                 deadline = time.monotonic() + 240
                 while time.monotonic() < deadline and len(list(out.glob('*/trocas/**/unidade_*.jsonl'))) < 2:

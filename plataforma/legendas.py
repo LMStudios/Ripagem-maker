@@ -63,7 +63,7 @@ class TimeMap:
         self.fps = self.info['fps']
         self.changes = MT.edits(out, self.rows, self.info)
         self.closures = FC.windows(self.changes, self.fps)
-        self.mutes, previous = [], 0
+        self.mutes, previous = [], MT.price_start_frame(plan, self.fps)
         for e in self.changes:
             self.mutes.append((MT.mute_start(e['a'], previous, self.fps), e['b']))
             previous = e['b']

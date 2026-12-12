@@ -206,7 +206,7 @@ class FlowTests(unittest.TestCase):
 
     def test_generation_reports_counts_and_phase(self):
         self.approve();job=self.job();seen=[]
-        def speech(*args):
+        def speech(*args,**kwargs):
             seen.append(dict(job.progress));return self.tts.read_bytes()
         options={'provider':'elevenlabs','model':'eleven_multilingual_v2','voices':{'A':'existing_A','B':'existing_B'}}
         with patch.object(V,'speech',side_effect=speech):V.generate(job,str(self.out),options,'TEST_ONLY')

@@ -476,8 +476,12 @@ def fala_windows(out):
         first = V.first_product_mention(out)
         if first is None: return []
         margin = A.visual_margin_ms()
+        from . import avatares as AV
+        plan = T.load(out)
+        # Falas com avatar HeyGen aprovado não recebem takes de produto (V2).
+        avatars = AV.approved_takes(out, plan)
         return [(max(first, r['inicio_ms'] - margin), r['fim_ms'] + margin)
-                for r in T.load(out).get('itens', []) if r.get('aprovado') and r['fim_ms'] > first]
+                for r in plan.get('itens', []) if r.get('aprovado') and r['fim_ms'] > first and r['id'] not in avatars]
     except (ValueError, OSError):
         return []
 

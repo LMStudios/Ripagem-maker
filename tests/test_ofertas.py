@@ -102,7 +102,10 @@ class OfferTests(unittest.TestCase):
   self.assertNotIn('$207',source[0]['text'])
   self.assertNotIn('Your total',source[1]['text'])
  def test_glycowise_saved_offer_excerpt_reproduces_three_kit_request(self):
-  fixture=json.loads((Path(__file__).parent/'fixtures/ofertas-glycowise-373.json').read_text())
+  path=Path(__file__).parent/'fixtures/ofertas-glycowise-373.json'
+  # Oferta real salva de uma VSL: fica fora do Git e não é inventada.
+  if not path.exists():self.skipTest('Fixture da oferta real (ofertas-glycowise-373.json) indisponível')
+  fixture=json.loads(path.read_text())
   source=self.detected([(r['text'],r['speaker']) for r in fixture['blocos']])
   self.assertEqual([r['preco_detectado'] for r in source],['49','69'])
   tiers=O.config(fixture['config'])['kits']

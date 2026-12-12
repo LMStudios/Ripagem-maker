@@ -31,12 +31,32 @@ routes['/demanda']=async()=>{
   $('#view').innerHTML=`<div class="page-h"><div><h1>Microlead’s</h1><p>Cole a solicitação com links numerados ou no formato “pegar essa ML e plugar nessa VSL”.</p></div></div>
   <div class="card"><label class="f">Solicitação completa<textarea id="d-texto" rows="10" placeholder="VSL: https://…\nDELAY: 58:40\n1. https://… (pegar essa ML até 1:32 e trocar pela da VSL que termina em 1:57)"></textarea></label><button class="btn pri" id="d-ler">Interpretar demanda</button><button class="btn" id="d-manual">Preencher manualmente</button><p class="small mute">Aceita MP4, playlists HLS (.m3u8) de vídeos completos e arquivos compartilhados do Google Drive. O link da página serve apenas como referência; a montagem usa os links de vídeo da explicação.</p></div><p><a class="btn" href="#/microlead">Montar com arquivos locais</a></p><div id="d-plano"></div><div id="d-jobs"></div>`;
   $('#d-texto').value=ls.get('dr.demanda.texto','');
-  $('#d-ler').onclick=async()=>{try{ls.set('dr.demanda.texto',$('#d-texto').value);demandaPlano=await post('/api/demanda/interpretar',{texto:$('#d-texto').value});await showPlan();$('#d-plano').scrollIntoView({block:'start',behavior:'smooth'});}catch(e){toast(e.message,true);}};
+  $('#d-ler').onclick=async()=>{try{ls.set('dr.demanda.texto',$('#d-texto').value);
+    // Task de otimização do squad vai direto para a otimização, não para uma montagem de ML.
+    const tipo=await post('/api/demanda/classificar',{texto:$('#d-texto').value});
+    if(tipo.tipo==='otimizacao'){demandaPlano=null;showOptimization(tipo);return;}
+    demandaPlano=await post('/api/demanda/interpretar',{texto:$('#d-texto').value});await showPlan();$('#d-plano').scrollIntoView({block:'start',behavior:'smooth'});}catch(e){toast(e.message,true);}};
   $('#d-manual').onclick=async()=>{demandaPlano={variacoes:[{}],avisos:[]};await showPlan();};
   if(demandaPlano) await showPlan();
   await demandaJobs();
   pollTimer=setInterval(()=>demandaJobs().catch(()=>{}),2000);
 };
+function openOptimization(text){
+  try{sessionStorage.setItem('ripagem.otimizacao.tarefa',text);}catch{}
+  location.href='/fatiador?inicio=otimizacao';
+}
+function showOptimization(t){
+  const money=v=>(t.moeda||'$')+v;
+  $('#d-plano').innerHTML=`<div class="card" style="margin-top:18px"><p class="small mute">OTIMIZAÇÃO DETECTADA</p><h2>${esc(t.titulo||'Otimização de preços e kits')}</h2>
+  ${t.kits?`<p>${t.kits.map(k=>`<b>${k.quantidade} ${k.quantidade===1?'pote':'potes'}</b> ${esc(money(k.unitario))}/pote (total ${esc(money(k.total))})`).join(' · ')}</p>`:''}
+  ${t.erro_kits?`<p class="banner">${esc(t.erro_kits)}</p>`:''}
+  ${t.vsl_url?`<p class="small mute">VSL: ${esc(t.vsl_url)}</p>`:''}
+  <p class="small mute">${(t.motivos||[]).map(esc).join(' ')} A otimização troca só os valores dos kits na VSL finalizada, sem montar microleads.</p>
+  <div class="row"><button class="btn pri" id="d-otimizar">Abrir otimização →</button><button class="btn" id="d-como-ml">Tratar como microlead</button></div></div>`;
+  $('#d-otimizar').onclick=()=>openOptimization(t.texto||$('#d-texto').value);
+  $('#d-como-ml').onclick=async()=>{try{demandaPlano=await post('/api/demanda/interpretar',{texto:$('#d-texto').value});await showPlan();}catch(e){toast(e.message,true);}};
+  $('#d-plano').scrollIntoView({block:'start',behavior:'smooth'});
+}
 async function showPlan(){
   const p=demandaPlano,c=await catalogo();
   $('#d-plano').innerHTML=`<div class="card" style="margin-top:18px"><h2>Confira a direção da troca</h2><div id="d-resumo-montagem" class="banner" style="display:block"></div>${(p.observacoes||[]).map(a=>`<p class="small mute">${esc(a)}</p>`).join('')}${p.nicho||p.prazo?`<p class="small mute">${esc(p.nicho||'')}${p.prazo?' · Prazo informado: '+esc(p.prazo):''}</p>`:''}${(p.avisos||[]).map(a=>`<p class="banner">${esc(a)}</p>`).join('')}
@@ -57,11 +77,41 @@ async function showPlan(){
   (p.variacoes.length?p.variacoes:[{}]).forEach(addRow);$('#d-add').onclick=()=>{addRow();summary();};
   function summary(){const cut=$('#d-corte_original').value.trim(),base=$('#d-base_url').value.trim();$('#d-resumo-montagem').innerHTML=$$('[data-variacao]').map((row,i)=>{const end=$('[data-fim]',row).value.trim(),lead=$('[data-url]',row).value.trim();return `<p><b>Variação ${String(i+1).padStart(2,'0')}</b></p><p>1. Nova ML: <b>00:00 → ${esc(end||'definir fim')}</b><br><span class="small mono">${esc(lead||'definir vídeo de origem')}</span></p><p>2. Restante da VSL: <b>${esc(cut||'definir corte')} → final</b><br><span class="small mono">${esc(base||'definir VSL de destino')}</span></p>`;}).join('')||'Adicione uma variação para conferir a montagem.';}
   for(const id of ['d-corte_original','d-base_url'])$('#'+id).addEventListener('input',summary);summary();
+  // Pitch automático: transcreve a VSL base neste computador e procura o primeiro preço dos 6 potes depois do corte.
+  const pitchBox=document.createElement('div');pitchBox.className='pitch-detect';
+  pitchBox.innerHTML=`<div class="row"><button type="button" class="btn" id="d-pitch-detect">Detectar pitch na VSL base</button><span class="small mute">Baixa a VSL base, transcreve com Whisper local e procura o primeiro preço dos 6 potes depois do corte. O vídeo baixado é reaproveitado ao gerar as versões.</span></div><div id="d-pitch-progress"></div><div id="d-pitch-result" role="status"></div>`;
+  $('#d-ajustar').closest('label').before(pitchBox);
+  let pitchPoll=null;
+  const usePitch=value=>{$('#d-pitch').value=value;$('#d-ajustar').checked=true;$('#d-pitch').dispatchEvent(new Event('input',{bubbles:true}));};
+  function showPitch(r){
+   const box=$('#d-pitch-result');
+   const list=r.candidatos.length?`<details ${r.pitch?'':'open'}><summary>${r.candidatos.length} candidato(s) depois do corte</summary>${r.candidatos.map(c=>`<p><button type="button" class="btn sm" data-use-pitch="${esc(c.tempo)}">Usar ${esc(c.tempo)}</button> <b>${esc(c.valor)}</b> · ${c.com_contexto?'com contexto de 6 potes':'revisar contexto'}<br><span class="small mute">${esc(c.contexto)}</span></p>`).join('')}</details>`:'';
+   box.innerHTML=(r.pitch?`<p class="banner ok" style="display:block">Pitch encontrado em <b>${esc(r.pitch)}</b> e preenchido acima. Ouça o trecho antes de publicar.</p>`:`<p class="banner" style="display:block">${r.candidatos.length?'Pitch pendente: nenhum preço tinha contexto claro de 6 potes. Escolha um candidato.':'Nenhum preço dos 6 potes encontrado depois do corte. Informe o pitch à mão.'}</p>`)+list;
+   box.querySelectorAll('[data-use-pitch]').forEach(b=>b.onclick=()=>{usePitch(b.dataset.usePitch);toast('Pitch '+b.dataset.usePitch+' preenchido.');});
+   if(r.pitch)usePitch(r.pitch);
+  }
+  async function followPitch(id){
+   clearTimeout(pitchPoll);
+   try{
+    const j=await api('/api/ml/job/'+id);const running=['na_fila','executando'].includes(j.status);
+    $('#d-pitch-progress').innerHTML=running?progressHTML(j):'';
+    if(running){pitchPoll=setTimeout(()=>followPitch(id),1500);return;}
+    $('#d-pitch-detect').disabled=false;
+    if(j.status==='concluido'){demandaPlano.base_video=j.result.base_video;demandaPlano.base_video_url=j.result.base_url;showPitch(j.result);}
+    else $('#d-pitch-result').innerHTML=`<p class="banner" role="alert" style="display:block">${esc(j.error||'Detecção cancelada.')}</p>`;
+   }catch(e){$('#d-pitch-detect').disabled=false;$('#d-pitch-result').textContent=e.message;}
+  }
+  $('#d-pitch-detect').onclick=async()=>{
+   const base=$('#d-base_url').value.trim();if(!base){$('#d-pitch-result').textContent='Informe o link da VSL base.';return;}
+   $('#d-pitch-detect').disabled=true;$('#d-pitch-result').innerHTML='';
+   try{const j=await post('/api/demanda/pitch',{base_url:base,corte_original:$('#d-corte_original').value.trim(),motor:$('#d-a-motor').value,idioma:$('#d-a-idioma').value,base_video:demandaPlano.base_video_url===base?demandaPlano.base_video:null});followPitch(j.id);}
+   catch(e){$('#d-pitch-detect').disabled=false;$('#d-pitch-result').textContent=e.message;}
+  };
   $('#d-run').onclick=async()=>{
     const btn=$('#d-run');btn.disabled=true;
     try{
       const plan=Object.fromEntries(['base_url','corte_original','delay','pitch','titulo'].map(k=>[k,$(`#d-${k}`).value.trim()]));
-      plan.entrega=$('#d-entrega').value;plan.ajustar_pitch=$('#d-ajustar').checked && Boolean(plan.pitch);plan.nomenclatura=readName('dn');plan.validacao={ativo:$('#d-validar').checked,termos:$('#d-termos').value,motor:$('#d-a-motor').value,idioma:$('#d-a-idioma').value};
+      if(demandaPlano.base_video&&demandaPlano.base_video_url===plan.base_url){plan.base_video=demandaPlano.base_video;plan.base_video_url=plan.base_url;}plan.entrega=$('#d-entrega').value;plan.ajustar_pitch=$('#d-ajustar').checked && Boolean(plan.pitch);plan.nomenclatura=readName('dn');plan.validacao={ativo:$('#d-validar').checked,termos:$('#d-termos').value,motor:$('#d-a-motor').value,idioma:$('#d-a-idioma').value};
       plan.variacoes=$$('[data-variacao]').map(row=>Object.fromEntries(['url','fim','ml'].map(k=>[k,$(`[data-${k}]`,row).value.trim()])));
       await post('/api/demanda/executar',plan);demandaPlano=plan;$('#d-error').textContent='';toast('Demanda adicionada à fila.');await demandaJobs();
     }catch(e){$('#d-error').textContent=e.message;}finally{btn.disabled=false;}

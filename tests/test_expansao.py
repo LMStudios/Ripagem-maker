@@ -1,4 +1,5 @@
 import json,subprocess,unittest
+import fixtures_sinteticas  # gera vídeos de teste se tests/fixtures faltar
 from pathlib import Path
 import xml.etree.ElementTree as ET
 import test_trocas_completas as base

@@ -16,14 +16,19 @@ def mute_start(a,previous,fps):
     if margin and 0<left-previous<=round(.12*fps):left=previous
     return left
 
+def price_start_frame(plan, fps):
+    return round((plan.get('inicio_precos_ms') or 0) * fps / 1000)
+
+
 def edits(out,rows,info):
     if not rows:return []
-    fps=info['fps'];expand=T.load(out).get('modo_duracao','fixo')=='expandir';offset=0;result=[]
+    fps=info['fps'];plan=T.load(out);expand=plan.get('modo_duracao','fixo')=='expandir';offset=0;result=[]
+    limit = price_start_frame(plan, fps)
     if expand:T.prefetch([Path(out)/row['audio']['fit'] for row in rows],M.FFPROBE)
     for row in rows:
         a=round(row['inicio_ms']/1000*fps);b=round(row['fim_ms']/1000*fps)
         length=max(b-a,math.ceil(T.probe(Path(out)/row['audio']['fit'])['duration']*fps-1e-3)) if expand else b-a
-        extra=length-(b-a);result.append({'a':a,'b':b,'start':a+offset,'end':a+offset+length,'extra':extra,'row':row});offset+=extra
+        extra=length-(b-a);result.append({'a':a,'b':b,'start':a+offset,'end':a+offset+length,'extra':extra,'row':row,'price_start_frame':limit});offset+=extra
     return result
 
 def shift(frame,changes):return frame+sum(e['extra'] for e in changes if e['b']<=frame)
@@ -69,12 +74,15 @@ def parts(job,out,rows,visuals,info):
             cursor=stop
         if cursor<b:
             start=shift(cursor,changes);overlays.append({'path':path,'start':start,'end':start+b-cursor,'in':cursor-a})
-    return {'changes':changes,'video':video,'visuals':overlays,'frames':frames+offset,'extra_frames':offset}
+    # Avatar HeyGen aprovado: trilha de cima, na posição exata da fala nova (mesmos quadros de A3).
+    from . import avatares as AV
+    avatars=AV.layout(out,changes) if info['video'] else []
+    return {'changes':changes,'video':video,'visuals':overlays,'avatares':avatars,'frames':frames+offset,'extra_frames':offset}
 
 def audio_mix(job,out,rows,info,target):
     changes=edits(out,rows,info);pieces=[];cursor=0;removed=0;frames=round(info['duration']*info['fps']);fps=info['fps']
     for i,e in enumerate(changes,1):
-        left=mute_start(e['a'],cursor,fps)
+        left=mute_start(e['a'],max(cursor,e['price_start_frame']),fps)
         if cursor<left:pieces.append(('old',cursor,left))
         removed+=e['a']-left
         pieces.append(('new',i,e['end']-e['start']));cursor=e['b']
@@ -91,7 +99,7 @@ def audio_mix(job,out,rows,info,target):
         def mix(inputs,chains,dest,codec):
             labels=''.join(f'[a{i}]' for i in range(len(chains)))
             script=Path(temp)/'filtros.txt';script.write_text(';'.join(chains+[labels+f'concat=n={len(chains)}:v=0:a=1[aout]']),encoding='utf-8')
-            M.run_proc(job,[M.FFMPEG,'-y','-v','error',*inputs,'-/filter_complex',str(script),'-map','[aout]',*codec,str(dest)])
+            M.run_proc(job,[M.FFMPEG,'-y','-v','error',*inputs,*M.filter_complex_file(script),'-map','[aout]',*codec,str(dest)])
         parts=[];inputs=[];chains=[];n=0
         for kind,a,b in pieces:
             if kind=='silence':args=[];chain=f'anullsrc=r=48000:cl=stereo,atrim=duration={b/fps:.9f}'
@@ -135,7 +143,7 @@ def preview(job,out,plan,rows,visuals,info):
                     cmd+=['-ss',str(source_in/fps),'-t',str((end-start)/fps),'-i',str(part['path'])];chain=f'[{next_input}:v]trim=end_frame={end-start}';next_input+=1
                 filters.append(chain+f',fps={fps:.8f},setpts=N/({fps:.8f}*TB)[{label}]')
             filters.append(''.join(vp)+f'concat=n={len(vp)}:v=1:a=0[vbase]');base='vbase'
-            for i,part in enumerate(layout['visuals']):
+            for i,part in enumerate(layout['visuals']+layout['avatares']):
                 start=max(a,part['start']);end=min(b+e['extra'],part['end'])
                 if start>=end:continue
                 source_in=part['in']+start-part['start'];cmd+=['-ss',str(source_in/fps),'-t',str((end-start)/fps),'-i',str(part['path'])]

@@ -10,11 +10,10 @@
  if(typeof routes!=='undefined') {
   routes['/studio']=async()=>{
    const d=await request('/api/studio/preferencias');
-   document.querySelector('#view').innerHTML=`<div class="page-h"><div><h1>Experiência Studio</h1><p>Orientações e estimativa de tempo do seu processo.</p></div><a class="btn" href="#/ajustes">Todos os ajustes</a></div><div class="graphite-settings-layout"><section class="card graphite-settings"><h2>Economia de tempo</h2><p>Comparação estimada com a edição manual. O tempo no app é medido por projeto, da seleção do arquivo até salvar o XML, incluindo processamento e revisão.</p><div class="row"><label>Minutos por menção<input id="graphite-rate" type="number" min="0" max="1440" step="0.5" value="${d.minutos_por_mencao}"></label><label>Acréscimo por projeto com modo de uso (min)<input id="graphite-usage" type="number" min="0" max="1440" value="${d.minutos_modo_uso}"></label></div><p class="meta">Padrão: 5 minutos por menção (12 por hora) + 60 minutos quando há adaptação do modo de uso. Projetos anteriores à medição não recebem um percentual inventado.</p><button id="graphite-save">Salvar parâmetros</button><p id="graphite-settings-status" role="status"></p></section><section class="card"><h2>Aprender a usar</h2><p>O guia acompanha as etapas de um trabalho real. Você pode sair a qualquer momento.</p><a class="btn pri" href="/fatiador?guia=1">Abrir troca de potes com tutorial</a></section></div>`;
+   document.querySelector('#view').innerHTML=`<div class="page-h"><div><h1>Experiência Studio</h1><p>Orientações e estimativa de tempo do seu processo.</p></div><a class="btn" href="#/ajustes">Todos os ajustes</a></div><div class="graphite-settings-layout"><section class="card graphite-settings"><h2>Economia de tempo</h2><p>Comparação estimada com a edição manual. O tempo no app é medido por projeto, da seleção do arquivo até salvar o XML, incluindo processamento e revisão.</p><div class="row"><label>Minutos por menção<input id="graphite-rate" type="number" min="0" max="1440" step="0.5" value="${d.minutos_por_mencao}"></label><label>Acréscimo por projeto com modo de uso (min)<input id="graphite-usage" type="number" min="0" max="1440" value="${d.minutos_modo_uso}"></label></div><p class="meta">Padrão: 5 minutos por menção (12 por hora) + 60 minutos quando há adaptação do modo de uso. Projetos anteriores à medição não recebem um percentual inventado.</p><button id="graphite-save">Salvar parâmetros</button><p id="graphite-settings-status" role="status"></p></section><section class="card"><h2>Aprender a usar</h2><p>Pratique com uma VSL de demonstração já transcrita: as falas são geradas neste computador, sem créditos. O guia acompanha cada etapa e você pode sair a qualquer momento.</p><div class="row"><a class="btn pri" href="/fatiador?demonstracao=1&amp;guia=1">Abrir demonstração com tutorial</a><a class="btn" href="/fatiador?guia=1">Tutorial no meu próprio vídeo</a></div></section></div>`;
    $('graphite-save').onclick=async e=>{e.target.disabled=true;try{await request('/api/studio/preferencias',{minutos_por_mencao:Number($('graphite-rate').value),minutos_modo_uso:Number($('graphite-usage').value)});$('graphite-settings-status').textContent='Parâmetros salvos. A comparação usa estes valores.';}catch(error){$('graphite-settings-status').textContent=error.message;}finally{e.target.disabled=false;}};
   };
-  const nav=document.querySelector('.nav');if(nav&&!nav.querySelector('[data-r="/studio"]'))nav.append(make('a','','Experiência Studio'));
-  const a=nav?.lastElementChild;if(a?.textContent==='Experiência Studio'){a.href='#/studio';a.dataset.r='/studio';}
+  // Experiência Studio fica dentro de Ajustes; a barra lateral tem só as três seções principais.
   if(location.hash==='#/studio')requestAnimationFrame(()=>render());
  }
 
@@ -39,12 +38,12 @@
   '1':['Comece pelo arquivo','Arraste o vídeo ou áudio, confira o nome selecionado e clique em Continuar para transcrição. Seu arquivo só será processado depois da confirmação.','#drop'],
   '2':['Prepare a transcrição','Informe o novo produto e escolha a parte a analisar. A transcrição usa sua integração configurada; confirme antes de iniciar.','#novo'],
   '3-textos':['Confira o que vai mudar','Revise os textos e o modo de uso. Aprovar textos leva à preparação das vozes; ainda não gera áudios automaticamente.','#flow-approve-texts'],
-  '3-gerar':['Prepare e gere as vozes','Confira as amostras, os speakers e as autorizações. A geração pode consumir créditos do serviço selecionado.','#ux-voice-stage'],
+  '3-gerar':['Gere as vozes','Um botão gera só as falas que faltam e mostra quantas são, os caracteres e o custo estimado. Na demonstração as vozes são feitas neste computador, sem créditos.','#voice-next'],
   '3-ouvir':['Ouça os resultados','Compare os áudios, resolva alertas e aprove os que serão utilizados. Depois, continue para os takes.','#swap-controls'],
   '4':['Escolha os takes','Selecione a pasta dos materiais. O app associa e distribui os takes; confira pendências ou autorize as alternativas disponíveis.','#visual-root'],
-  '5':['Confira a montagem','A prévia reúne os trechos alterados. Você também pode usar a entrega rápida, autorizando explicitamente seguir sem assistir.','#flow-preview-generate'],
-  '6':['Leve o trabalho ao Premiere','Confirme a entrega, salve o XML e abra a pasta. No Premiere, use Arquivo → Importar e abra a sequência importada.','#flow-delivery-result'],
-  '7':['Prepare a legenda quando precisar','Gere o SRT da montagem ou corrija o SRT final e confira texto e tempos.','#srt-file']
+  '5':['Confira a montagem (opcional)','A prévia reúne os trechos alterados. Aprove para seguir à entrega, ou vá direto para Entrega se não precisar assistir.','#flow-preview-generate'],
+  '6':['Leve o trabalho ao Premiere','Clique em Gerar XML para o Premiere, salve o XML e abra a pasta. No Premiere, use Arquivo → Importar e abra a sequência importada.','#final-xml'],
+  '7':['Legenda, se precisar','Depois do XML, gere o SRT da montagem ou corrija o SRT final. Confirmar a legenda gera o pacote XML + SRT.','#srt-file']
  };
  function removeTour(){tour?.remove();tour=null;target?.classList.remove('graphite-tour-target');target=null;}
  function showGuide(){
@@ -53,7 +52,7 @@
   removeTour();lastContext=key;
   const g=guides[key]||guides['1'];target=document.querySelector(g[2]);
   if(target&&!target.closest('[hidden]'))target.classList.add('graphite-tour-target');
-  tour=make('aside','graphite-tour',`<span class="graphite-tag">Modo guiado · etapa ${esc(key.split('-')[0]==='6'?'7':key.split('-')[0]==='7'?'6':key.split('-')[0])}</span><h3>${esc(g[0])}</h3><p>${esc(g[1])}</p><div class="links"><button type="button" data-tour-next>${key==='6'?'Concluir guia':'Entendi'}</button><button type="button" class="ghost" data-tour-exit>Sair do tutorial</button></div>`);
+  tour=make('aside','graphite-tour',`<span class="graphite-tag">Modo guiado · etapa ${esc(key.split('-')[0])}</span><h3>${esc(g[0])}</h3><p>${esc(g[1])}</p><div class="links"><button type="button" data-tour-next>${key==='6'?'Concluir guia':'Entendi'}</button><button type="button" class="ghost" data-tour-exit>Sair do tutorial</button></div>`);
   tour.setAttribute('aria-label','Orientação da etapa atual');nav.after(tour);
   tour.querySelector('[data-tour-next]').onclick=()=>{dismissed=key;removeTour();if(key==='6')guided=false;};
   tour.querySelector('[data-tour-exit]').onclick=()=>{guided=false;removeTour();};
@@ -62,13 +61,19 @@
   if(document.querySelector('dialog[open]'))return;
   if(!prefs)prefs=await request('/api/studio/preferencias');
   if(!force&&prefs.tutorial!==null)return;
-  const dialog=make('dialog','graphite-dialog','<span class="graphite-tag">Bem-vindo ao Studio</span><h2>Como você prefere começar?</h2><p>Conheça a troca de potes enquanto prepara sua primeira ripagem. Você pode reabrir o guia em Como usar.</p><div class="graphite-choice"><button type="button" id="graphite-guided">Quero ser guiado</button><button type="button" class="ghost" id="graphite-direct">Começar direto</button></div><p id="graphite-intro-error" role="status"></p>');document.body.append(dialog);dialog.showModal();
-  const choose=async mode=>{const buttons=[...dialog.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);try{prefs=await request('/api/studio/preferencias',{tutorial:mode});guided=mode==='guiado';dismissed='';dialog.close();dialog.remove();if(guided)showGuide();$('graphite-help').focus();}catch(e){dialog.querySelector('[role=status]').textContent=e.message;buttons.forEach(b=>b.disabled=false);}};
+  // Vindo de VSL / Demandas o editor está revisando um projeto da esteira: não pergunta como começar.
+  if(!force&&new URLSearchParams(location.search).has('vsl'))return;
+  const dialog=make('dialog','graphite-dialog','<span class="graphite-tag">Bem-vindo ao Studio</span><h2>Como você prefere começar?</h2><p>No modo guiado você pratica com uma VSL de demonstração já transcrita: sem créditos e sem esperar a transcrição. Você pode reabrir o guia em Como usar.</p><div class="graphite-choice"><button type="button" id="graphite-guided">Quero ser guiado</button><button type="button" class="ghost" id="graphite-direct">Começar direto</button></div><p id="graphite-intro-error" role="status"></p>');document.body.append(dialog);dialog.showModal();
+  const choose=async mode=>{const buttons=[...dialog.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);try{prefs=await request('/api/studio/preferencias',{tutorial:mode});guided=mode==='guiado';dismissed='';dialog.close();dialog.remove();if(guided){showGuide();if(!window.SwapUX?.plan&&window.RMDemo)window.RMDemo.open();}$('graphite-help').focus();}catch(e){dialog.querySelector('[role=status]').textContent=e.message;buttons.forEach(b=>b.disabled=false);}};
   $('graphite-guided').onclick=()=>choose('guiado');$('graphite-direct').onclick=()=>choose('direto');
   dialog.addEventListener('cancel',e=>{e.preventDefault();choose('direto');});
  }
  $('graphite-help').onclick=()=>onboarding(true).catch(e=>{$('graphite-clock').textContent=e.message;});
- request('/api/ajustes').then(d=>{if(d.configuracao_inicial&&d.pasta_disponivel)onboarding(new URLSearchParams(location.search).get('guia')==='1').catch(()=>{});});
+ const params=new URLSearchParams(location.search);
+ // ?guia=1 com um projeto aberto (ex.: a demonstração) liga o modo guiado direto, sem perguntar de novo.
+ if(params.get('guia')==='1'&&params.get('trabalho')){guided=true;dismissed='';setTimeout(showGuide,1200);}
+ else request('/api/ajustes').then(d=>{if(d.configuracao_inicial&&d.pasta_disponivel)onboarding(params.get('guia')==='1').catch(()=>{});});
+ window.GraphiteGuide={start(){guided=true;dismissed='';lastContext='';showGuide();}};
  document.addEventListener('ripagem:storage-configured',()=>onboarding().catch(()=>{}));
  const navObserver=new MutationObserver(showGuide);navObserver.observe(nav,{subtree:true,attributes:true,attributeFilter:['aria-current']});
  for(const id of ['speech-texts','speech-generate','speech-listen'])$(id)?.addEventListener('click',showGuide);

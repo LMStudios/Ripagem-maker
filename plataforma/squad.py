@@ -46,7 +46,7 @@ TASK_FIELDS = ('id,name,date,task_link,vsl_link,frame_link,status,deadline,comme
                'creation_obs,send_review_obs,price_table,task_type,prevision,prevision_corrections,'
                'review_start_time,old_product_name,transcription_enabled,pitch_time,pitches,'
                'alterations_completed,drive_link,editor_ids,editor_id,copy_id,started_edit_at,'
-               'sent_to_review_at,approved_at,created_at')
+               'sent_to_review_at,approved_at,created_at,ml_cut,funnel,vsl_number,lead_number,lead_version,ml_number,final_name')
 PITCH_TIME = re.compile(r'\d{2}:\d{2}:\d{2}:\d{2}')
 HTTP_URL = re.compile(r'https?://\S+', re.I)
 
@@ -320,12 +320,47 @@ def _sort_key(task):
     return (task.get('deadline') or '9999-12-31', task.get('date') or '9999-12-31', task.get('name') or '')
 
 
-def demands():
+def first_editor(row):
+    editors = _editor_ids(row)
+    return editors[0] if editors else None
+
+
+def task_pitch(task):
+    pitches = task.get('pitches') or []
+    return (pitches[0].get('time') if pitches and isinstance(pitches[0], dict) else None) or task.get('pitch_time')
+
+
+def _naming_people(token, tasks):
+    ids = sorted({str(UUID(person)) for task in tasks for person in (task.get('copy_id'), first_editor(task)) if person})
+    people = {}
+    for start in range(0, len(ids), 80):
+        rows = _remote(SESSION.config, 'GET', '/rest/v1/profiles', token=token,
+                       query={'select': 'id,role,code_number', 'id': 'in.(' + ','.join(ids[start:start + 80]) + ')'})
+        people.update((row['id'], row) for row in rows or [] if isinstance(row, dict) and row.get('id'))
+    return people
+
+
+def raw(task_id):
+    token, user = SESSION.token()
+    row = _fetch_task(token, task_id)
+    if not _is_mine(row, user['id']) and user.get('funcao') not in ('admin', 'gestor'):
+        raise SquadError('Esta task não é sua no Squad.', 403)
+    if row.get('status') not in EDITOR_STATUSES:
+        raise SquadError('Esta task já saiu da fila de edição.')
+    return row, _naming_people(token, [row])
+
+
+def demands(scope='minhas'):
     token, user = SESSION.token()
     query = {'select': TASK_FIELDS, 'status': 'in.(' + ','.join(EDITOR_STATUSES) + ')',
-             'or': f'(editor_ids.cs.{{{user["id"]}}},editor_id.eq.{user["id"]})', 'order': 'created_at.desc', 'limit': 200}
+             'order': 'created_at.desc', 'limit': 200}
+    if scope != 'todas':
+        query['or'] = f'(editor_ids.cs.{{{user["id"]}}},editor_id.eq.{user["id"]})'
     rows = _remote(SESSION.config, 'GET', '/rest/v1/tasks', token=token, query=query)
-    tasks = [t for t in rows or [] if isinstance(t, dict) and _is_mine(t, user['id']) and t.get('status') in EDITOR_STATUSES]
+    tasks = [t for t in rows or [] if isinstance(t, dict) and t.get('status') in EDITOR_STATUSES
+             and (scope == 'todas' or _is_mine(t, user['id']))]
+    from . import squad_nomes as N
+    codes = _naming_people(token, tasks)
     names = _people(token, [p for t in tasks for p in _editor_ids(t) + [t.get('copy_id')]])
     today = datetime.now(BRT).date().isoformat()
     index = _project_index()
@@ -337,6 +372,11 @@ def demands():
         view['editores'] = [names.get(i, '') for i in _editor_ids(task)]
         view['copy'] = names.get(task.get('copy_id') or '', '')
         view['acoes'] = actions(task, user)
+        view['pode_preparar'] = _is_mine(task, user['id']) or user.get('funcao') in ('admin', 'gestor')
+        naming = N.final_name(task, codes.get(task.get('copy_id')), codes.get(first_editor(task)), task_pitch(task))
+        view['nome_final'] = task.get('final_name') or (naming or {}).get('nome')
+        view['nome_faltando'] = (naming or {}).get('faltando', [])
+        view['pitch_curto'] = N.pitch_short(task_pitch(task))
         view['material'] = material_state(task, index)
         view['hoje'] = task.get('date') == today or task.get('deadline') == today
         view['atrasada'] = bool(task.get('deadline')) and task['deadline'] < today
@@ -694,6 +734,7 @@ def split_name(name):
 
 def project_setup(task):
     funnel, new_product = split_name(task.get('name'))
+    new_product = str(task.get('funnel') or new_product).strip()[:80]
     table = price_table(task.get('price_table'))
     offer = ''
     if table and len(table['kits']) == 3:

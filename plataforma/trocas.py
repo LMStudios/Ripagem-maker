@@ -60,9 +60,8 @@ def probe(path,require_audio=True):
     if abs(rotation)%180==90:width,height=height,width
     return {'duration':float(d['format']['duration']),'fps':fps,'width':width,'height':height,'video':bool(video),'has_audio':has_audio,'sample_rate':int(audio.get('sample_rate',48000)),'channels':int(audio.get('channels',1))}
 
-def premiere_file_uri(path_uri):
-    # Premiere for Windows can read an empty host as a network path when relinking a drive letter.
-    return 'file://localhost' + path_uri[len('file://'):] if re.match(r'^file:///[A-Za-z]:/', path_uri) else path_uri
+from .xmeml import premiere_file_uri  # noqa: E402,F401  (mantido para quem importa daqui)
+from . import xmeml as X  # noqa: E402
 
 
 def plan_path(out):return Path(out)/'trocas'/'plano.json'
@@ -116,11 +115,15 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
             phrases=[dict(p,origem='produto') for p in meta['frases']]
             for p in prices:
                 same=next((r for r in phrases if r['start']==p['start'] and r['end']==p['end'] and r['text']==p['text']),None)
+                changed=p.get('novo') or p['text']
+                if meta.get('produto_novo'):
+                    changed=re.sub(r'(?<!\w)'+re.escape(product)+r'(?!\w)',lambda _:meta['produto_novo'],changed,flags=re.I)
                 if same:
-                    changed=p.get('novo') or p['text']
-                    if meta.get('produto_novo'):changed=re.sub(re.escape(product),lambda _:meta['produto_novo'],changed,flags=re.I)
                     same.update(novo=changed,origem='produto_e_preco')
-                else:phrases.append(dict(p,origem='preco_kit'))
+                    for key in ('ofertas_incluidas', 'kits_inseridos', 'revisar'):
+                        if key in p:
+                            same[key] = p[key]
+                else:phrases.append(dict(p,novo=changed,origem='preco_kit'))
         raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
         from . import editorial as E
         from .mencoes import transcript_words
@@ -172,6 +175,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
             if p.get('forma_bloco'):row['forma_bloco']=p['forma_bloco']
             if 'ofertas_incluidas' in p:row['ofertas_incluidas']=p['ofertas_incluidas']
             if form.get('ativo'):row['forma_residuos']=form_residue(row,row['novo'],form)
+            if p.get('kits_inseridos'):row['kits_inseridos']=p['kits_inseridos']
             rows.append(row)
         plan={'somente_valores':only_prices,'produto':product,'produto_aliases':meta.get('produto_aliases',''),'produto_novo':product if only_prices else meta.get('produto_novo') or '', 'incluir_precos':include_prices,'speakers':sorted(set(speakers)|{r['speaker'] for r in rows}),'itens':rows,'fps':info['fps'],'duracao_s':info['duration'],'revisao':None,'samples':previous.get('samples',{}),'modo_duracao':previous.get('modo_duracao','fixo' if previous else 'expandir'),'forma':form,'editorial':previous.get('editorial',{}),'trilha':previous.get('trilha',{}),'voz_teste':previous.get('voz_teste'),'recuperadas_visuais':recovered}
         if price_start is not None:
@@ -641,18 +645,7 @@ def organize_premiere_project(root, sequence, project_name):
                 if media_file.find('media/' + kind) is None:
                     continue
                 track = ET.SubElement(ET.SubElement(master_media, kind), 'track')
-                item = ET.SubElement(track, 'clipitem', id=master_id + '-' + kind)
-                value(item, 'masterclipid', master_id)
-                for tag in ('name', 'duration', 'rate'):
-                    item.append(deepcopy(media_file.find(tag)))
-                value(item, 'start', '0')
-                value(item, 'end', media_file.findtext('duration'))
-                value(item, 'in', '0')
-                value(item, 'out', media_file.findtext('duration'))
-                item.append(deepcopy(media_file))
-                source_track = ET.SubElement(item, 'sourcetrack')
-                value(source_track, 'mediatype', kind)
-                value(source_track, 'trackindex', '1')
+                X.master_clipitem(track, master_id, kind, media_file)
             for occurrence, _ in group:
                 value(occurrence, 'masterclipid', master_id)
     children.append(sequence)
@@ -691,38 +684,21 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         key=str(path)
         if key not in cache:cache[key]=probe(path,False)
         return cache[key]
-    seq=ET.SubElement(root,'sequence',id='dr-trocas-'+uuid.uuid4().hex[:8])
-    def val(p,k,v):ET.SubElement(p,k).text=str(v)
-    def rate(p,value=None):
-        f=fps if value is None else value;n=round(f)
-        r=ET.SubElement(p,'rate');val(r,'timebase',n);val(r,'ntsc','TRUE' if abs(f-n)>.01 else 'FALSE')
-    def file(parent,path,fileid,video=False,*,video_only=False):
-        f=ET.SubElement(parent,'file',id=fileid);val(f,'name',path.name);val(f,'pathurl',premiere_file_uri(path.resolve().as_uri()));meta=metadata(path);rate(f,meta['fps'] if video else fps)
-        val(f,'duration',round(meta['duration']*(meta['fps'] if video else fps)));media=ET.SubElement(f,'media')
-        if video:
-            sc=ET.SubElement(ET.SubElement(media,'video'),'samplecharacteristics');rate(sc,meta['fps']);val(sc,'width',meta['width']);val(sc,'height',meta['height']);val(sc,'pixelaspectratio','square')
-        if not video_only and meta.get('has_audio',True):
-            am=ET.SubElement(media,'audio');val(am,'channelcount',meta['channels'])
-            if meta['channels'] in (1,2):
-                layout_name='mono' if meta['channels']==1 else 'stereo'
-                val(am,'channeldescription',layout_name)
-                val(am,'layout',layout_name)
-            sc=ET.SubElement(am,'samplecharacteristics');val(sc,'depth',16);val(sc,'samplerate',meta['sample_rate'])
     def clip(track,path,start,end,ins,kind,cid,enabled=True,*,video_only=False):
-        c=ET.SubElement(track,'clipitem',id=cid);meta=metadata(path);sourcefps=meta['fps'] if kind=='video' else fps;sourcein=round(ins*sourcefps/fps);sourceout=round((ins+end-start)*sourcefps/fps)
-        for k,v in [('name',path.name),('enabled','TRUE' if enabled else 'FALSE'),('duration',round(meta['duration']*sourcefps)),('start',start),('end',end),('in',sourcein),('out',sourceout)]:val(c,k,v)
-        rate(c,sourcefps);file_id='file-'+digest(str(path))+('-video-only' if video_only else '')
-        file(c,path,file_id,kind=='video',video_only=video_only);st=ET.SubElement(c,'sourcetrack');val(st,'mediatype',kind);val(st,'trackindex',1)
-        if kind=='video' and (meta['width'],meta['height'])!=(info['width'],info['height']):
-            effect=ET.SubElement(ET.SubElement(c,'filter'),'effect')
-            for k,v in [('name','Basic Motion'),('effectid','basic'),('effectcategory','motion'),('effecttype','motion'),('mediatype','video')]:val(effect,k,v)
-            parameter=ET.SubElement(effect,'parameter');val(parameter,'parameterid','scale');val(parameter,'name','Scale');val(parameter,'valuemin',0);val(parameter,'valuemax',10000);val(parameter,'value',100*max(info['width']/meta['width'],info['height']/meta['height']))
+        meta=metadata(path);sourcefps=meta['fps'] if kind=='video' else fps;sourcein=round(ins*sourcefps/fps);sourceout=round((ins+end-start)*sourcefps/fps)
+        c=X.clipitem(track,cid,name=path.name,start=start,end=end,ins=sourcein,outs=sourceout,duration=round(meta['duration']*sourcefps),fps=sourcefps,enabled=enabled)
+        video=kind=='video';filefps=meta['fps'] if video else fps
+        X.media_file(c,'file-'+digest(str(path))+('-video-only' if video_only else ''),path,fps=filefps,duration=round(meta['duration']*filefps),
+                     video={'fps':meta['fps'],'width':meta['width'],'height':meta['height']} if video else None,
+                     audio={'channels':meta['channels'],'sample_rate':meta['sample_rate']} if not video_only and meta.get('has_audio',True) else None)
+        X.source_track(c,kind)
+        if video and (meta['width'],meta['height'])!=(info['width'],info['height']):
+            X.motion_scale(c,100*max(info['width']/meta['width'],info['height']/meta['height']))
         return c
-    val(seq,'name',('DR Visuais · ' if visual_only else 'DR Trocas aprovadas · ')+plan['produto_novo']);val(seq,'duration',frames);rate(seq)
+    seq=X.sequence(root,'dr-trocas-'+uuid.uuid4().hex[:8],fps,('DR Visuais · ' if visual_only else 'DR Trocas aprovadas · ')+plan['produto_novo'],frames)
     media=ET.SubElement(seq,'media')
     if info['video']:
-        video=ET.SubElement(media,'video');sc=ET.SubElement(ET.SubElement(video,'format'),'samplecharacteristics');rate(sc)
-        for k,v in [('width',info['width']),('height',info['height']),('pixelaspectratio','square'),('fielddominance','none')]:val(sc,k,v)
+        video=X.video_format(media,fps,info['width'],info['height'])
         v1=ET.SubElement(video,'track')
         for i,piece in enumerate(layout['video']):clip(v1,piece['path'],piece['start'],piece['end'],piece['in'],'video','original-video-'+str(i))
         if visuals or brolls:
@@ -734,6 +710,10 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             for i,b in enumerate(brolls):
                 a=MT.shift(round(b['inicio_ms']/1000*fps),layout['changes']);e=MT.shift(round(b['fim_ms']/1000*fps),layout['changes'])
                 e=min(e,a+max(1,math.floor(metadata(b['path'])['duration']*fps)));clip(v3,b['path'],a,max(a+1,e),0,'video','broll-'+str(i),video_only=True)
+        if layout.get('avatares'):
+            # Trilha de cima: avatar HeyGen aprovado, sem áudio, sobre a fala nova de A3 (criada depois de V2/V3).
+            top=ET.SubElement(video,'track')
+            for i,take in enumerate(layout['avatares']):clip(top,take['path'],take['start'],take['end'],0,'video','avatar-'+str(i),video_only=True)
     audio=ET.SubElement(media,'audio');original=ET.SubElement(audio,'track');cuts=ET.SubElement(audio,'track');replacement=ET.SubElement(audio,'track')
     review_intervals = {}
     if revisao_pendencias:
@@ -742,7 +722,7 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             b = min(source_frames, max(a + 1, round(item['revisao_fim_ms'] * fps / 1000)))
             review_intervals.setdefault((a, b), []).append(item)
 
-    windows=[];previous=0
+    windows=[];previous=MT.price_start_frame(plan,fps)
     for r in rows:
         a=round(r['inicio_ms']/1000*fps);b=round(r['fim_ms']/1000*fps)
         left=MT.mute_start(a,previous,fps)
@@ -757,11 +737,13 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     for i,e in enumerate(layout['changes']):
         a,b,row=e['start'],e['end'],e['row']
         clip(replacement,Path(out)/row['audio']['fit'],a,b,0,'audio','novo-'+str(i))
-        marker=ET.SubElement(seq,'marker');val(marker,'name','TROCA '+str(i+1)+' · Speaker '+row['speaker']);val(marker,'comment',row['original']+' → '+row['novo']);val(marker,'in',a);val(marker,'out',b)
+        X.marker(seq,'TROCA '+str(i+1)+' · Speaker '+row['speaker'],a,b,row['original']+' → '+row['novo'])
+    for take in layout.get('avatares',[]):
+        X.marker(seq,'AVATAR HEYGEN · Speaker '+take['row']['speaker'],take['start'],take['end'],'Take com lip-sync aprovado: '+take['row']['novo'])
     if VIS.path(out).exists():
         visual_state=VIS.load(out)
         for i,row in enumerate(visual_state.get('coverage_markers',[])+visual_state.get('manual_markers',[])):
-            marker=ET.SubElement(seq,'marker');val(marker,'name','AJUSTAR TAKE MANUALMENTE · autorizado' if row.get('manual') else 'ADAPTAR MODO DE USO · sem potes');val(marker,'comment',row['text']+' · '+row['motivo']);val(marker,'in',MT.shift(round(row['start']/1000*fps),layout['changes']));val(marker,'out',MT.shift(round(row['end']/1000*fps),layout['changes']))
+            X.marker(seq,'AJUSTAR TAKE MANUALMENTE · autorizado' if row.get('manual') else 'ADAPTAR MODO DE USO · sem potes',MT.shift(round(row['start']/1000*fps),layout['changes']),MT.shift(round(row['end']/1000*fps),layout['changes']),row['text']+' · '+row['motivo'])
     from . import deteccao_visual as DV
     old_product=DV.approved_markers(out)
     visual_pending=[]
@@ -771,25 +753,21 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     for row in visual_pending:
         # Fresta que o editor escolheu resolver no Premiere: takes e falas aprovadas ficam como estão.
         a,b=MT.shift(round(row['start']/1000*fps),layout['changes']),MT.shift(round(row['end']/1000*fps),layout['changes'])
-        marker=ET.SubElement(seq,'marker');val(marker,'name','PENDÊNCIA VISUAL · produto antigo');val(marker,'comment',f'Produto antigo visível sem take em V2 ({row["start"]/1000:.2f}–{row["end"]/1000:.2f} s do original). Cubra este trecho no Premiere.');val(marker,'in',a);val(marker,'out',max(a+1,b))
+        X.marker(seq,'PENDÊNCIA VISUAL · produto antigo',a,max(a+1,b),f'Produto antigo visível sem take em V2 ({row["start"]/1000:.2f}–{row["end"]/1000:.2f} s do original). Cubra este trecho no Premiere.')
     for row in old_product:
         # Só marcação nesta etapa: a imagem e o áudio originais continuam intactos.
-        marker=ET.SubElement(seq,'marker');val(marker,'name','PRODUTO ANTIGO NA IMAGEM'+(' · só marcar (antes da 1ª menção)' if row.get('antes_da_mencao') else ''));val(marker,'comment',row['motivo']);val(marker,'in',MT.shift(round(row['inicio_ms']/1000*fps),layout['changes']));val(marker,'out',MT.shift(round(row['fim_ms']/1000*fps),layout['changes']))
+        X.marker(seq,'PRODUTO ANTIGO NA IMAGEM'+(' · só marcar (antes da 1ª menção)' if row.get('antes_da_mencao') else ''),MT.shift(round(row['inicio_ms']/1000*fps),layout['changes']),MT.shift(round(row['fim_ms']/1000*fps),layout['changes']),row['motivo'])
     review_scenes=DV.review_markers(out,plan) if info['video'] else []
     for scene in review_scenes:
         a=MT.shift(round(scene['inicio_ms']/1000*fps),layout['changes'])
         b=MT.shift(round(scene['fim_ms']/1000*fps),layout['changes'])
-        marker=ET.SubElement(seq,'marker');val(marker,'name',scene['tipo']);val(marker,'comment',scene['motivo'])
-        val(marker,'in',a);val(marker,'out',max(a+1,b))
+        X.marker(seq,scene['tipo'],a,max(a+1,b),scene['motivo'])
     music=plan.get('trilha',{})
     if music.get('modo')=='separada':
         music_path=Path(out)/music['arquivo'];length=max(1,math.floor(metadata(music_path)['duration']*fps));track=ET.SubElement(audio,'track');position=0;index=0
         while position<frames:
             stop=min(frames,position+length);c=clip(track,music_path,position,stop,0,'audio','trilha-'+str(index))
-            filt=ET.SubElement(c,'filter');effect=ET.SubElement(filt,'effect')
-            for k,v in [('name','Audio Levels'),('effectid','audiolevels'),('effectcategory','audio'),('effecttype','audio'),('mediatype','audio')]:val(effect,k,v)
-            param=ET.SubElement(effect,'parameter')
-            for k,v in [('parameterid','level'),('name','Level'),('valuemin',0),('valuemax',4),('value',10**(music.get('ganho_db',-18)/20))]:val(param,k,v)
+            X.audio_level(c,10**(music.get('ganho_db',-18)/20))
             position=stop;index+=1
             if not music.get('repetir'):break
     from . import fechamento as FC
@@ -811,13 +789,9 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             for item in items:
                 item.update(inicio_timeline_frame=mapped_start, fim_timeline_frame=mapped_end,
                             timecode_timeline=clock(mapped_start / fps))
-            marker = ET.SubElement(seq, 'marker')
-            val(marker, 'name', 'PENDÊNCIA DE ÁUDIO · tratar no Premiere')
             reasons = ' '.join(dict.fromkeys(item['motivo'] for item in items))
             phrases = ' '.join(dict.fromkeys(item['texto'] for item in items))
-            val(marker, 'comment', f'{reasons} Áudio original preservado. {phrases}')
-            val(marker, 'in', start)
-            val(marker, 'out', end)
+            X.marker(seq, 'PENDÊNCIA DE ÁUDIO · tratar no Premiere', start, end, f'{reasons} Áudio original preservado. {phrases}')
     FC.xml(seq,closures,fps);closed_frames=sum(b-a for a,b in closures)
     if info['video'] and any(v.get('timeline_fechada') for v in visuals):
         track=seq.findall('media/video/track')[1]
@@ -837,7 +811,7 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
                        'total_pendencias': len(coverage['pendencias'])}
     organize_premiere_project(root, seq, identity['nome_sequencia'])
     dst=write_xml(root,Path(out)/'trocas',label,'Takes visuais' if visual_only else 'Troca de potes',sequence_name=identity['nome_sequencia'])
-    manifest=dst.with_suffix('.json');write(manifest,{'nomenclatura':identity,'produto':plan['produto'],'produto_novo':plan['produto_novo'],'itens':rows,'visuais_v2':visuals,'broll_v3':[{k:b.get(k) for k in ('frase','arquivo','inicio_ms','fim_ms','texto','status','candidato')} for b in brolls],'ajustes_manuais_autorizados':VIS.load(out).get('manual_markers',[]) if VIS.path(out).exists() else [],'produto_antigo_na_imagem':[{k:r.get(k) for k in ('inicio_ms','fim_ms','motivo','antes_da_mencao','motivos','origem')} for r in old_product],'pendencias_visuais':[{'inicio_ms':m['start'],'fim_ms':m['end'],'premiere_inicio_s':m.get('premiere_inicio_s'),'premiere_fim_s':m.get('premiere_fim_s'),'aparicoes':m.get('aparicoes',[]),'marcador':'PENDÊNCIA VISUAL · produto antigo'} for m in visual_pending],'modo_duracao':plan.get('modo_duracao','fixo'),'margem_fala_ms':MT.margin_ms(),'trilha':music,'expansao_frames':layout['extra_frames'],'margens_removidas_frames':closed_frames,'deslocamentos':[{'inicio_original':e['a'],'fim_original':e['b'],'inicio_final':FC.position(e['start'],closures),'fim_final':FC.position(e['end'],closures),'acrescimo_frames':e['extra']} for e in layout['changes']],'referencia':'VSL preservada; quando a fala é maior, o restante é deslocado e a última imagem é mantida durante o espaço extra. A1 mantém o restante original; A2 contém os trechos originais substituídos, desativados; A3 contém as novas falas correspondentes.','arquivo':str(dst.relative_to(out))})
+    manifest=dst.with_suffix('.json');write(manifest,{'nomenclatura':identity,'produto':plan['produto'],'produto_novo':plan['produto_novo'],'itens':rows,'visuais_v2':visuals,'broll_v3':[{k:b.get(k) for k in ('frase','arquivo','inicio_ms','fim_ms','texto','status','candidato')} for b in brolls],'avatar_heygen':[{'fala':t['row']['id'],'speaker':t['row']['speaker'],'arquivo':Path(t['path']).relative_to(out).as_posix() if Path(t['path']).is_relative_to(out) else str(t['path']),'inicio_frame':t['start'],'fim_frame':t['end'],'inicio_final':FC.position(t['start'],closures),'fim_final':FC.position(t['end'],closures),'video_id':t.get('video_id'),'motor':t.get('motor'),'sincronia_ms':t.get('sincronia_ms'),'marcador':'AVATAR HEYGEN · Speaker '+t['row']['speaker']} for t in layout.get('avatares',[])],'ajustes_manuais_autorizados':VIS.load(out).get('manual_markers',[]) if VIS.path(out).exists() else [],'produto_antigo_na_imagem':[{k:r.get(k) for k in ('inicio_ms','fim_ms','motivo','antes_da_mencao','motivos','origem')} for r in old_product],'pendencias_visuais':[{'inicio_ms':m['start'],'fim_ms':m['end'],'premiere_inicio_s':m.get('premiere_inicio_s'),'premiere_fim_s':m.get('premiere_fim_s'),'aparicoes':m.get('aparicoes',[]),'marcador':'PENDÊNCIA VISUAL · produto antigo'} for m in visual_pending],'modo_duracao':plan.get('modo_duracao','fixo'),'margem_fala_ms':MT.margin_ms(),'trilha':music,'expansao_frames':layout['extra_frames'],'margens_removidas_frames':closed_frames,'deslocamentos':[{'inicio_original':e['a'],'fim_original':e['b'],'inicio_final':FC.position(e['start'],closures),'fim_final':FC.position(e['end'],closures),'acrescimo_frames':e['extra']} for e in layout['changes']],'referencia':'VSL preservada; quando a fala é maior, o restante é deslocado e a última imagem é mantida durante o espaço extra. A1 mantém o restante original; A2 contém os trechos originais substituídos, desativados; A3 contém as novas falas correspondentes.','arquivo':str(dst.relative_to(out))})
     data=json.loads(manifest.read_text())
     data['cenas_para_conferir']=review_scenes
     if not visual_only:
@@ -852,7 +826,7 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     write(manifest,data)
     if not dst.is_file() or not dst.stat().st_size:raise ValueError('Não foi possível confirmar o XML no disco.')
     ET.parse(dst)
-    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'visuais':len(visuals),'broll':len(brolls),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
+    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'visuais':len(visuals),'broll':len(brolls),'avatares':len(layout.get('avatares',[])),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
 
 def rename_delivery(out):
     """Reemite só XML/relatório quando a mídia da entrega atual continua igual."""
@@ -917,7 +891,12 @@ def preview_signature(out):
     from .armazenamento import visual_margin_ms
     raw=Path(out)/'transcricao_bruta.json';decisions=Path(out)/'trocas/mencoes_descartadas.json'
     audit=['cobertura-mencoes-1',plan.get('produto'),plan.get('produto_aliases'),plan.get('editorial',{}).get('aliases'),*[source_identity(p) if p.exists() else None for p in (raw,decisions)]]
-    return digest(['fechar-margens-1',audit,MT.margin_ms(),visual_margin_ms() if s.get('incluir') else None,plan.get('modo_duracao','fixo'),core,plan.get('trilha',{}),path_text(src),src.stat().st_size,src.stat().st_mtime_ns,s.get('incluir'),s.get('prepared',{}).get('signature') if s.get('incluir') and s.get('prepared') else None])
+    parts=['fechar-margens-1',audit,MT.margin_ms(),visual_margin_ms() if s.get('incluir') else None,plan.get('modo_duracao','fixo'),core,plan.get('trilha',{}),path_text(src),src.stat().st_size,src.stat().st_mtime_ns,s.get('incluir'),s.get('prepared',{}).get('signature') if s.get('incluir') and s.get('prepared') else None]
+    from . import avatares as AV
+    avatars=AV.signature(out)
+    # Só entra com avatar aprovado: prévias e entregas sem avatar continuam válidas.
+    if avatars:parts.append(['avatares',avatars])
+    return digest(parts)
 
 def export_reviewed(out,expected,*,persist=True):
     with LOCK:
@@ -956,6 +935,8 @@ def preview_job(job,out):
         return MT.preview(job,out,plan,ready,visuals,info)
     dest=out/'trocas'/('previa_'+uuid.uuid4().hex[:8]);dest.mkdir(parents=True)
     clips=[]
+    # Avatar HeyGen aprovado por cima, como no XML (duração fixa: começa no quadro da fala original).
+    avatars=[(e['path'],e['start'],e['end']) for e in MT.parts(job,out,ready,[],info)['avatares']] if info['video'] else []
     for n,row in enumerate(ready,1):
         if job.cancel:raise M.Cancelled()
         start=max(0,row['inicio_ms']/1000-2);end=min(info['duration'],row['fim_ms']/1000+2);duration=end-start
@@ -964,10 +945,11 @@ def preview_job(job,out):
         fc=[f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0:enable='between(t,{a:.6f},{b:.6f})'[base]",f"[1:a]aresample=48000,aformat=channel_layouts=stereo,adelay={round(a*1000)}:all=1[new]",'[base][new]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[aout]']
         video='0:v:0'
         if info['video']:
-            active=[v for v in visuals if v['end_frame']/info['fps']>start and v['start_frame']/info['fps']<end]
-            for i,v in enumerate(active,2):
-                va=v['start_frame']/info['fps'];vb=v['end_frame']/info['fps'];offset=max(0,start-va)
-                cmd+=['-ss',str(offset),'-i',str(out/v['file'])]
+            layers=[(out/v['file'],v['start_frame'],v['end_frame']) for v in visuals]+avatars
+            active=[v for v in layers if v[2]/info['fps']>start and v[1]/info['fps']<end]
+            for i,(file,first,last) in enumerate(active,2):
+                va=first/info['fps'];vb=last/info['fps'];offset=max(0,start-va)
+                cmd+=['-ss',str(offset),'-i',str(file)]
                 fc.append(f'[{i}:v]setpts=PTS-STARTPTS+{max(0,va-start):.6f}/TB[ov{i}]')
                 base='[0:v]' if i==2 else f'[v{i-1}]'
                 fc.append(f"{base}[ov{i}]overlay=eof_action=pass:enable='between(t,{max(0,va-start):.6f},{vb-start:.6f})'[v{i}]")
@@ -1095,7 +1077,7 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
     if any(not r['audio'].get('fit') for r in rows):raise ValueError('Há áudios sem preparo. Use Abrir espaço para falas maiores ou importe outros áudios.')
     state=VIS.load(out)
     if not state.get('sem_takes'):
-        job.step='Preparando takes para a entrega rápida';needs=True
+        job.step='Preparando takes para a entrega';needs=True
         if state.get('incluir') and state.get('cobrir_falas'):
             try:needs=not bool(VIS.valid_prepared(out))
             except ValueError:pass
@@ -1124,4 +1106,4 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
         if persist:
             plan['entrega'] = result | {'assinatura': expected, 'autorizacao': 'Lote autorizado sem assistir à prévia'}
             write(plan_path(out), plan)
-    job.pct=1;job.step='Entrega rápida pronta — XML com falas e takes autorizados';return result
+    job.pct=1;job.step='XML pronto — falas e takes aprovados';return result

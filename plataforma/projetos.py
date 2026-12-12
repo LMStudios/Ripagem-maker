@@ -186,7 +186,9 @@ def summary(out, with_size=False, *, active=None):
     squad = meta.get('squad') if isinstance(meta.get('squad'), dict) else {}
     # Projeto de uma demanda do Squad leva o nome da demanda.
     name = squad.get('nome') or display_name(original, new_product, meta.get('nome') or out.name)
-    row = {'pasta': out.name, 'caminho': str(resolved), 'nome': name, 'produto': product,
+    if meta.get('tipo') == 'otimizacao' and not squad.get('nome') and meta.get('nome'):
+        name = meta['nome']
+    row = {'tipo': meta.get('tipo', 'ripagem'), 'pasta': out.name, 'caminho': str(resolved), 'nome': name, 'produto': product,
            'produto_original': original, 'produto_novo': new_product,
            'criado': meta.get('criado') or datetime.fromtimestamp(folder_stat.st_ctime).isoformat(timespec='seconds'),
            'atualizado': modified, 'etapa': stage, 'favorito': bool(meta.get('favorito')),
@@ -261,7 +263,8 @@ def references(out):
     """Arquivos que o projeto usa: os citados no plano e os citados nos XMLs exportados."""
     out = Path(out)
     used = set()
-    for json_file in [out / 'trocas/plano.json', out / 'trocas/visuais/plano.json', out / 'trocas/legendas/estado.json']:
+    for json_file in [out / 'trocas/plano.json', out / 'trocas/visuais/plano.json', out / 'trocas/legendas/estado.json',
+                      out / 'trocas/avatares/estado.json']:
         try:
             text = json_file.read_text(encoding='utf-8')
         except OSError:

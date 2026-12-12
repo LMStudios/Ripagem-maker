@@ -11,7 +11,10 @@ class CoverageTests(unittest.TestCase):
  tearDown=B.FlowTests.tearDown
  job=B.FlowTests.job
  def fixture(self):
-  rows=json.loads((Path(__file__).parent/'fixtures/rosedil-resquicios-14.json').read_text())
+  path=Path(__file__).parent/'fixtures/rosedil-resquicios-14.json'
+  # Casos reais de uma VSL de cliente: ficam fora do Git e não são inventados.
+  if not path.exists():self.skipTest('Fixture com os 14 casos reais (rosedil-resquicios-14.json) indisponível')
+  rows=json.loads(path.read_text())
   p=T.load(self.out);p.update(produto='Rosedil',produto_novo='Briomary Growth',duracao_s=5000,speakers=['A','B']);p['itens']=[]
   for n,r in enumerate(rows):
    if r['status_anterior']=='sem_fala':continue

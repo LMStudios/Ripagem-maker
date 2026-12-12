@@ -71,3 +71,6 @@ class OptimizationTakesTests(unittest.TestCase):
   rows=[dict(r,ofertas_incluidas=[kit]) for r,kit in zip(T.load(self.out)['itens'],[1,3])]
   with patch.object(V,'first_product_mention',side_effect=AssertionError('Não exigir produto')):A.prepare_offer_mentions(self.out,rows)
   self.assertEqual(len(V.load(self.out)['mentions']),2)
+ def test_automatic_offer_with_inserted_kit_among_others_asks_for_manual_takes(self):
+  rows=[dict(r,ofertas_incluidas=[1,3,6],kits_inseridos=[3]) for r in T.load(self.out)['itens'][:1]]
+  with self.assertRaisesRegex(ValueError,'vários kits'):A.prepare_offer_mentions(self.out,rows)
