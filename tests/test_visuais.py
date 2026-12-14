@@ -119,8 +119,8 @@ class VisualTests(unittest.TestCase):
         T.write(T.plan_path(self.out),plan)
         self.assertEqual(V.first_product_mention(self.out),2800)  # primeira troca do produto aprovada
         plan['itens']=[dict(plan['itens'][0])];T.write(T.plan_path(self.out),plan)
-        self.assertEqual(V.first_product_mention(self.out),2400)  # qualquer troca aprovada antes de parar
-        plan['somente_valores']=True;T.write(T.plan_path(self.out),plan)
+        self.assertIsNone(V.first_product_mention(self.out))  # troca só de preço não diz onde o produto aparece
+        plan['itens']=[{'aprovado':True,'origem':'produto','inicio_ms':2800}];plan['somente_valores']=True;T.write(T.plan_path(self.out),plan)
         self.assertIsNone(V.first_product_mention(self.out))  # otimização de preços não tem produto
 
     def test_midproject_product_correction_invalidates_cached_take_plan(self):
