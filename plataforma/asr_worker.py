@@ -12,11 +12,19 @@ Modo serviço: asr_worker.py --serve
 
 Motores:
   mlx  -> mlx-whisper (large-v3-turbo) na GPU do Apple Silicon. Padrão: mais rápido e mais preciso aqui.
-  fw   -> faster-whisper (CPU, int8). Alternativa quando o MLX não está disponível.
+  fw   -> faster-whisper. Na CPU (int8) por padrão; na placa NVIDIA (float16) quando o app passa
+          RIPAGEM_ASR_GPU=1. Se a placa falhar, a mesma transcrição continua na CPU.
+
+O processo roda com prioridade abaixo do normal: o computador continua respondendo enquanto transcreve.
+
+Verificação da placa: asr_worker.py --verificar-gpu imprime um JSON com {"disponivel", "segundos", "erro"}.
 """
 import argparse
+import glob
 import json
+import os
 import sys
+import time
 import wave
 
 import numpy as np
@@ -83,25 +91,102 @@ def run_mlx(audio, lang, cuts):
 
 
 MODELS = {}  # faster-whisper já carregados neste processo (modo serviço)
+GPU = {"falhou": None}  # depois de uma falha da placa, este processo fica na CPU
 
 
-def run_fw(audio, lang):
+def lower_priority():
+    """Transcrever não pode travar o computador: os outros programas passam na frente."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            kernel = ctypes.windll.kernel32
+            kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(5)
+    except Exception:  # noqa: BLE001 - sem permissão, segue na prioridade normal
+        pass
+
+
+def cuda_dirs():
+    """No Windows, as DLLs da NVIDIA ficam na pasta baixada pelo app ou num pacote nvidia-* instalado."""
+    found = []
+    folder = os.environ.get("RIPAGEM_CUDA_DIR")
+    if folder and os.path.isdir(folder):
+        found.append(folder)
+    for base in sys.path:
+        found += [d for d in glob.glob(os.path.join(base, "nvidia", "*", "bin")) if os.path.isdir(d)]
+    if sys.platform == "win32":
+        for d in found:
+            try:
+                os.add_dll_directory(d)
+            except OSError:
+                pass
+        os.environ["PATH"] = os.pathsep.join(found + [os.environ.get("PATH", "")])
+    return found
+
+
+def gpu_wanted():
+    return os.environ.get("RIPAGEM_ASR_GPU") == "1" and not GPU["falhou"]
+
+
+def load_gpu(model_name):
+    import ctranslate2
     from faster_whisper import WhisperModel
-    total = len(audio) / SR
-    model_name = "small.en" if lang == "en" else "medium"
-    m = MODELS.get(model_name)
+    cuda_dirs()
+    if ctranslate2.get_cuda_device_count() < 1:
+        raise RuntimeError("Nenhuma placa NVIDIA disponível para o CTranslate2.")
+    kinds = ctranslate2.get_supported_compute_types("cuda")
+    return WhisperModel(model_name, device="cuda", compute_type="float16" if "float16" in kinds else "auto")
+
+
+def fw_model(model_name, gpu):
+    key = (model_name, gpu)
+    m = MODELS.get(key)
     if m is None:
-        say("STEP", f"Carregando faster-whisper ({model_name}, CPU)")
-        m = MODELS[model_name] = WhisperModel(model_name, device="cpu", compute_type="int8")
+        from faster_whisper import WhisperModel
+        say("STEP", f"Carregando faster-whisper ({model_name}, {'placa de vídeo' if gpu else 'CPU'})")
+        m = MODELS[key] = load_gpu(model_name) if gpu else WhisperModel(model_name, device="cpu", compute_type="int8")
+    return m
+
+
+def fw_pass(m, audio, lang, where):
+    total = len(audio) / SR
     segs, info = m.transcribe(audio, word_timestamps=True, language=None if lang == "auto" else lang,
                               vad_filter=True)
     words = []
-    say("STEP", "Transcrevendo localmente (CPU)")
+    say("STEP", f"Transcrevendo localmente ({where})")
     for s in segs:
         for w in s.words or []:
             words.append({"w": w.word, "s": float(w.start), "e": float(w.end), "p": float(w.probability)})
         say("PROGRESS", round(min(1.0, s.end / total), 4))
     return clean_words(words), info.language
+
+
+def run_fw(audio, lang):
+    model_name = "small.en" if lang == "en" else "medium"
+    if gpu_wanted():
+        try:
+            return fw_pass(fw_model(model_name, True), audio, lang, "placa de vídeo")
+        except Exception as e:  # noqa: BLE001 - DLL ausente, driver antigo, memória da placa cheia
+            GPU["falhou"] = str(e).replace("\n", " ")[:300] or type(e).__name__
+            MODELS.pop((model_name, True), None)
+            say("STEP", f"A placa de vídeo falhou ({GPU['falhou']}). Continuando no processador.")
+            say("PROGRESS", 0.0)
+    return fw_pass(fw_model(model_name, False), audio, lang, "CPU")
+
+
+def verify_gpu():
+    """Carrega o modelo na placa e transcreve 2 s de áudio: confirma DLLs, driver e memória de uma vez."""
+    result = {"disponivel": False, "segundos": None, "erro": None, "pastas": len(cuda_dirs())}
+    try:
+        start = time.monotonic()
+        m = load_gpu("medium")
+        segs, _ = m.transcribe(np.zeros(SR * 2, dtype=np.float32), language="pt", vad_filter=False)
+        list(segs)
+        result.update(disponivel=True, segundos=round(time.monotonic() - start, 2))
+    except Exception as e:  # noqa: BLE001
+        result["erro"] = str(e).replace("\n", " ")[:400] or type(e).__name__
+    return result
 
 
 def transcribe(wav, out, engine="mlx", lang="auto", cuts=()):
@@ -118,6 +203,7 @@ def transcribe(wav, out, engine="mlx", lang="auto", cuts=()):
         words, detected = run_fw(audio, lang)
     with open(out, "w", encoding="utf-8") as fp:
         json.dump({"engine": engine, "model": MLX_MODEL if engine == "mlx" else "faster-whisper",
+                   "placa_de_video": engine == "mlx" or bool(gpu_wanted()),
                    "language": detected, "words": words}, fp, ensure_ascii=False)
     say("PROGRESS", 1.0)
     say("DONE", len(words))
@@ -138,6 +224,10 @@ def serve():
 
 
 def main():
+    lower_priority()
+    if "--verificar-gpu" in sys.argv[1:]:
+        print(json.dumps(verify_gpu(), ensure_ascii=False), flush=True)
+        return
     if "--serve" in sys.argv[1:]:
         serve()
         return

@@ -368,10 +368,10 @@
         <label class="f" data-note hidden>Qual material precisa gerar?<textarea name="materialNote" rows="2" placeholder="Ex: novas vinhetas, cards, animações..."></textarea></label>
         ${yesNo('usageChange', 'Troca de modo de uso?')}
         ${choice('complexity', 'Classificação da task', [['simples', 'Simples'], ['complexa', 'Complexa']])}
-        <div class="row"><label class="f">Quantidade de menções *<input type="number" name="mentionsCount" min="0" step="1" placeholder="0"></label>
+        <div class="row"><label class="f">Quantidade de menções *<input type="number" name="mentionsCount" min="0" step="1" placeholder="0"><small class="sq-count" data-count role="status"></small></label>
         <label class="f">Entrega para revisão * <small class="mute">(horário de Brasília)</small><input type="datetime-local" name="expectedDelivery"></label></div>
         <label class="f">Obs<textarea name="obs" rows="2" placeholder="Ex: faltou material do cliente, vou precisar de mais tempo na parte X..."></textarea></label>`,
-      bind: form => form.querySelectorAll('[name=needsMaterial]').forEach(r => r.onchange = () => { form.querySelector('[data-note]').hidden = radio(form, 'needsMaterial') !== 'sim'; }),
+      bind: form => { form.querySelectorAll('[name=needsMaterial]').forEach(r => r.onchange = () => { form.querySelector('[data-note]').hidden = radio(form, 'needsMaterial') !== 'sim'; }); countMentions(t, form); },
       read: form => {
         if (!radio(form, 'potChange') || !radio(form, 'needsMaterial') || !radio(form, 'usageChange')) throw Error('Responda: Troca de potes, Precisa gerar material, Troca de modo de uso');
         if (form.mentionsCount.value.trim() === '') throw Error('Informe a quantidade de menções (pode ser 0)');
@@ -469,6 +469,43 @@
       catch (error) { msg.textContent = error.message; msg.hidden = false; button.disabled = false; }
     };
     dlg.showModal();
+  }
+
+  // Quantidade de menções: o app conta na transcrição que ele mesmo faz (a mesma contagem da tela da VSL).
+  // Sem transcrição, oferece transcrever agora; o editor continua podendo digitar o número.
+  async function countMentions(t, form, started = 0) {
+    const box = form.querySelector('[data-count]'), field = form.mentionsCount;
+    if (!box) return;
+    if (!started) field.addEventListener('input', () => { field.dataset.typed = '1'; });
+    const fill = n => { if (!field.dataset.typed && field.value.trim() === '') { field.value = n; field.dispatchEvent(new Event('change')); } };
+    while (document.body.contains(form)) {
+      let d;
+      try { d = await api(`/api/squad/task/${t.id}/previsao`); } catch (e) { box.textContent = ''; return; }
+      if (d.pronto && d.mencoes != null) {
+        fill(d.mencoes);
+        box.textContent = `Contado pelo app na transcrição desta VSL${d.produto_antigo ? ' (' + d.produto_antigo + ')' : ''}: ${d.mencoes} ${d.mencoes === 1 ? 'menção' : 'menções'}.${d.parcial ? ' A transcrição cobre só parte da VSL.' : ''} Confira antes de enviar.`;
+        return;
+      }
+      if (d.pronto) { box.textContent = (d.motivo || '') + ' Informe a quantidade.'; return; }
+      if (preparing[t.id]?.error) { box.textContent = 'A transcrição não terminou: ' + preparing[t.id].error + ' Informe a quantidade.'; return; }
+      if (d.preparando || Date.now() - started < 15000) {
+        box.textContent = 'Transcrevendo a VSL. A quantidade aparece aqui sozinha quando terminar.';
+        await new Promise(r => setTimeout(r, 4000));
+        continue;
+      }
+      const canPrepare = t.pode_preparar && t.material?.link && !t.material?.projeto && ['ripagem', 'otimizacao'].includes(t.task_type);
+      if (!canPrepare) { box.textContent = ''; return; }
+      box.innerHTML = 'Sem transcrição ainda. <button type="button" class="btn sm ghost" data-count-start title="Baixa a VSL e envia o áudio ao serviço de transcrição configurado, como em Preparar ripagem. O projeto já fica pronto para a edição.">Transcrever e contar pelo app</button>';
+      box.querySelector('[data-count-start]').onclick = async e => {
+        e.target.disabled = true;
+        try {
+          const result = await post('/api/squad/iniciar', {id: t.id, opcoes: {}});
+          preparing[t.id] = {job: result.job.id}; savePreparing();
+          countMentions(t, form, Date.now());
+        } catch (error) { box.textContent = error.message; }
+      };
+      return;
+    }
   }
 
   function openAction(task, action, refresh) {

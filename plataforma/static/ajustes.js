@@ -179,7 +179,7 @@ routes['/ajustes']=async()=>{
   state(status[provider]||{configurada:false,armazenamento:'Reabra o app atualizado para ativar este serviço'});
   async function action(acao){
    row.querySelectorAll('button').forEach(b=>b.disabled=true);message.textContent=acao==='testar'?'Testando conexão…':'Salvando…';
-   try{const d=await post('/api/integracoes',{servico:provider,acao,...(acao==='salvar'?{chave:input.value.trim()}:{})});input.value='';status=await api('/api/integracoes');state(status[provider]||{configurada:false,armazenamento:'Reabra o app atualizado para ativar este serviço'});message.textContent=acao==='testar'?d.mensagem:acao==='remover'?'Chave removida deste computador.':'Chave salva no cofre do sistema. Já está disponível para as próximas tarefas.';}
+   try{const d=await post('/api/integracoes',{servico:provider,acao,...(acao==='salvar'?{chave:input.value.trim()}:{})});input.value='';status=await api('/api/integracoes');state(status[provider]||{configurada:false,armazenamento:'Reabra o app atualizado para ativar este serviço'});message.textContent=acao==='testar'?d.mensagem:acao==='remover'?'Chave removida deste computador.':'Chave salva no cofre do sistema. Já está disponível para as próximas tarefas.'+(d.retomadas?` ${d.retomadas===1?'Uma VSL que tinha parado pela chave continuou sozinha.':d.retomadas+' VSLs que tinham parado pela chave continuaram sozinhas.'}`:'');}
    catch(e){message.textContent=e.message;}
    finally{row.querySelector('[data-api-save]').disabled=false;state(status[provider]||{configurada:false,armazenamento:'Reabra o app atualizado para ativar este serviço'});}
   }
@@ -237,6 +237,44 @@ routes['/ajustes']=async()=>{
   try{d=(await post('/api/ajustes',{acelerador_ocr:on})).acelerador_ocr;msg.textContent=on?(d.ativo?'Placa de vídeo verificada e ativada para as próximas buscas.':'Mantida a leitura no processador.'):'Leitura no processador.';}
   catch(e){msg.textContent=e.message;}finally{card.querySelectorAll('button').forEach(b=>b.disabled=false);show();}}
  card.querySelector('[data-ocr-on]').onclick=()=>set(true);card.querySelector('[data-ocr-off]').onclick=()=>set(false);
+};
+
+const settingsBeforeAsrGpu=routes['/ajustes'];
+routes['/ajustes']=async()=>{
+ await settingsBeforeAsrGpu();const heading=document.querySelector('#view .page-h');if(location.hash!=='#/ajustes'||!heading)return;
+ let d=(await api('/api/ajustes')).transcricao_gpu;if(!d)return;
+ const card=document.createElement('section');card.className='card';card.id='asr-gpu';
+ card.innerHTML=`<h2>Transcrição local com a placa de vídeo</h2><p>A transcrição feita no próprio computador roda no processador, com prioridade baixa para não travar os outros programas. Com uma placa de vídeo NVIDIA, ela pode rodar na placa, bem mais rápido e sem ocupar o processador.</p><p class="small mute" data-gpu-help></p><p data-gpu-state></p><div class="row"><button class="btn pri" data-gpu-on>Ativar placa de vídeo</button><button class="btn" data-gpu-off>Desativar</button></div><p role="status"></p>`;
+ const msg=card.querySelector('[role=status]'),on=card.querySelector('[data-gpu-on]'),off=card.querySelector('[data-gpu-off]');
+ let timer=null;
+ function show(){
+  const help=card.querySelector('[data-gpu-help]'),state=card.querySelector('[data-gpu-state]'),row=card.querySelector('.row');
+  if(d.tipo==='mlx'){help.textContent='';state.textContent='Neste Mac a transcrição local já usa a placa de vídeo (MLX). Nada a ativar.';row.hidden=true;return;}
+  if(d.tipo!=='cuda'){help.textContent='';state.textContent='Neste computador a transcrição local usa o processador.';row.hidden=true;return;}
+  if(!d.placa){help.textContent='O motor de transcrição local aceita só placas NVIDIA. Placas Intel e AMD (inclusive o vídeo integrado do processador) não servem: nelas a transcrição continua no processador. Para não usar o processador, a transcrição da VSL pode ir para o AssemblyAI.';state.textContent='Não encontrei uma placa NVIDIA neste computador.';row.hidden=true;return;}
+  row.hidden=false;
+  const mem=d.placa.memoria_mb?` · ${(d.placa.memoria_mb/1024).toFixed(1).replace('.',',')} GB`:'';
+  help.textContent=(d.bibliotecas?'':`Na primeira vez, o app baixa as bibliotecas da NVIDIA (cuBLAS e cuDNN, cerca de ${Math.round(d.download_mb/100)/10} GB) direto do repositório oficial e confere cada arquivo antes de usar. `)+'Depois, testa a transcrição na placa. Ela só passa a ser usada se o teste der certo; se a placa falhar no meio de uma transcrição, o app termina no processador.';
+  const v=d.verificacao;let text=`Placa encontrada: ${d.placa.nome}${mem}. `+(d.ativo?'Ativa: a transcrição local usa a placa de vídeo.':'Desativada: a transcrição local usa o processador.');
+  if(v)text+=` Último teste (${v.verificado_em||'—'}): `+(v.disponivel?`funcionou em ${Number(v.segundos||0).toFixed(1).replace('.',',')} s.`:(v.motivo||'não funcionou.'));
+  state.textContent=text;
+  const t=d.tarefa;on.disabled=!!t;off.disabled=!d.ativo||!!t;on.textContent=d.ativo?'Testar de novo':'Ativar placa de vídeo';
+  if(t)msg.textContent=`${t.step||'Preparando…'} (${Math.round((t.pct||0)*100)}%)`;
+  else if(d.erro&&!d.ativo)msg.textContent=d.erro;
+ }
+ async function poll(){clearTimeout(timer);if(!card.isConnected)return;
+  try{d=(await api('/api/ajustes')).transcricao_gpu||d;}catch(e){}
+  const was=!!card.dataset.running;show();
+  if(d.tarefa){card.dataset.running='1';timer=setTimeout(poll,2000);}
+  else if(was){delete card.dataset.running;msg.textContent=d.ativo?'Pronto: as próximas transcrições locais usam a placa de vídeo.':(d.erro||d.verificacao?.motivo||'A transcrição continua no processador.');}
+ }
+ async function set(value){on.disabled=off.disabled=true;msg.textContent=value?'Começando…':'Desativando…';
+  try{d=(await post('/api/ajustes',{transcricao_gpu:value})).transcricao_gpu;if(!value)msg.textContent='Transcrição local no processador.';}
+  catch(e){msg.textContent=e.message;}
+  finally{show();if(d.tarefa){card.dataset.running='1';poll();}}}
+ on.onclick=()=>set(true);off.onclick=()=>set(false);
+ on.title='Baixa o que faltar e testa a transcrição na placa NVIDIA. O processador continua como reserva.';
+ show();heading.after(card);if(d.tarefa){card.dataset.running='1';poll();}
 };
 
 const settingsBeforeNotifications = routes['/ajustes'];

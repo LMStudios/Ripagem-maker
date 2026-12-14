@@ -469,3 +469,44 @@ class SquadMaterialTests(Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrevisionHintTests(unittest.TestCase):
+    """A Previsão da task vem com a quantidade de menções contada na transcrição que o app já fez."""
+    TASK = '1b4e28ba-2fa1-11d2-883f-0016d3cca427'
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name) / 'vsl'
+        self.folder.mkdir()
+        (self.folder / '_fonte.mp4').write_bytes(b'vsl')
+        self.plan = {'produto': 'Eregummy', 'produto_novo': 'Novagummy', 'itens': []}
+
+    def hint(self, index=True, plan=None):
+        from plataforma import trocas as T
+        with patch.object(SQ, '_project_index', return_value={self.TASK: self.folder} if index else {}), \
+                patch.object(T, 'load', return_value=plan or self.plan):
+            return SQ.prevision_hint(self.TASK)
+
+    def test_counts_mentions_including_close_spellings(self):
+        text = 'Meet Eregummy today. Eregummy works. Ask about Eregumy now.'
+        words = [{'text': w, 'start': i * 300, 'end': i * 300 + 250, 'speaker': 'A'} for i, w in enumerate(text.split())]
+        (self.folder / 'transcricao_bruta.json').write_text(json.dumps({'words': words}))
+        result = self.hint()
+        self.assertTrue(result['pronto'])
+        self.assertEqual(result['produto_antigo'], 'Eregummy')
+        self.assertEqual(result['mencoes'], 3)  # "Eregumy" também conta, como na tela da VSL
+
+    def test_without_transcript_or_project_reports_preparing_or_not_ready(self):
+        self.assertEqual(self.hint(), {'pronto': False, 'preparando': True})
+        with patch.object(SQ, 'PREPARING', {}), patch.object(M, 'JOBS', {}):
+            self.assertEqual(self.hint(index=False), {'pronto': False, 'preparando': False})
+        with patch.object(SQ, 'PREPARING', {self.TASK: 'pasta'}):
+            self.assertTrue(self.hint(index=False)['preparando'])
+
+    def test_never_invents_a_count_without_the_old_product(self):
+        result = self.hint(plan={'produto': '', 'itens': []})
+        self.assertIsNone(result['mencoes'])
+        self.assertIn('produto antigo', result['motivo'])
+        self.assertEqual(self.hint(plan={'somente_valores': True, 'itens': []})['mencoes'], 0)

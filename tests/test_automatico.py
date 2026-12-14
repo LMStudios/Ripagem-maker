@@ -94,6 +94,30 @@ class AutomaticFlowTests(unittest.TestCase):
         self.assertEqual(A.view(self.out)['entrega']['xml'], result['xml'])
         self.assertEqual(T.load(self.out)['entrega']['xml'], result['xml'])
 
+    def test_voice_account_refusal_pauses_with_settings_message_not_row_failures(self):
+        refused = 'A chave do serviço de voz é inválida. Atualize a chave em Ajustes → Integrações. (HTTP 401 · invalid_api_key)'
+        def refuse(job, out, options, key):
+            return {'resultados': [{'id': r['id'], 'speaker': r['speaker'], 'erro': refused}
+                                   for r in V.selected_rows(T.load(out), options, out)]}
+        state = A.load(self.out)
+        state['config'] = dict(state['config'], fluxo_squad=True)
+        T.write(A.path(self.out), state)
+        with patch.object(V, 'validate', return_value='TEST_ONLY'), patch.object(V, 'generate', side_effect=refuse):
+            A.run(self.job(), self.out)
+        saved = A.load(self.out)
+        self.assertEqual(saved['estado'], 'pausado')
+        self.assertIn('Ajustes', saved['mensagem'])
+        self.assertFalse(saved.get('falhas_voz'))
+        # Com a chave corrigida, falhas antigas de conta não prendem os trechos.
+        T.write(A.path(self.out), dict(saved, falhas_voz={'x': refused}))
+        job = self.job()
+        with patch.object(M, 'JOBS', {job.id: job}), patch.object(V, 'validate', return_value='TEST_ONLY'), \
+             patch.object(V, 'generate', side_effect=self.voice) as generate, \
+             patch.object(L, 'clip_words', side_effect=lambda job, out, tmap: self.heard(job, out)):
+            A.run(job, self.out)
+        generate.assert_called()
+        self.assertNotIn('x', A.load(self.out).get('falhas_voz') or {})
+
     def test_ambiguous_usage_pauses_before_voices_and_keeps_manual_edit(self):
         plan = T.load(self.out)
         row = plan['itens'][0]

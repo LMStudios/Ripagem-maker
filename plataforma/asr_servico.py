@@ -27,6 +27,11 @@ _errors = deque(maxlen=80)
 _last = 0.0
 _watcher = None
 _drain = None
+_started_env = None  # RIPAGEM_ASR_GPU com que o processo compartilhado abriu
+
+
+def _gpu_env():
+    return (os.environ.get('RIPAGEM_ASR_GPU'), os.environ.get('RIPAGEM_CUDA_DIR'))
 
 
 def enabled():
@@ -38,8 +43,9 @@ def _command():
 
 
 def _start():
-    global _proc, _drain
+    global _proc, _drain, _started_env
     _errors.clear()
+    _started_env = _gpu_env()
     proc = subprocess.Popen(_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, encoding='utf-8', errors='replace', bufsize=1,
                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -107,15 +113,30 @@ def _close_if_idle():
 atexit.register(stop)
 
 
+def stop_if_idle():
+    """Fecha o processo compartilhado só se nenhuma transcrição estiver usando. Devolve se fechou."""
+    if not _LOCK.acquire(blocking=False):
+        return False
+    try:
+        stop()
+        return True
+    finally:
+        _LOCK.release()
+
+
 def run(job, wav, out, engine='mlx', lang='auto', cuts=(), on_line=None):
     """Transcreve wav para out (JSON do asr_worker), repassando PROGRESS/STEP a on_line."""
     cuts = [float(c) for c in cuts]
+    from . import transcricao_gpu
+    transcricao_gpu.apply_env()  # placa NVIDIA ligada ou não em Ajustes; os processos novos herdam
     if not enabled() or not _LOCK.acquire(blocking=False):
         M.run_proc(job, [M.PY, str(M.BASE / 'asr_worker.py'), str(wav), str(out), '--engine', engine,
                          '--lang', lang, '--cuts', ','.join(map(str, cuts))], on_line)
         return
     global _last
     try:
+        if _alive() and _started_env != _gpu_env():
+            stop()  # a placa de vídeo foi ligada ou desligada em Ajustes: abre com a escolha nova
         with _STATE:
             proc = _proc if _alive() else _start()
         job.proc = proc

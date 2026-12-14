@@ -369,12 +369,25 @@ def first_product_mention(out, *, plan=None):
         if confirmed is not None:return confirmed
     file=Path(out)/'transcricao_bruta.json';stat=file.stat()
     aliases=str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases',''))
-    key=(str(file.resolve()),stat.st_size,stat.st_mtime_ns,plan.get('produto'),aliases)
+    # Trocas aprovadas: quando a transcrição escreve o nome de outro jeito, elas mostram onde o produto aparece.
+    approved=[r for r in plan.get('itens') or [] if r.get('aprovado') and not r.get('mencao_descartada') and r.get('inicio_ms') is not None]
+    product_rows=sorted(int(r['inicio_ms']) for r in approved if r.get('origem') in ('produto','produto_e_preco'))
+    any_rows=sorted(int(r['inicio_ms']) for r in approved)
+    key=(str(file.resolve()),stat.st_size,stat.st_mtime_ns,plan.get('produto'),aliases,bool(plan.get('somente_valores')),tuple(product_rows[:1]),tuple(any_rows[:1]))
     if key in _FIRST_CACHE:return _FIRST_CACHE[key]
     words=transcript_words(json.loads(file.read_text()))
-    hits=timed_spans(words,names(plan['produto'],aliases),approximate=False,
-                     field='text',time='start',end='end',max_pause=850)
+    terms=names(plan.get('produto') or '',aliases)
+    hits=timed_spans(words,terms,approximate=False,field='text',time='start',end='end',max_pause=850) if terms else []
     value=min(int(words[i]['start']) for i,_,_ in hits) if hits else None
+    # Sem a grafia exata (ex.: "Nagrestra" no lugar de "Nagristra"), os takes não param: vale a primeira menção
+    # já aprovada pelo editor; depois a grafia mais parecida; por fim a primeira troca aprovada.
+    # Otimização só de preços não tem produto falado: nada a procurar.
+    fallback=value is None and bool(terms) and not plan.get('somente_valores')
+    if fallback and product_rows:value=product_rows[0]
+    if fallback and value is None:
+        near=timed_spans(words,terms,approximate=True,field='text',time='start',end='end',max_pause=850)
+        value=min(int(words[i]['start']) for i,_,_ in near) if near else None
+    if fallback and value is None and any_rows:value=any_rows[0]
     if len(_FIRST_CACHE)>64:_FIRST_CACHE.clear()
     _FIRST_CACHE[key]=value
     return value
