@@ -157,8 +157,9 @@ class Job:
 JOBS = {}
 # "visual": leitura de quadros não espera nem trava renders e amostras de voz.
 # "download": material das demandas do Squad baixa sem esperar renders.
+# "componentes": downloads grandes e raros (bibliotecas da placa de vídeo) sem travar o material do Squad.
 # "avatar": espera longa do HeyGen (minutos por vídeo) sem travar renders nem vozes; um por vez.
-QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "avatar": queue.Queue(), "download": queue.Queue(), "esteira": queue.Queue()}
+QUEUES = {"asr": queue.Queue(), "render": queue.Queue(), "visual": queue.Queue(), "avatar": queue.Queue(), "download": queue.Queue(), "esteira": queue.Queue(), "componentes": queue.Queue()}
 HISTORY = WS / "tarefas_concluidas.json"
 HISTORY_LOCK = threading.Lock()
 

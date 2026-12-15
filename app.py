@@ -1251,8 +1251,8 @@ class H(BaseHTTPRequestHandler):
             from plataforma import credenciais
             return self.send(200,credenciais.status())
         if p.path == "/api/ajustes":
-            from plataforma import acelerador_ocr
-            return self.send(200, STORAGE.status() | {'acelerador_ocr': acelerador_ocr.status()})
+            from plataforma import acelerador_ocr, transcricao_gpu
+            return self.send(200, STORAGE.status() | {'acelerador_ocr': acelerador_ocr.status(), 'transcricao_gpu': transcricao_gpu.status()})
         if p.path == "/api/demonstracao":
             from plataforma import demonstracao as DEMO
             from urllib.parse import parse_qs
@@ -1431,7 +1431,15 @@ class H(BaseHTTPRequestHandler):
                 size=int(self.headers.get('Content-Length',0))
                 if not 0<size<=2048:raise ValueError('Solicitação inválida.')
                 data=json.loads(self.rfile.read(size));provider=data.get('servico');action=data.get('acao')
-                if action=='salvar':result=C.save(data.get('chave'),provider)
+                if action=='salvar':
+                    result=C.save(data.get('chave'),provider)
+                    from plataforma import vozes
+                    with vozes.KEY_LOCK:vozes.KEYS.pop(provider,None)
+                    # VSLs paradas pela chave ou pelos créditos da voz continuam sozinhas com a chave nova.
+                    if provider in ('elevenlabs','minimax'):
+                        from plataforma import esteira
+                        try:result=dict(result,retomadas=esteira.resume_after_voice_key())
+                        except Exception:pass
                 elif action=='remover':
                     result=C.remove(provider)
                     from plataforma import vozes
@@ -1464,6 +1472,11 @@ class H(BaseHTTPRequestHandler):
                     if not isinstance(data['acelerador_ocr'], bool):raise ValueError('Escolha válida para a placa de vídeo.')
                     if busy():return self.send(409,{'erro':'Aguarde as tarefas em andamento terminarem antes de mudar a leitura da imagem.'})
                     return self.send(200, STORAGE.status() | {'acelerador_ocr': acelerador_ocr.enable(data['acelerador_ocr'])})
+                if 'transcricao_gpu' in data:
+                    # Download e teste rodam como tarefa; a resposta volta na hora com o estado.
+                    from plataforma import transcricao_gpu
+                    if not isinstance(data['transcricao_gpu'], bool):raise ValueError('Escolha válida para a placa de vídeo.')
+                    return self.send(200, {'transcricao_gpu': transcricao_gpu.enable(data['transcricao_gpu'])})
                 with STORAGE.LOCK:
                     if busy():
                         return self.send(409,{'erro':'Aguarde as tarefas em andamento terminarem antes de mudar a pasta.'})

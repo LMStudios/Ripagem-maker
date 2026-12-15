@@ -1142,6 +1142,31 @@ def pause(did):
 
 
 # ------------------------------------------------------------------ estado
+def resume_after_voice_key():
+    """Chave de voz nova salva em Ajustes: retoma sozinho as VSLs que pararam por recusa da conta (chave, créditos)."""
+    from . import automatico as AUTO, projetos as PROJ
+    folders = {project_dir(d) for d in load().values()}
+    try:
+        folders |= {Path(p['caminho']) for p in PROJ.listing()}
+    except (OSError, ValueError, KeyError):
+        pass
+    resumed = 0
+    for out in folders:
+        if not out:
+            continue
+        try:
+            state = AUTO.load(out)
+            stored = list((state.get('falhas_voz') or {}).values())
+            stopped = state.get('estado') == 'pausado' and not state.get('pausa_manual') and (
+                AUTO.account_error(state.get('mensagem')) or (stored and all(AUTO.account_error(e) for e in stored)))
+            if stopped and not AUTO.active(out):
+                AUTO.submit(out)
+                resumed += 1
+        except (OSError, ValueError):
+            continue
+    return resumed
+
+
 def project_dir(demand):
     folder = demand.get('pasta')
     if not folder:
@@ -1337,6 +1362,12 @@ def project_state(out, detailed=False):
             return result | {'marcacoes': markers} | {'status': 'concluida', 'mensagem': 'Entrega pronta.', 'entrega': auto.get('entrega'), 'progresso': 100,
                              'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
         message = auto.get('mensagem') or ''
+        # Pausa antiga em que todas as falas falharam pela conta do serviço de voz (ex.: HTTP 401):
+        # é um ajuste só, em Ajustes → Integrações, e não uma gravação por trecho.
+        if message.startswith('Não foi possível gerar esta fala'):
+            stored = list((raw.get('falhas_voz') or {}).values())
+            if stored and all(AUTO.account_error(error) for error in stored):
+                message = stored[0]
         takes_folder = phase == 'takes' and ('pasta dos takes' in message.lower() or 'não contém imagens ou vídeos compatíveis' in message.lower())
         # Interrompida sem pendência humana (app fechado no meio): pode continuar sozinha.
         resumable = message.startswith('A execução foi interrompida') and not raw.get('pausa_manual')
@@ -1366,9 +1397,7 @@ def project_state(out, detailed=False):
                       'produto': plan.get('produto') or raw.get('produto', ''),
                       'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', ''), 'so_visual': True}
         # Erros que só o editor resolve nos Ajustes: repetir sozinho dá o mesmo erro.
-        account = not review and any(k in message for k in (
-            'chave do serviço de voz', 'créditos do serviço de voz', 'conta do serviço de voz precisa',
-            'modelo de voz escolhido não está disponível', 'não tem permissão para gerar fala'))
+        account = not review and AUTO.account_error(message)
         labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Buscar menções'}
         action = ({'tipo': 'takes', 'rotulo': 'Escolher takes'} if takes_folder else
                   {'tipo': 'ajustes', 'rotulo': 'Abrir Ajustes → Integrações'} if account else

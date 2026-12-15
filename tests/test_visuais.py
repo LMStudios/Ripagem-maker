@@ -108,6 +108,21 @@ class VisualTests(unittest.TestCase):
                 (self.out/'transcricao_bruta.json').write_text(json.dumps({'words':words}))
                 self.assertIsNone(V.first_product_mention(self.out))
 
+    def test_first_mention_falls_back_when_transcript_spells_product_differently(self):
+        words=[{'text':t,'start':i*400,'end':i*400+300,'speaker':'A'} for i,t in enumerate('Hello friend. Try Nagrestra today. Buy now.'.split())]
+        (self.out/'transcricao_bruta.json').write_text(json.dumps({'words':words}))
+        plan=T.load(self.out);plan.update(produto='Nagristra',produto_aliases='',itens=[]);T.write(T.plan_path(self.out),plan)
+        self.assertEqual(V.first_product_mention(self.out),1200)  # grafia mais parecida
+        plan.update(produto='Zorblax',itens=[{'aprovado':True,'origem':'preco_kit','inicio_ms':2400},
+                                             {'aprovado':True,'origem':'produto','inicio_ms':2800},
+                                             {'aprovado':False,'origem':'produto','inicio_ms':400}])
+        T.write(T.plan_path(self.out),plan)
+        self.assertEqual(V.first_product_mention(self.out),2800)  # primeira troca do produto aprovada
+        plan['itens']=[dict(plan['itens'][0])];T.write(T.plan_path(self.out),plan)
+        self.assertIsNone(V.first_product_mention(self.out))  # troca só de preço não diz onde o produto aparece
+        plan['itens']=[{'aprovado':True,'origem':'produto','inicio_ms':2800}];plan['somente_valores']=True;T.write(T.plan_path(self.out),plan)
+        self.assertIsNone(V.first_product_mention(self.out))  # otimização de preços não tem produto
+
     def test_midproject_product_correction_invalidates_cached_take_plan(self):
         state=V.load(self.out)
         state.update(cobrir_falas=True,audio_windows=V.audio_windows(self.out),

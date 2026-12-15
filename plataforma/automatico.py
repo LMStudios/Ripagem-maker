@@ -168,6 +168,16 @@ def candidates(plan):
             and (not row.get('mencao_descartada') or row.get('novo_sem_sugestoes')) and (row['novo'].strip() != row['original'].strip() or row.get('forma_pendente'))]
 
 
+# Recusas da conta do serviço de voz (chave, créditos, permissão, modelo): valem para todas as falas.
+# Não viram falha de cada trecho; o editor corrige uma vez em Ajustes → Integrações.
+ACCOUNT_ERRORS = ('chave do serviço de voz', 'créditos do serviço de voz', 'conta do serviço de voz precisa',
+                  'modelo de voz escolhido não está disponível', 'não tem permissão para gerar fala')
+
+
+def account_error(text):
+    return any(k in str(text or '') for k in ACCOUNT_ERRORS)
+
+
 def pending_voice_failures(out, plan, failures):
     """Só mantém falhas de falas selecionadas que ainda precisam de áudio."""
     return {row['id']: failures[row['id']] for row in plan['itens']
@@ -314,7 +324,9 @@ def run(job, out):
 
         phase('vozes', 'Verificando vozes e gerando os áudios que faltam')
         retry = state.pop('repetir_fala', None)
-        state['falhas_voz'] = pending_voice_failures(out, plan, state.get('falhas_voz') or {})
+        # Falhas antigas por chave ou créditos não prendem trechos: a geração tenta de novo com a conta atual.
+        stored = {rid: error for rid, error in (state.get('falhas_voz') or {}).items() if not account_error(error)}
+        state['falhas_voz'] = pending_voice_failures(out, plan, stored)
         failure_message = 'Não foi possível gerar esta fala. Regere o trecho ou importe uma gravação.'
         if state['falhas_voz'] and retry not in state['falhas_voz']:
             raise ValueError(failure_message)
@@ -386,6 +398,9 @@ def run(job, out):
                 raise ValueError('Defina a voz para speaker ' + ', '.join(wrong) +
                                  ' em Gerar falas por speaker. O serviço de voz não encontrou o Voice ID salvo. '
                                  'Copie o ID em My Voices e cole aqui.')
+            account = next((r['erro'] for r in result['resultados'] if account_error(r.get('erro'))), None)
+            if account:
+                raise ValueError(account)
             if config.get('fluxo_squad'):
                 failures = dict(state.get('falhas_voz') or {})
                 for row in result['resultados']:

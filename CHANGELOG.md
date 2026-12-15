@@ -1,5 +1,33 @@
 # Notas de versão
 
+## 3.30.10
+- A preparação dos takes usa a primeira troca de produto aprovada ou uma grafia semelhante quando o nome exato não aparece na transcrição. Alterações só de preço não contam como primeira menção.
+- Falhas na conta do serviço de voz direcionam para Ajustes, sem pedir uma gravação para cada trecho afetado.
+- A previsão da demanda no Squad pode preencher a quantidade de menções com a contagem da transcrição.
+- A transcrição local roda em prioridade baixa e oferece aceleração opcional com NVIDIA no Windows, com retorno à CPU em caso de falha.
+
+## 3.30.9
+- Busca visual de takes mais rápida no Mac.
+- A revisão de vozes avisa quando uma amostra não corresponde a nenhum speaker identificado.
+
+## 3.30.8
+- Na escolha de voz de cada speaker, clone a voz a partir da amostra do próprio speaker ou escolha uma voz da sua conta pelo nome. Não é preciso copiar o ID.
+- Quando o ElevenLabs pede verificação de uma voz clonada, o app volta para a escolha de voz daquele speaker em vez de indicar chave inválida.
+- Ouça as falas de preço que o app não confirmou e marque se o preço está certo ou se a fala deve ser gerada de novo.
+- Informe a pasta de takes na tela da VSL também em projetos abertos fora das demandas.
+
+## 3.30.7
+- A esteira mostra a ação para resolver pendências de voz, confirmar o produto ou preparar uma nova entrega.
+- A geração valida IDs de voz antes de começar, interrompe o lote em erros definitivos do serviço e deixa as amostras visíveis na revisão de speakers.
+- A leitura visual recorre à CPU quando o CoreML fica indisponível e evita salvar leituras vazias após falhas.
+- A esteira recupera a última versão válida de arquivos locais danificados e melhora os avisos de erro e a retomada da prévia.
+
+## 3.30.6
+- Os cartões das VSLs mostram a etapa atual e o progresso. As demandas recebidas do Squad usam o mesmo visual.
+- Clique na forma de onda para navegar pelo áudio durante a revisão.
+- O primeiro acesso sugere uma pasta de trabalho e mantém a opção de escolher outro local.
+- Foram ajustados o layout da revisão de falas e a apresentação dos alertas.
+
 ## 3.30.5
 - Ouça a fala original e localize o arquivo isolado na pasta pela tela de falhas de voz.
 - Quando três ou mais falas falham, confirme o pulo em lote. O XML conserva o áudio original e marca cada pendência.

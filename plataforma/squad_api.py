@@ -52,6 +52,8 @@ def handle(handler, method, path):
         elif method == 'GET' and (m := re.fullmatch(TASK + r'/material', path)):
             meta = SQ.material_file(m[1])
             result = {k: v for k, v in meta.items() if k != 'caminho'}
+        elif method == 'GET' and (m := re.fullmatch(TASK + r'/previsao', path)):
+            result = SQ.prevision_hint(m[1])
         elif method == 'GET' and (m := re.fullmatch(TASK + r'/projeto', path)):
             result = SQ.project_info(m[1])
         elif method == 'GET' and path == '/api/squad/pendentes':

@@ -536,6 +536,38 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(result['status'], 'revisao')
         self.assertEqual(result['acao']['rotulo'], 'Preparar nova entrega')
 
+    def test_voice_key_refusal_points_to_settings_and_resumes_after_new_key(self):
+        from plataforma import projetos as PROJ
+        out = self.root / 'projeto'
+        T.write(T.plan_path(out), {'produto': 'Olacept', 'produto_novo': 'Novo', 'speakers': ['A'], 'itens': []})
+        refused = 'A chave do serviço de voz é inválida. Atualize a chave em Ajustes → Integrações. (HTTP 401 · invalid_api_key)'
+        # Pausa gravada antes da correção: uma fala por vez, todas recusadas pela conta.
+        old = dict(fase='vozes', textos=False, config={}, estado='pausado',
+                   mensagem='Não foi possível gerar esta fala. Regere o trecho ou importe uma gravação.',
+                   falhas_voz={f'r{i}': refused for i in range(18)})
+        T.write(A.path(out), old)
+        result = E.project_state(out)
+        self.assertEqual(result['acao']['tipo'], 'ajustes')
+        self.assertIn('Ajustes', result['mensagem'] if 'mensagem' in result else json.dumps(result, ensure_ascii=False))
+        # Uma falha da própria fala (não da conta) continua pedindo a revisão do trecho.
+        T.write(A.path(out), dict(old, falhas_voz={'r1': refused, 'r2': 'Texto vazio para esta voz.'}))
+        self.assertNotEqual(E.project_state(out)['acao']['tipo'], 'ajustes')
+        # Chave nova salva: a VSL parada pela conta volta a andar sozinha; pausa manual fica como está.
+        T.write(A.path(out), old)
+        manual = self.root / 'manual'
+        T.write(A.path(manual), dict(old, pausa_manual=True))
+        listing = [{'caminho': str(out)}, {'caminho': str(manual)}]
+        with patch.object(E, 'load', return_value={}), patch.object(PROJ, 'listing', return_value=listing), \
+                patch.object(A, 'active', return_value=False), patch.object(A, 'submit') as submit:
+            self.assertEqual(E.resume_after_voice_key(), 1)
+        submit.assert_called_once_with(out)
+
+    def test_account_errors_are_recognized_without_matching_text_failures(self):
+        self.assertTrue(A.account_error('Os créditos do serviço de voz acabaram.'))
+        self.assertTrue(A.account_error('A chave do serviço de voz é inválida.'))
+        self.assertFalse(A.account_error('Texto vazio para esta voz.'))
+        self.assertFalse(A.account_error(None))
+
     def test_overlap_choice_survives_automatic_selection(self):
         out = self.root / 'projeto'
         short = dict(id='curta', original='Old', novo='New', inicio_ms=100, fim_ms=200, aprovado=True)
