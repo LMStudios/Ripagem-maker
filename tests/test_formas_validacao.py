@@ -184,3 +184,23 @@ class VslScreenUsageReviewTests(unittest.TestCase):
         self.assertTrue(row['forma_confirmada'])
         self.assertEqual(row['forma_residuos'], [])
         self.assertIsNone(E.review_for(self.out, 'modo de uso pendentes'))
+
+    def test_usage_is_asked_once_and_saved_for_the_product(self):
+        import os
+        import tempfile
+        from plataforma import automatico as A, esteira as E, fichas as FI
+        rid, text = self.pending()
+        plan = T.load(self.out)
+        plan['forma'] = cfg('capsule', 'gummy')
+        T.write(T.plan_path(self.out), plan)
+        review = E.review_for(self.out, 'modo de uso pendentes')
+        self.assertTrue(review['perguntar_uso'])
+        self.assertEqual(review['itens'][0]['id'], rid)
+        with tempfile.TemporaryDirectory() as sheets, patch.dict(os.environ, {'RIPAGEM_FICHAS': sheets}), \
+             patch.object(A, 'submit'):
+            with self.assertRaisesRegex(ValueError, '5 a 500'):
+                E.apply_review(self.out, 'modo-uso', {'uso_novo': 'x'})
+            E.apply_review(self.out, 'modo-uso', {'uso_novo': 'Chew two gummies a day.'})
+            self.assertEqual(T.load(self.out)['forma']['uso_novo'], 'Chew two gummies a day.')
+            self.assertEqual(FI.get(T.load(self.out).get('produto_novo') or T.load(self.out)['produto'])['uso_novo'],
+                             'Chew two gummies a day.')

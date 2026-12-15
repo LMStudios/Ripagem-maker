@@ -486,6 +486,15 @@
    ${cards.length > 1 ? `<div class="rm-step-nav"><button type="button" class="btn ghost" data-step="-1" data-ajuda="Volta para o trecho anterior. O que você já escolheu fica guardado.">← Anterior</button><button type="button" class="btn ghost" data-step="1" data-ajuda="Vai para o próximo trecho. Use também as setas ← e → do teclado.">Próximo →</button></div>` : ''}
   </div>`;
  }
+ // Modo de uso: uma pergunta só (como se usa o produto novo) e a confirmação de uma vez dos trechos sem aviso.
+ function usageIntro(r) {
+  if (r.tipo !== 'modo-uso') return '';
+  const clean = r.itens.filter(x => !x.residuos?.length).length;
+  return `${r.perguntar_uso ? `<div class="rm-usage-ask"><label class="f"><b>Qual é o modo de uso do produto novo${r.forma_nova ? ' (' + esc(r.forma_nova) + ')' : ''}?</b> Responda uma vez e o app readapta todas as frases com a dose certa.
+    <input data-usage-new maxlength="500" placeholder="Ex.: Chew two gummies a day."></label>
+    <p class="small mute">Fica guardado para as próximas VSLs deste produto. Se preferir, deixe em branco e confira trecho a trecho.</p></div>` : ''}
+   ${clean > 1 ? `<label class="rm-usage-clean"><input type="checkbox" data-confirm-clean> Confirmar de uma vez os ${clean} trechos sem aviso</label>` : ''}`;
+ }
  function reviewHTML(item, newSpeakers = []) {
   const r = item.revisao;
   if (!r || !item.pasta) return '';
@@ -512,7 +521,7 @@
    ${r.kits.map((k,i) => `<label class="f">Original → ${esc(k.quantidade)} ${k.quantidade === 1 ? 'pote' : 'potes'} · ${esc(r.moeda + k.unitario)} por pote · total ${esc(r.moeda + k.total)}
     <input data-field="kit-${esc(k.quantidade)}" type="number" min="1" max="99" value="${esc(r.originais?.[i] || '')}" placeholder="Quantidade na VSL original"></label>`).join('')}</div>`;
   const samples = (r.speakers || []).filter(x => x.amostra).map(x => `<span class="rm-rev-sample">Speaker ${esc(x.speaker)} ${player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker, 0, true)}</span>`).join('');
-  if (['modo-uso', 'oferta'].includes(r.tipo)) return steps(r.tipo, '',
+  if (['modo-uso', 'oferta'].includes(r.tipo)) return usageIntro(r) + steps(r.tipo, '',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}">
     <p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.original)}</p>
     ${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
@@ -520,7 +529,7 @@
     ${r.tipo === 'oferta' ? `<div class="rm-rev-choice">
      ${radio('o-' + x.id, 'aplicar', 'Usar texto adaptado', '')}
      ${radio('o-' + x.id, 'manter', 'Manter original', 'Preserva o áudio original deste trecho.')}
-    </div>` : `<div class="rm-rev-why" data-review-why ${x.residuos?.length ? '' : 'hidden'}>
+    </div>` : `${x.residuos?.length ? '' : '<p class="small mute" data-review-clean>Sem aviso da checagem.</p>'}<div class="rm-rev-why" data-review-why ${x.residuos?.length ? '' : 'hidden'}>
      <p class="small warn-text" data-review-issue>${x.residuos?.length ? 'O app achou: ' + esc(x.residuos.join(' ')) : ''}</p>
      <label class="f">Está correto assim? Explique por quê e confirme sem reescrever (10 a 500 caracteres)<textarea data-review-reason rows="2" maxlength="500" placeholder="Ex.: uma goma por dia é a instrução do produto novo."></textarea></label>
     </div>
@@ -981,7 +990,9 @@
      body = {manter: keep.map(row => row.dataset.id),
       textos: Object.fromEntries(rows.filter(row => !keep.includes(row)).map(row => [row.dataset.id, row.querySelector('textarea').value.trim()]))};
     }
-    if (kind === 'modo-uso') {
+    const usageNew = kind === 'modo-uso' ? document.querySelector('[data-usage-new]')?.value.trim() : '';
+    if (usageNew) body = {uso_novo: usageNew};
+    else if (kind === 'modo-uso') {
      const rows = stepCards();
      const index = rows.findIndex(row => !row.querySelector('[data-review-confirm]')?.checked || !row.querySelector('[data-review-text]')?.value.trim());
      if (index >= 0) { goStep(index); throw Error('Confira o texto e confirme este trecho.'); }
@@ -1087,6 +1098,15 @@
     return;
    }
    if (n.matches('[data-import-speech]') && n.files[0]) { importSpeech(n.closest('.rm-rev').dataset.id, n.files[0]); return; }
+   if (n.matches('[data-confirm-clean]')) {
+    stepCards().filter(card => card.querySelector('[data-review-clean]')).forEach(card => {
+     const box = card.querySelector('[data-review-confirm]'); box.checked = n.checked; picks['confirm-' + card.dataset.id] = n.checked;
+    });
+    markSteps();
+    const open = stepCards().findIndex(card => !card.querySelector('[data-review-confirm]')?.checked);
+    if (open >= 0) goStep(open);
+    return;
+   }
    if (n.matches('[data-review-confirm]')) {
     picks['confirm-' + n.closest('.rm-rev').dataset.id] = n.checked;
     markSteps();
@@ -1115,6 +1135,7 @@
    }
    if (n.matches('[data-voice-paste]')) picks['vp-' + n.dataset.voicePaste] = n.value;
    if (n.matches('[data-review-reason]')) picks['why-' + n.closest('.rm-rev').dataset.id] = n.value;
+   if (n.matches('[data-usage-new]')) picks['usage-new'] = n.value;
    if (n.matches('[data-review-text]')) {
     const row = n.closest('.rm-rev');
     picks['text-' + row.dataset.id] = n.value;
@@ -1189,6 +1210,7 @@
      if (k.startsWith('issue-')) revealWhy(row, v);
      else { const n = row?.querySelector('[data-review-reason]'); if (n) n.value = v; }
     }
+    else if (k === 'usage-new') { const n = root.querySelector('[data-usage-new]'); if (n) n.value = v; }
     else if (k.startsWith('v-')) { const n = root.querySelector(`[data-voice="${CSS.escape(k.slice(2))}"]`); if (n) n.value = v; }
     else if (k.startsWith('vd-')) { const n = root.querySelector(`[data-voice-default="${CSS.escape(k.slice(3))}"]`); if (n) n.checked = v; }
     else if (k.startsWith('ok-')) { const n = root.querySelector(`.rm-rev[data-id="${CSS.escape(k.slice(3))}"] [data-audio-ok]`); if (n) n.checked = v; }

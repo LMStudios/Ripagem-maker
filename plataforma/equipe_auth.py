@@ -36,6 +36,10 @@ REPORT_REVISION_MAX = 9007199254740991
 VISUAL_COUNTS = frozenset(('sugeridas', 'aprovadas', 'descartadas', 'manuais', 'marcadas'))
 # Colunas de acompanhamento do projeto (contrato com public.relatorios_ripagem). Todas opcionais.
 PROJECT_STAGES = frozenset(('transcricao', 'falas', 'takes', 'entrega', 'entregue'))
+# Contagens do ciclo com a revisão (coluna opcional; servidores antigos não têm).
+QUALITY_KEYS = frozenset(('paradas', 'decisoes', 'retornos', 'alteracoes', 'produto_antigo', 'kit_oferta', 'audio',
+                          'imagem', 'legenda', 'modo_uso', 'speaker', 'outro'))
+MISSING_COLUMN = frozenset(('PGRST204', '42703', '42501', 'PGRST100'))
 PROJECT_FEATURES = frozenset(('automatico', 'clonagem', 'gemini_forma', 'gemini_uso', 'troca_forma'))
 VIDEO_MAX_MS = 2592000000
 
@@ -256,6 +260,12 @@ def _project_payload(row, payload):
                 type(value) is not int or value not in (0, 1) for value in features.values()):
             raise AuthError('Recursos inválidos no relatório.')
         payload['recursos'] = dict(features)
+    if 'qualidade' in row:
+        quality = row['qualidade']
+        if not isinstance(quality, dict) or quality.keys() - QUALITY_KEYS or any(
+                type(value) is not int or not 0 <= value <= REPORT_COUNT_MAX for value in quality.values()):
+            raise AuthError('Contagens de qualidade inválidas no relatório.')
+        payload['qualidade'] = dict(quality)
 
 
 def _report_payload(row, project_id):
@@ -611,9 +621,21 @@ class _Equipe:
             profile = self.require_active()
             if not profile or author != profile['id']:
                 raise AuthError('Entre com a conta que fez esta ripagem para enviar o relatório.', 403, 'conta_diferente')
-            _remote(self.config, 'POST', '/rest/v1/relatorios_ripagem', token=self.tokens.access,
-                    query={'on_conflict': 'projeto_id'}, body=payload,
-                    prefer='resolution=merge-duplicates,return=representation,missing=default')
+            if getattr(self, 'sem_qualidade', False):
+                payload.pop('qualidade', None)
+            try:
+                _remote(self.config, 'POST', '/rest/v1/relatorios_ripagem', token=self.tokens.access,
+                        query={'on_conflict': 'projeto_id'}, body=payload,
+                        prefer='resolution=merge-duplicates,return=representation,missing=default')
+            except AuthError as error:
+                # Banco ainda sem a coluna de qualidade: envia o resto e não tenta mais nesta sessão.
+                if 'qualidade' not in payload or error.codigo_remoto not in MISSING_COLUMN:
+                    raise
+                self.sem_qualidade = True
+                payload = {key: value for key, value in payload.items() if key != 'qualidade'}
+                _remote(self.config, 'POST', '/rest/v1/relatorios_ripagem', token=self.tokens.access,
+                        query={'on_conflict': 'projeto_id'}, body=payload,
+                        prefer='resolution=merge-duplicates,return=representation,missing=default')
             return {'ok': True}
 
     def get_reports(self, *, limit=100, offset=0):
@@ -623,9 +645,20 @@ class _Equipe:
             if not self.require_active():
                 raise AuthError('Entre com sua conta para ver os relatórios.', 401)
             fields = REPORT_FIELDS + ('usuario', 'criado_em', 'atualizado_em')
-            rows = _remote(self.config, 'GET', '/rest/v1/relatorios_ripagem', token=self.tokens.access,
-                           query={'select': ','.join(fields), 'order': 'criado_em.desc,projeto_id.asc',
-                                  'limit': limit, 'offset': offset})
+            if not getattr(self, 'sem_qualidade', False):
+                fields += ('qualidade',)
+            def fetch(columns):
+                return _remote(self.config, 'GET', '/rest/v1/relatorios_ripagem', token=self.tokens.access,
+                               query={'select': ','.join(columns), 'order': 'criado_em.desc,projeto_id.asc',
+                                      'limit': limit, 'offset': offset})
+            try:
+                rows = fetch(fields)
+            except AuthError as error:
+                if 'qualidade' not in fields or error.codigo_remoto not in MISSING_COLUMN:
+                    raise
+                self.sem_qualidade = True
+                fields = fields[:-1]
+                rows = fetch(fields)
             if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                 raise _unavailable()
             return {'relatorios': [{key: row[key] for key in fields if key in row} for row in rows],

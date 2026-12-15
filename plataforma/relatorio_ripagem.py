@@ -521,6 +521,7 @@ def saved(out, profile, studio, applied):
         quality = CR.load(out)
         if any(quality.values()):
             old['qualidade'] = quality
+        summary['qualidade'] = CR.counts(out)
         voice = voice_failures(out)
         if voice['total_falhas']:
             old['falhas_geracao_voz'] = voice
@@ -559,6 +560,26 @@ def feedback(out, profile, body):
         _queue(summary)
     schedule_sync(profile['id'])
     return report
+
+
+def refresh_quality(out):
+    """Retorno novo da revisão depois da entrega: atualiza as contagens do relatório e reenvia."""
+    from . import ciclo_revisao as CR
+    with LOCK:
+        path = Path(out) / REPORT
+        report = _read(path)
+        summary = (report or {}).get('resumo')
+        if not summary or report.get('origem') == 'andamento' or not summary.get('usuario'):
+            return False
+        quality = CR.counts(out)
+        if summary.get('qualidade') == quality:
+            return False
+        summary.update(qualidade=quality, revisao=summary.get('revisao', 0) + 1)
+        report['qualidade'] = CR.load(out)
+        _write(path, report)
+        _queue(summary)
+    schedule_sync(summary['usuario'])
+    return True
 
 
 def _sync(owner):

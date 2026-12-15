@@ -266,3 +266,4 @@ html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--ac
 .rm-vsl-squad { display: flex; align-items: center; gap: 16px; justify-content: space-between; border-left: 4px solid var(--accent, #3b6ef5); }
 .rm-vsl-squad p { margin: 4px 0 0; }
 .rm-rev-why{margin:10px 0 8px}.rm-rev-why .f{margin-top:6px}
+.rm-usage-ask{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:6px 0 12px}.rm-usage-ask input{width:100%;margin-top:6px}.rm-usage-clean{display:flex;gap:8px;align-items:center;margin:4px 0 10px}

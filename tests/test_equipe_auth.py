@@ -232,6 +232,18 @@ class TeamAuthTests(unittest.TestCase):
         self.assertFalse({'usuario', 'xml', 'feedback'} & payload.keys())
         self.assertIn('merge-duplicates', call.kwargs['headers']['Prefer'])
 
+    def test_quality_counts_are_sent_and_dropped_when_the_server_lacks_the_column(self):
+        self.signin()
+        missing = response(400, {'code': 'PGRST204', 'message': "Could not find the 'qualidade' column"})
+        self.http.side_effect = [response(200, USER), response(200, [PROFILE]), missing, response(201, [])]
+        row = {'usuario': ALICE, 'projeto_id': BRUNO, 'qualidade': {'retornos': 1, 'alteracoes': 3, 'audio': 1}}
+        self.assertEqual(self.auth.sync_report(row), {'ok': True})
+        self.assertNotIn('qualidade', self.http.call_args.kwargs['json'])
+        first = self.http.call_args_list[-2].kwargs['json']
+        self.assertEqual(first['qualidade'], {'retornos': 1, 'alteracoes': 3, 'audio': 1})
+        with self.assertRaisesRegex(auth.AuthError, 'qualidade'):
+            auth._report_payload({'qualidade': {'nota': 1}}, BRUNO)
+
     def test_reports_read_uses_active_session_and_filters_returned_fields(self):
         self.signin()
         remote_row = {'projeto_id': BRUNO, 'usuario': ALICE, 'versao_app': '3.11.1', 'html': 'não é métrica',

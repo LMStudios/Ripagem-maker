@@ -949,6 +949,15 @@ def find_takes(demand, prefs=None):
 def automatic_config(demand, prefs):
     from . import formas as FORMS
     form = demand.get('forma') or {}
+    if form.get('origem') and form.get('destino') and not (demand.get('uso_novo') or form.get('uso_novo')):
+        # O modo de uso já respondido para este produto (ficha) vale para as próximas VSLs dele.
+        from . import fichas as FI
+        try:
+            sheet = FI.get(demand.get('produto_novo') or '') or {}
+        except (OSError, ValueError):
+            sheet = {}
+        if sheet.get('forma') in (None, form.get('destino')):
+            form = dict(form, **{k: sheet[k] for k in ('uso_novo', 'descricao_nova', 'vantagens', 'via_uso') if sheet.get(k) and not form.get(k)})
     try:
         form = FORMS.normalize({'ativo': True, 'uso_novo': str(demand.get('uso_novo') or '')[:1000], **form}) if form.get('origem') and form.get('destino') else {'ativo': False}
     except ValueError:
@@ -1598,6 +1607,35 @@ def _final_check(out):
     return {}
 
 
+def _form_label(form):
+    from . import formas as F
+    return (F.FORMS.get(form or '', {}).get('pt') or ('produto novo',))[0]
+
+
+def set_new_usage(out, usage):
+    """Modo de uso do produto novo, respondido uma vez: readapta todas as frases com ele e guarda na ficha."""
+    from . import automatico as AUTO, fichas as FI, trocas as T
+    usage = re.sub(r'\s+', ' ', str(usage or '')).strip()
+    if not 5 <= len(usage) <= 500:
+        raise ValueError('Escreva como se usa o produto novo (5 a 500 caracteres). Ex.: Chew two gummies a day.')
+    plan = T.load(out)
+    form = dict(plan.get('forma') or {})
+    if not form.get('ativo'):
+        raise ValueError('Esta VSL não troca o modo de uso.')
+    form['uso_novo'] = usage
+    plan = T.build(out, plan['produto'], plan.get('incluir_precos', False), form)
+    with T.LOCK:
+        state = AUTO.load(out)
+        if state:
+            state['config']['forma'] = plan['forma']
+            T.write(AUTO.path(out), state)
+    try:
+        FI.from_form(plan.get('produto_novo') or plan['produto'], plan['forma'])
+    except (OSError, ValueError):
+        pass
+    return plan
+
+
 def _usage_issues(plan, row, text):
     """Mesmas checagens da confirmação no estúdio (resíduo e reescrita), para mostrar antes de confirmar."""
     from . import formas, trocas as T
@@ -1914,12 +1952,17 @@ def review_for(out, message, *, plan=None):
     if 'modo de uso pendentes' in message.lower() or 'modo de uso requer' in message.lower():
         pending = [row for row in AUTO.candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')]
         if pending:
-            # O que a checagem já achou aparece no próprio trecho, antes de confirmar.
+            # O que a checagem já achou aparece no próprio trecho, antes de confirmar. Os trechos com aviso vêm
+            # primeiro; os limpos podem ser confirmados de uma vez.
+            items = [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
+                      'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or '',
+                      'residuos': _usage_issues(plan, row, row['novo'])} for row in pending[:30]]
+            items.sort(key=lambda x: (not x['residuos'], x['inicio_ms']))
+            form = plan.get('forma') or {}
+            # Sem o modo de uso do produto novo, cada dose vira uma pergunta: pergunta uma vez só.
+            ask = not (form.get('uso_novo') or '').strip() and any(x['residuos'] for x in items)
             return {'tipo': 'modo-uso', 'titulo': 'Confira a adaptação de modo de uso.', 'fonte': source,
-                    'itens': [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
-                               'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or '',
-                               'residuos': _usage_issues(plan, row, row['novo'])}
-                              for row in pending[:30]]}
+                    'perguntar_uso': ask, 'forma_nova': _form_label(form.get('destino')), 'itens': items}
     if 'grafia aproximada' in message:
         rows = [r for r in AUTO.candidates(plan) if r.get('mencoes_revisar') and not r.get('aprovado') and not r.get('mencao_descartada')]
         if not rows:
@@ -2134,6 +2177,8 @@ def _apply_review(out, action, body):
                      'sugestao': row['novo'], 'motivo_registrado': 'Editor escolheu manter o áudio original.'}
                     for row in review['itens'] if row['id'] in keep
                 ])
+    elif action == 'modo-uso' and str(body.get('uso_novo') or '').strip():
+        set_new_usage(out, body['uso_novo'])
     elif action == 'modo-uso':
         texts = body.get('textos')
         reasons = body.get('justificativas') or {}

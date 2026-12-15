@@ -1,5 +1,11 @@
 # Notas de versão
 
+## 3.31.5
+- A troca de modo de uso não pega mais a forma de outro remédio. "Take the pill" logo depois de falar do Viagra (ou de receita, farmácia, outro medicamento) fica como está, e trechos antes da apresentação do produto só entram quando a forma é apresentada como dele ("this capsule", "one capsule"). O mesmo vale para a conferência final e para os marcadores "FORMA ANTIGA NA IMAGEM?".
+- Sem o modo de uso do produto novo na task, o app pergunta uma vez só ("Qual é o modo de uso do produto novo?") e readapta todas as frases com a dose certa. A resposta fica guardada para as próximas VSLs do mesmo produto.
+- Na revisão de modo de uso, os trechos com aviso vêm primeiro e os sem aviso podem ser confirmados de uma vez.
+- O painel do administrador ganhou o bloco Ciclo com a revisão: alterações e decisões por VSL, entregas sem parada e motivos de retorno. Precisa da migração nova do banco; antes dela, o app continua enviando os relatórios sem esses números.
+
 ## 3.31.4
 - Quando o vídeo inteiro não cabe na janela, o preparo automático encaixa o take no tempo disponível e preserva os intervalos vizinhos.
 - O XML avisa se a montagem perder todos os takes planejados. Na entrega de revisão, o app tenta recuperar as janelas que versões anteriores deixaram apenas como marcadores, usando os materiais já salvos.
