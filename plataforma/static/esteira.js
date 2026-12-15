@@ -495,7 +495,11 @@
     ${r.tipo === 'oferta' ? `<div class="rm-rev-choice">
      ${radio('o-' + x.id, 'aplicar', 'Usar texto adaptado', '')}
      ${radio('o-' + x.id, 'manter', 'Manter original', 'Preserva o áudio original deste trecho.')}
-    </div>` : '<label><input type="checkbox" data-review-confirm> Confirmo este trecho</label>'}
+    </div>` : `<div class="rm-rev-why" data-review-why ${x.residuos?.length ? '' : 'hidden'}>
+     <p class="small warn-text" data-review-issue>${x.residuos?.length ? 'O app achou: ' + esc(x.residuos.join(' ')) : ''}</p>
+     <label class="f">Está correto assim? Explique por quê e confirme sem reescrever (10 a 500 caracteres)<textarea data-review-reason rows="2" maxlength="500" placeholder="Ex.: uma goma por dia é a instrução do produto novo."></textarea></label>
+    </div>
+    <label><input type="checkbox" data-review-confirm> Confirmo este trecho</label>`}
    </div>`));
   if (r.tipo === 'falha-voz') return steps(r.tipo, '',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}">
@@ -813,7 +817,11 @@
      const rows = stepCards();
      const index = rows.findIndex(row => !row.querySelector('[data-review-confirm]')?.checked || !row.querySelector('[data-review-text]')?.value.trim());
      if (index >= 0) { goStep(index); throw Error('Confira o texto e confirme este trecho.'); }
-     body = {textos: Object.fromEntries(rows.map(row => [row.dataset.id, row.querySelector('[data-review-text]').value.trim()]))};
+     const why = row => row.querySelector('[data-review-reason]')?.value.trim() || '';
+     const short = rows.findIndex(row => why(row) && why(row).length < 10);
+     if (short >= 0) { goStep(short); throw Error('Escreva a justificativa com pelo menos 10 caracteres.'); }
+     body = {textos: Object.fromEntries(rows.map(row => [row.dataset.id, row.querySelector('[data-review-text]').value.trim()])),
+      justificativas: Object.fromEntries(rows.filter(why).map(row => [row.dataset.id, why(row)]))};
     }
     if (kind === 'pular-fala' || kind === 'pular-falhas') {
      const accepted = button?.closest('details')?.querySelector('[data-accept-original]')?.checked === true;
@@ -850,7 +858,7 @@
     draw(); schedule();
    } catch (e) {
     if (!item?.etapas) { const body = $('#rm-vsl-body'); if (body) body.innerHTML = `<div class="banner err" role="alert">${esc(e.message)}</div>`; }
-    else error(e.message);
+    else { error(e.message); if (kind === 'modo-uso') showUsageIssue(e.message); }
    } finally { if (button) button.disabled = false; }
   }
 
@@ -921,6 +929,7 @@
   container.addEventListener('input', event => {
    const n = event.target;
    if (n.matches('[data-voice]')) picks['v-' + n.dataset.voice] = n.value;
+   if (n.matches('[data-review-reason]')) picks['why-' + n.closest('.rm-rev').dataset.id] = n.value;
    if (n.matches('[data-review-text]')) {
     const row = n.closest('.rm-rev');
     picks['text-' + row.dataset.id] = n.value;
@@ -965,6 +974,22 @@
    } catch (failure) { error(failure.message); }
    finally { if (input?.isConnected) { input.disabled = false; input.value = ''; } }
   }
+  // "Trecho N de M: ..." do servidor: abre o trecho e mostra o campo de justificativa nele.
+  function showUsageIssue(message) {
+   const found = /^Trecho (\d+) de \d+: ([\s\S]*)$/.exec(message || '');
+   const card = found && stepCards()[Number(found[1]) - 1];
+   if (!card) return;
+   picks['issue-' + card.dataset.id] = found[2];
+   revealWhy(card, found[2]);
+   goStep(Number(found[1]) - 1);
+   card.querySelector('[data-review-reason]')?.focus();
+  }
+  function revealWhy(card, text) {
+   const box = card?.querySelector('[data-review-why]');
+   if (!box) return;
+   box.hidden = false;
+   box.querySelector('[data-review-issue]').textContent = text;
+  }
   function restorePicks(root) {
    for (const [k, v] of Object.entries(picks)) {
     if (/^[msao]-/.test(k)) { const r = root.querySelector(`input[name="${CSS.escape(k)}"][value="${CSS.escape(v)}"]`); if (r) r.checked = true; }
@@ -972,6 +997,11 @@
      const row = root.querySelector(`.rm-rev[data-id="${CSS.escape(k.slice(k.indexOf('-') + 1))}"]`);
      const input = row?.querySelector(k.startsWith('text-') ? '[data-review-text]' : '[data-review-confirm]');
      if (input) { if (input.type === 'checkbox') input.checked = v; else input.value = v; }
+    }
+    else if (k.startsWith('why-') || k.startsWith('issue-')) {
+     const row = root.querySelector(`.rm-rev[data-id="${CSS.escape(k.slice(k.indexOf('-') + 1))}"]`);
+     if (k.startsWith('issue-')) revealWhy(row, v);
+     else { const n = row?.querySelector('[data-review-reason]'); if (n) n.value = v; }
     }
     else if (k.startsWith('v-')) { const n = root.querySelector(`[data-voice="${CSS.escape(k.slice(2))}"]`); if (n) n.value = v; }
     else if (k.startsWith('vd-')) { const n = root.querySelector(`[data-voice-default="${CSS.escape(k.slice(3))}"]`); if (n) n.checked = v; }

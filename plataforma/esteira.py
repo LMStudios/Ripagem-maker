@@ -1397,6 +1397,21 @@ def _final_check(out):
     return {}
 
 
+def _usage_issues(plan, row, text):
+    """Mesmas checagens da confirmação no estúdio (resíduo e reescrita), para mostrar antes de confirmar."""
+    from . import formas, trocas as T
+    config = plan.get('forma') or {}
+    if not config.get('ativo'):
+        return []
+    issues = list(T.form_residue(row, text, config))
+    if not issues and not formas.kept(text, config):
+        issue = formas.rewrite_issue(row['original'], text, config, current=row.get('base_novo'),
+                                     offer_context=row.get('forma_oferta', False)) or formas.study_issue(text, config, row.get('forma_bloco'))
+        if issue:
+            issues.append(issue)
+    return issues
+
+
 _AUTO_RESUMED = set()
 
 
@@ -1698,9 +1713,11 @@ def review_for(out, message, *, plan=None):
     if 'modo de uso pendentes' in message.lower() or 'modo de uso requer' in message.lower():
         pending = [row for row in AUTO.candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')]
         if pending:
+            # O que a checagem já achou aparece no próprio trecho, antes de confirmar.
             return {'tipo': 'modo-uso', 'titulo': 'Confira a adaptação de modo de uso.', 'fonte': source,
                     'itens': [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
-                               'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or ''}
+                               'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or '',
+                               'residuos': _usage_issues(plan, row, row['novo'])}
                               for row in pending[:30]]}
     if 'grafia aproximada' in message:
         rows = [r for r in AUTO.candidates(plan) if r.get('mencoes_revisar') and not r.get('aprovado') and not r.get('mencao_descartada')]
@@ -1868,12 +1885,30 @@ def _apply_review(out, action, body):
                 ])
     elif action == 'modo-uso':
         texts = body.get('textos')
+        reasons = body.get('justificativas') or {}
         if not isinstance(texts, dict) or not texts or not all(isinstance(text, str) and text.strip() for text in texts.values()):
             raise ValueError('Confira o texto de cada adaptação para continuar.')
+        if not isinstance(reasons, dict):
+            raise ValueError('Justificativa inválida.')
         review = review_for(out, 'modo de uso pendentes')
         if not review or texts.keys() - {row['id'] for row in review['itens']}:
             raise ValueError('A revisão de modo de uso mudou. Atualize a VSL.')
-        T.save(out, [{'id': rid, 'novo': text, 'forma_confirmada': True} for rid, text in texts.items()])
+        # Confere trecho a trecho antes de gravar: o erro diz qual trecho e o que fazer (reescrever ou justificar).
+        order = [row['id'] for row in review['itens']]
+        plan = T.load(out)
+        rows = {row['id']: row for row in plan['itens']}
+        updates = []
+        for rid in sorted(texts, key=order.index):
+            text, reason = texts[rid].strip(), str(reasons.get(rid) or '').strip()
+            where = f'Trecho {order.index(rid) + 1} de {len(order)}: '
+            if reason and not 10 <= len(reason) <= 500:
+                raise ValueError(where + 'escreva a justificativa em 10 a 500 caracteres.')
+            issues = [] if reason else _usage_issues(plan, rows[rid], text)
+            if issues:
+                raise ValueError(where + 'ainda há sinais do modo de uso antigo. ' + ' '.join(issues)
+                                 + ' Reescreva a frase ou, se estiver correta, justifique abaixo para confirmar.')
+            updates.append({'id': rid, 'novo': text, 'forma_confirmada': True} | ({'forma_justificativa': reason} if reason else {}))
+        T.save(out, updates)
     elif action == 'vozes':
         voices = body.get('vozes')
         if not isinstance(voices, dict) or not voices or any(

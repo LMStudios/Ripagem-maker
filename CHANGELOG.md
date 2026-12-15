@@ -1,5 +1,9 @@
 # Notas de versão
 
+## 3.31.1
+- Na revisão de modo de uso da tela da VSL, cada trecho já mostra o que o app achou (por exemplo, uma dose diferente da instrução confirmada) antes de você confirmar.
+- Se a frase estiver correta, explique por quê no campo do próprio trecho e confirme sem reescrever. O aviso diz qual trecho precisa de ajuste e abre esse trecho.
+
 ## 3.31.0
 - O app confere sozinho o que mais volta da revisão. "Suprimento de 90 dias" conta como kit de 3. Preços são falados por extenso. A voz nova sai no mesmo volume da fala original. As grafias do produto que você já aprovou passam a ser reconhecidas nas próximas VSLs, também nas legendas e na conferência final.
 - Cada fala gerada é ouvida pelo app. Se o número, a moeda ou o nome do produto não bater com o texto, ela é gerada de novo uma vez. Só a que continuar diferente aparece para você ouvir, com a opção Gerar de novo.

@@ -40,3 +40,8 @@ for (const t of ['Margem dos takes', 'Transcrição local com a placa de vídeo'
   assert.strictEqual(tab(t), 'avancado', t);
 assert.ok(abas.includes("return 'essencial'"), 'aba antiga lembrada cai em Essencial');
 console.log('tela limpa ok');
+
+// Modo de uso na tela da VSL: o sinal aparece no trecho e há campo para justificar.
+assert.ok(esteira.includes('data-review-reason') && esteira.includes('justificativas:'), 'modo de uso sem campo de justificativa');
+assert.ok(/function showUsageIssue/.test(esteira) && /Trecho \(\\d\+\) de/.test(esteira), 'erro do servidor não abre o trecho certo');
+console.log('modo de uso justificável ok');

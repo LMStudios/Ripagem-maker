@@ -148,3 +148,39 @@ class GeminiResidueTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VslScreenUsageReviewTests(unittest.TestCase):
+    """Tela da VSL: o sinal aparece no trecho antes de confirmar e a justificativa libera a confirmação."""
+    setUpClass = classmethod(base.FlowTests.setUpClass.__func__)
+    tearDownClass = classmethod(base.FlowTests.tearDownClass.__func__)
+    setUp = base.FlowTests.setUp
+    tearDown = base.FlowTests.tearDown
+
+    def pending(self):
+        plan = T.load(self.out)
+        plan['forma'] = cfg('capsule', 'gummy', uso_novo='Chew two gummies a day.')
+        text = 'You take one gummy each morning for 6 months and you never have to come back to this page again.'
+        row = plan['itens'][0]
+        row.update(original=text.replace('gummy', 'capsule'), novo=text, base_novo=text, aprovado=False,
+                   forma_detectada=True, forma_pendente=True, forma_confirmada=False)
+        T.write(T.plan_path(self.out), plan)
+        return row['id'], text
+
+    def test_issue_is_shown_upfront_and_justification_confirms(self):
+        from plataforma import automatico as A, esteira as E
+        rid, text = self.pending()
+        review = E.review_for(self.out, 'modo de uso pendentes')
+        self.assertEqual(review['tipo'], 'modo-uso')
+        self.assertTrue(any('one gummy' in issue for issue in review['itens'][0]['residuos']))
+        with patch.object(A, 'submit'):
+            with self.assertRaisesRegex(ValueError, r'^Trecho 1 de 1: .*one gummy.*justifique'):
+                E.apply_review(self.out, 'modo-uso', {'textos': {rid: text}})
+            with self.assertRaisesRegex(ValueError, '^Trecho 1 de 1: .*10 a 500'):
+                E.apply_review(self.out, 'modo-uso', {'textos': {rid: text}, 'justificativas': {rid: 'ok'}})
+            E.apply_review(self.out, 'modo-uso', {'textos': {rid: text},
+                                                  'justificativas': {rid: 'A dose de uma goma por dia é a do produto novo.'}})
+        row = next(r for r in T.load(self.out)['itens'] if r['id'] == rid)
+        self.assertTrue(row['forma_confirmada'])
+        self.assertEqual(row['forma_residuos'], [])
+        self.assertIsNone(E.review_for(self.out, 'modo de uso pendentes'))
