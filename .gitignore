@@ -1,6 +1,7 @@
 # Por padrão, mantenha dados de trabalho e artefatos locais fora do Git.
 /*
 !/.gitignore
+!/.github
 !/README.md
 !/VERSION
 !/app.py
