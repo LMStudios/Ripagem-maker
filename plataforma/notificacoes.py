@@ -148,7 +148,12 @@ def finished(title, status, seconds, result=None, minimum=MIN_SECONDS):
         pass
 
 
+QUIET_KINDS = {'acelerador_ocr'}  # teste da placa de vídeo feito sozinho em segundo plano: o editor não pediu, não avisa
+
+
 def queued_job(job):
+    if job.kind in QUIET_KINDS:
+        return
     finished(PRIVATE_TITLES.get(job.kind, job.title), job.status,
              max(0, job.finished - job.created), job.result,
              minimum=0 if job.kind == 'ripagem_automatica' else MIN_SECONDS)

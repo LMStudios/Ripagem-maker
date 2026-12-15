@@ -1,6 +1,6 @@
 """Leitura de texto com a placa de vídeo (CoreML no Mac, DirectML no Windows), só depois de verificada.
 
-A opção começa desligada. Ao ativar, o app lê os mesmos quadros de teste com a CPU e com a GPU:
+A opção começa desligada (no Windows, o app faz o teste sozinho uma vez). Ao ativar, o app lê os mesmos quadros de teste com a CPU e com a GPU:
 só liga se a GPU estiver de fato em uso, os textos e as caixas forem iguais e a leitura ficar mais
 rápida. Qualquer falha mantém a CPU. Sem a GPU disponível, o RapidOCR também volta para a CPU.
 """
@@ -81,6 +81,21 @@ def verdict(result):
     if not result.get('acelerado_s') or result['acelerado_s'] > FASTER * result.get('cpu_s', 0):
         return 'A placa de vídeo não ficou mais rápida que a CPU neste computador.'
     return ''
+
+
+def auto_check_once():
+    """Windows: testa a placa de vídeo sozinho, uma vez, em segundo plano. Só liga se a leitura sair igual e mais rápida;
+    o resultado fica guardado (ligado ou o motivo de não ligar) e o editor pode mudar em Ajustes."""
+    if kind() != 'dml' or KEY in S.read():
+        return None
+    def run(job):
+        job.step = 'Testando a leitura da imagem com a placa de vídeo'
+        try:
+            return enable(True)
+        except ValueError as error:
+            _save({'ativo': False, 'tipo': kind(), 'verificacao': {'motivo': str(error)[:300], 'verificado_em': time.strftime('%Y-%m-%d %H:%M')}})
+            return status()
+    return M.submit('acelerador_ocr', 'Testando a placa de vídeo', run, 'componentes', dedupe_key='acelerador_ocr')
 
 
 def enable(on):

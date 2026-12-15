@@ -234,16 +234,58 @@ class FlowTests(unittest.TestCase):
         did = E.add('VSL 7 da Ana\nSquad: Alfa')['id']
         state = E.act(did, 'abrir')
         self.assertEqual(state['acao']['tipo'], 'dados')
-        self.assertEqual([c['campo'] for c in state['acao']['campos']], ['produto_novo'])
-        state = E.act(did, 'dados', {'valores': {'produto_novo': 'Nova'}})
+        self.assertEqual([c['campo'] for c in state['acao']['campos']], ['produto_novo', 'troca_uso'])
+        state = E.act(did, 'dados', {'valores': {'produto_novo': 'Nova', 'troca_uso': 'nao'}})
         self.assertEqual(state['acao']['tipo'], 'video')
         self.assertFalse(self.started)
+
+    def test_usage_change_is_asked_before_starting(self):
+        """Sem a resposta, o projeto terminaria sem adaptar o modo de uso (relato do Thomas, VSL de origami)."""
+        video = self.root / 'v.mp4'
+        make_video(video)
+        E.preferences({'autoriza_consumo': True})
+        did = E.add(f'Produto novo: Nova\nArquivo: {video}')['id']
+        state = E.act(did, 'abrir')
+        self.assertEqual((state['status'], state['acao']['tipo']), ('pendencia', 'dados'))
+        self.assertEqual(state['mensagem'], E.USAGE_QUESTION)
+        question = state['acao']['campos'][0]
+        self.assertEqual((question['campo'], question['tipo']), ('troca_uso', 'modo_uso'))
+        self.assertIn({'valor': 'capsule', 'rotulo': 'Cápsulas'}, question['formas'])
+        self.assertFalse(self.started, 'nada começa sem a resposta')
+        with self.assertRaisesRegex(ValueError, 'forma original'):
+            E.act(did, 'dados', {'valores': {'troca_uso': 'sim', 'forma_origem': 'dropper'}})
+        state = E.act(did, 'dados', {'valores': {'troca_uso': 'sim', 'forma_origem': 'dropper', 'forma_destino': 'capsule',
+                                                 'uso_novo': 'Tome 2 cápsulas por dia'}})
+        self.wait_prepare(did)
+        form = self.started[0][3]['automatico']['forma']
+        self.assertEqual((form['ativo'], form['origem'], form['destino'], form['uso_novo']), (True, 'dropper', 'capsule', 'Tome 2 cápsulas por dia'))
+        self.assertEqual(E.load()[did]['modo_uso'], 'Conta-gotas → Cápsulas')
+
+    def test_answer_no_starts_without_usage_change(self):
+        video = self.root / 'v.mp4'
+        make_video(video)
+        E.preferences({'autoriza_consumo': True})
+        did = E.add(f'Produto novo: Nova\nArquivo: {video}')['id']
+        E.act(did, 'abrir')
+        E.act(did, 'dados', {'valores': {'troca_uso': 'nao'}})
+        self.wait_prepare(did)
+        self.assertEqual(self.started[0][3]['automatico']['forma'], {'ativo': False})
+
+    def test_usage_question_skipped_when_the_task_already_answers(self):
+        for text, asked in (('Modo de uso: cápsulas para gotas', False), ('Modo de uso: mesmo modo de uso', False),
+                            ('Modo de uso: sem troca', False), ('Modo de uso: tomar 2 por dia', True), ('', True)):
+            with self.subTest(text=text):
+                demand = E.parse_task(f'Produto novo: Nova\n{text}')
+                self.assertEqual(E.usage_question_open(demand), asked)
+        self.assertFalse(E.usage_question_open({'tipo_trabalho': 'otimizacao'}), 'só preços não troca modo de uso')
+        self.assertFalse(E.usage_question_open({'tipo_trabalho': 'ml', 'produto_novo': 'Nova'}))
+        self.assertFalse(E.usage_question_open({'produto_novo': 'Nova', 'troca_uso': 'nao'}))
 
     def test_monthly_limit_blocks_before_consuming(self):
         video = self.root / 'v.mp4'
         make_video(video, 3)
         E.preferences({'autoriza_consumo': True, 'limite_minutos_mes': 0.01})
-        did = E.add(f'Produto novo: Nova\nArquivo: {video}')['id']
+        did = E.add(f'Produto novo: Nova\nModo de uso: sem troca\nArquivo: {video}')['id']
         state = E.act(did, 'abrir')
         self.assertEqual(state['acao']['tipo'], 'ajustes')
         self.assertIn('Limite mensal', state['mensagem'])
@@ -276,6 +318,61 @@ class FlowTests(unittest.TestCase):
             board = E.board()['itens']
             self.assertEqual(board[0]['id'], did)
             self.assertFalse(any(c['id'] == 'projeto:' + out.name for c in board), 'projeto da demanda não aparece duplicado')
+
+    def test_squad_prevision_is_asked_after_transcription(self):
+        """A previsão vai ao Squad depois da transcrição (menções já contadas); a task fica 'A iniciar' até lá."""
+        E.preferences({'autoriza_consumo': True})
+        video = self.root / 'v.mp4'
+        make_video(video)
+        did = E.add(f'Produto novo: Nova\nModo de uso: cápsulas para gotas\nArquivo: {video}', 'squad', 'squad-11111111-2222-3333-4444-555555555555')['id']
+        E.update(did, tipo_trabalho='ripagem')
+        E.act(did, 'abrir')
+        self.wait_prepare(did)
+        self.assertNotIn('squad_previsao', E.view(did), 'antes da transcrição não pede a previsão')
+        projects = self.root / 'Fatiador'
+        out = projects / 'Velho_para_Nova'
+        out.mkdir(parents=True)
+        (out / 'transcricao_bruta.json').write_text('{}')
+        with patch.object(STORAGE, 'roots', return_value=[projects.resolve()]):
+            E.transcription_done(did, out.name)
+            state = E.view(did)
+            self.assertEqual(state['squad_previsao'], {'task_id': '11111111-2222-3333-4444-555555555555', 'troca_uso': 'sim'})
+            E.act(did, 'previsao-enviada')
+            self.assertNotIn('squad_previsao', E.view(did))
+            self.assertTrue(E.load()[did]['previsao_enviada'])
+        self.assertNotIn('squad_previsao', E.view(E.add(TASK)['id']), 'demanda que não é do Squad não pede previsão')
+        self.assertEqual(E.usage_answer({'modo_uso': 'sem troca'}), 'nao')
+        self.assertEqual(E.usage_answer({'troca_uso': 'nao', 'modo_uso': 'Sem troca de modo de uso'}), 'nao')
+        self.assertEqual(E.usage_answer({'modo_uso': 'tomar 2 por dia'}), '', 'sem resposta, o editor marca na previsão')
+
+    def test_same_vsl_asks_before_reusing_the_previous_transcription(self):
+        from plataforma import projetos as P
+        E.preferences({'autoriza_consumo': True})
+        video = self.root / 'v.mp4'
+        make_video(video)
+        projects = self.root / 'Fatiador'
+        old = projects / 'Velho_para_Antigo'
+        old.mkdir(parents=True)
+        (old / 'transcricao_bruta.json').write_text('{"utterances": []}')
+        P.create_meta(old, 'Velho', 'Antigo')
+        P.record_source(old, video, E.preferences()['idioma'])
+        with patch.object(STORAGE, 'roots', return_value=[projects.resolve()]):
+            did = E.add(f'Produto novo: Nova\nModo de uso: sem troca\nArquivo: {video}')['id']
+            state = E.act(did, 'abrir')
+            self.assertEqual((state['status'], state['acao']['tipo'], state['secundaria']['tipo']), ('pendencia', 'reaproveitar', 'transcrever-de-novo'))
+            self.assertIn('já foi transcrita', state['mensagem'])
+            self.assertFalse(self.started, 'nada começa antes da resposta')
+            E.act(did, 'reaproveitar')
+            self.wait_prepare(did)
+            self.assertEqual(Path(self.started[0][3]['reaproveitar']).resolve(), old.resolve())
+            self.assertEqual(E.usage(), 0, 'transcrição reaproveitada não conta minutos')
+            # Outra demanda da mesma VSL: o editor prefere transcrever de novo.
+            other = E.add(f'Produto novo: Outra\nModo de uso: sem troca\nArquivo: {video}')['id']
+            E.act(other, 'abrir')
+            E.act(other, 'transcrever-de-novo')
+            self.wait_prepare(other)
+            self.assertNotIn('reaproveitar', self.started[1][3])
+            self.assertGreater(E.usage(), 0)
 
     def test_shared_folder_source(self):
         inbox = self.root / 'inbox'
@@ -342,7 +439,7 @@ class FlowTests(unittest.TestCase):
             state = self.wait_prepare(did)
             self.assertEqual(state['acao']['tipo'], 'dados')
             self.assertFalse(self.started, 'sem o produto novo não transcreve')
-            state = E.act(did, 'dados', {'valores': {'produto_novo': 'Golden Brain'}})
+            state = E.act(did, 'dados', {'valores': {'produto_novo': 'Golden Brain', 'troca_uso': 'nao'}})
             state = self.wait_prepare(did)
             self.assertEqual(state['status'], 'transcrevendo')
             self.assertEqual(self.started[0][3]['novo'], 'Golden Brain')
@@ -378,11 +475,11 @@ class FlowTests(unittest.TestCase):
         make_video(video)
         inbox = self.root / 'inbox'
         inbox.mkdir()
-        (inbox / 'antiga.txt').write_text(f'VSL antiga\nProduto novo: Velha\nArquivo: {video}', encoding='utf-8')
+        (inbox / 'antiga.txt').write_text(f'VSL antiga\nProduto novo: Velha\nModo de uso: mesmo\nArquivo: {video}', encoding='utf-8')
         E.preferences({'pasta_demandas': str(inbox), 'autoriza_consumo': True})
         E.sync_sources(force=True)
         self.assertEqual(E.auto_candidates(), [], 'o que já estava na pasta não começa sozinho')
-        (inbox / 'nova.txt').write_text(f'VSL nova\nProduto novo: Nova\nArquivo: {video}', encoding='utf-8')
+        (inbox / 'nova.txt').write_text(f'VSL nova\nProduto novo: Nova\nModo de uso: mesmo\nArquivo: {video}', encoding='utf-8')
         E.sync_sources(force=True)
         waiting = E.auto_candidates()
         self.assertEqual([E.load()[d]['titulo'] for d in waiting], ['VSL nova'])

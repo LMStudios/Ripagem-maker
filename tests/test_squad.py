@@ -98,8 +98,10 @@ class Base(unittest.TestCase):
         self.storage = tempfile.TemporaryDirectory()
         self.addCleanup(self.storage.cleanup)
         base = Path(self.storage.name).resolve()
+        from plataforma import esteira
         self.patches += [patch.object(SQ.STORAGE, 'current', lambda kind: base / kind),
-                         patch.object(SQ.STORAGE, 'roots', lambda kind: [base / kind])]
+                         patch.object(SQ.STORAGE, 'roots', lambda kind: [base / kind]),
+                         patch.object(esteira, 'ROOT', base / 'esteira')]
         for p in self.patches:
             p.start()
         self.addCleanup(lambda: [p.stop() for p in self.patches])
@@ -191,7 +193,10 @@ class SquadTests(Base):
         with self.assertRaises(SQ.SquadError) as past:
             SQ.perform(t['id'], 'iniciar', data | {'expectedDelivery': '2020-01-01T10:00'}, 'a_iniciar')
         self.assertIn('futuro', str(past.exception))
+        from plataforma import esteira
+        esteira.save({'squad-' + t['id']: {'id': 'squad-' + t['id'], 'tipo_trabalho': 'ripagem'}})
         self.assertEqual(SQ.perform(t['id'], 'iniciar', data, 'a_iniciar')['status'], 'em_edicao')
+        self.assertTrue(esteira.load()['squad-' + t['id']].get('previsao_enviada'), 'a tela da VSL para de pedir a previsão')
         sent = self.remote.patches[-1]
         self.assertEqual(sent['status'], 'em_edicao')
         self.assertEqual(sent['prevision']['mentionsCount'], 3)

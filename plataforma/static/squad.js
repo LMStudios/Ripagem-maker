@@ -60,12 +60,16 @@
 
   /* ------------------------------------------------------------------ cartões */
   const fatiador = query => '/fatiador?' + new URLSearchParams(query);
+  // Ripagem e otimização começam pela tela da VSL (mesmo caminho da tela inicial); a previsão vem depois da transcrição.
+  const STARTS_IN_VSL = ['ripagem', 'otimizacao'];
   const entryFor = type => type === 'otimizacao' ? 'otimizacao' : 'novo';
   function materialHTML(t) {
     const m = t.material || {}, job = downloads[t.id], project = m.projeto;
     const external = `<a class="btn sm ghost" href="${fatiador({ squad: t.id, vsl: 'externa', inicio: entryFor(t.task_type) })}">Usar VSL baixada por fora</a>`;
     if (job) return `<div class="sq-mat" data-job="${job}"><div class="small mute" data-step>Preparando download…</div><div class="bar ind"><i></i></div><button class="btn sm ghost" data-cancel="${job}">Cancelar</button></div>`;
-    if (t.status === 'a_iniciar') return `<div class="sq-mat sq-mat-quiet"><p class="small mute">Ao iniciar a edição, o projeto nasce com os dados desta task${m.link ? ' e o app pergunta se pode baixar a VSL' : ''}.</p></div>`;
+    if (t.status === 'a_iniciar') return `<div class="sq-mat sq-mat-quiet"><p class="small mute">${STARTS_IN_VSL.includes(t.task_type)
+      ? 'Ao iniciar a edição, o app abre a tela da VSL, baixa e transcreve. A previsão para o Squad é pedida quando a transcrição termina, já com as menções contadas.'
+      : `Ao iniciar a edição, o projeto nasce com os dados desta task${m.link ? ' e o app pergunta se pode baixar a VSL' : ''}.`}</p></div>`;
     if (project) {
       // Link da VSL corrigido no Squad depois do download: o projeto foi feito com a versão anterior.
       const stale = project.pronto && m.baixado && m.desatualizado
@@ -195,6 +199,10 @@
         catch (error) { toast(error.message, true); b.disabled = false; }
       } else if (b.dataset.cancel) {
         await post(`/api/ml/job/${b.dataset.cancel}/cancelar`).catch(() => { });
+      } else if (b.dataset.action === 'iniciar' && task && STARTS_IN_VSL.includes(task.task_type)) {
+        b.disabled = true;
+        try { const r = await post('/api/esteira/squad', {id: task.id}); location.hash = '#/vsl?id=' + encodeURIComponent(r.id); }
+        catch (error) { toast(error.message, true); b.disabled = false; }
       } else if (b.dataset.action && task) {
         openAction(task, b.dataset.action, refresh);
       }
@@ -289,6 +297,21 @@
   }
   routes['/squad'] = page;
 
+  // Tela da VSL (esteira.js): previsão da task depois da transcrição.
+  window.RMSquad = {
+    async task(id) {
+      const found = (data?.tasks || []).find(t => t.id === id);
+      if (found) return found;
+      return (await load()).tasks.find(t => t.id === id) || null;
+    },
+    async previsao(id, defaults, onDone) {
+      const task = await this.task(id);
+      if (!task) throw Error('Task não encontrada no Squad. Confira se ela ainda está com você.');
+      if (task.status !== 'a_iniciar') { onDone?.({status: task.status}); return; }
+      openAction(task, 'iniciar', () => {}, {defaults, noDownload: true, onDone});
+    }
+  };
+
   // Painel: as demandas do dia aparecem primeiro.
   const home = routes['/'];
   routes['/'] = async (...args) => {
@@ -371,7 +394,12 @@
         <div class="row"><label class="f">Quantidade de menções *<input type="number" name="mentionsCount" min="0" step="1" placeholder="0"><small class="sq-count" data-count role="status"></small></label>
         <label class="f">Entrega para revisão * <small class="mute">(horário de Brasília)</small><input type="datetime-local" name="expectedDelivery"></label></div>
         <label class="f">Obs<textarea name="obs" rows="2" placeholder="Ex: faltou material do cliente, vou precisar de mais tempo na parte X..."></textarea></label>`,
-      bind: form => { form.querySelectorAll('[name=needsMaterial]').forEach(r => r.onchange = () => { form.querySelector('[data-note]').hidden = radio(form, 'needsMaterial') !== 'sim'; }); countMentions(t, form); },
+      bind: (form, defaults = {}) => {
+        form.querySelectorAll('[name=needsMaterial]').forEach(r => r.onchange = () => { form.querySelector('[data-note]').hidden = radio(form, 'needsMaterial') !== 'sim'; });
+        // Já respondido antes de começar a VSL: vem marcado, o editor confere.
+        if (['sim', 'nao'].includes(defaults.usageChange)) form.querySelector(`[name=usageChange][value=${defaults.usageChange}]`).checked = true;
+        countMentions(t, form);
+      },
       read: form => {
         if (!radio(form, 'potChange') || !radio(form, 'needsMaterial') || !radio(form, 'usageChange')) throw Error('Responda: Troca de potes, Precisa gerar material, Troca de modo de uso');
         if (form.mentionsCount.value.trim() === '') throw Error('Informe a quantidade de menções (pode ser 0)');
@@ -508,7 +536,7 @@
     }
   }
 
-  function openAction(task, action, refresh) {
+  function openAction(task, action, refresh, opts = {}) {
     const spec = FORMS[action](task);
     const dlg = document.createElement('dialog'); dlg.className = 'sq-dialog';
     dlg.innerHTML = `<form method="dialog" novalidate><div class="row"><div><h2>${esc(spec.title)}</h2><p class="small mute">${esc(task.name)}</p></div><span class="sp"></span><button type="button" class="btn sm ghost" data-close aria-label="Fechar">✕</button></div>
@@ -521,7 +549,7 @@
     const close = () => { dlg.close(); dlg.remove(); };
     dlg.querySelector('[data-close]').onclick = close;
     dlg.addEventListener('cancel', e => { e.preventDefault(); close(); });
-    spec.bind?.(form);
+    spec.bind?.(form, opts.defaults || {});
     const fail = text => { msg.textContent = text; msg.hidden = false; };
     back.onclick = () => { payload = null; step2.hidden = true; step1.hidden = false; back.hidden = true; submit.textContent = spec.submit; msg.hidden = true; };
     form.onsubmit = async e => {
@@ -534,7 +562,8 @@
       try {
         const r = await post(`/api/squad/task/${task.id}/acao`, { acao: action, status: task.status, dados: payload });
         close(); toast(`${ACTIONS[action]}: feito. Task agora em ${r.status_nome || r.status}.`);
-        if (action === 'iniciar') askDownload(task, refresh);
+        if (action === 'iniciar' && !opts.noDownload) askDownload(task, refresh);
+        opts.onDone?.(r);
         refresh(true);
       } catch (error) {
         submit.disabled = false; fail(error.message);

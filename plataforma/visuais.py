@@ -760,9 +760,11 @@ def prepare(job,out):
             target=directory/f'{i+1:03d}_{"APOIO" if segment["kit"] is None else "KIT_"+str(segment["kit"])}_V2.mp4'
             temporary=target.with_suffix('.partial.mp4');cmd=[M.FFMPEG,'-y','-v','error']
             if asset['kind']=='imagem':cmd+=['-loop','1','-framerate',str(fps)]
-            cmd+=['-i',str(file),'-an','-vf',f'fps={fps:.8f},scale={original["width"]}:{original["height"]}:force_original_aspect_ratio=increase,crop={original["width"]}:{original["height"]},setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={frames},setpts=N/({fps:.8f}*TB)','-r',str(fps),'-fps_mode','cfr','-frames:v',str(frames),'-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',str(temporary)]
+            cmd+=['-i',str(file),'-an','-vf',f'fps={fps:.8f},scale={original["width"]}:{original["height"]}:force_original_aspect_ratio=increase,crop={original["width"]}:{original["height"]},setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={frames},setpts=N/({fps:.8f}*TB)','-r',str(fps),'-fps_mode','cfr','-frames:v',str(frames)]
+            tail=['-pix_fmt','yuv420p','-movflags','+faststart',str(temporary)]
             try:
-                M.run_proc(job,cmd);check=probe(temporary)
+                # Placa NVIDIA quando disponível (NVENC); senão, a CPU como antes.
+                M.encode(job,lambda codec,cmd=cmd,tail=tail:cmd+codec+tail);check=probe(temporary)
                 if abs(check['duration']-frames/fps)>max(.002,.1/fps):raise ValueError('O material não cobriu o intervalo inteiro. Confira: '+asset['name'])
                 temporary.replace(target)
             finally:
