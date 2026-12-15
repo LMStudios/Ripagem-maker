@@ -1,6 +1,7 @@
 # Por padrão, mantenha dados de trabalho e artefatos locais fora do Git.
 /*
 !/.gitignore
+!/.github
 !/README.md
 !/VERSION
 !/app.py
@@ -51,6 +52,10 @@
 /tests/visual/*
 !/tests/visual/*.py
 !/tests/visual/*.cjs
+!/tests/casos_reais
+/tests/casos_reais/*
+!/tests/casos_reais/*.md
+!/tests/casos_reais/*.json
 
 .env
 .env.*

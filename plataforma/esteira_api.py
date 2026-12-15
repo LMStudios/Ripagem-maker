@@ -70,6 +70,9 @@ def handle(handler, method, path):
             _send(handler, 200, E.start_squad(body.get('id'), _fresh_profile(handler)))
         elif method == 'GET' and path == '/api/esteira/item':
             _send(handler, 200, E.detail(query.get('id', [''])[0]))
+        elif method == 'GET' and path == '/api/esteira/relato':
+            from . import relato
+            _send(handler, 200, relato.build(query.get('id', [''])[0]))
         elif method == 'GET' and path == '/api/esteira/ajustes':
             _send(handler, 200, E.preferences() | {'consumo_mes': E.usage()})
         elif method == 'POST' and path == '/api/esteira/ajustes':

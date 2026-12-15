@@ -252,3 +252,5 @@ html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--ac
 .rm-rev-compare-t{display:block;font-size:12px;font-weight:600;color:var(--mute);margin-bottom:2px}
 .rm-rev-compare .rm-rev-samples{border-top:0;padding-top:6px}
 .rm-rev-compare .rm-rev-sample{color:var(--ink);font-weight:600}
+.rm-vsl-report{margin-top:12px}
+.rm-vsl-report textarea{width:100%;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical}

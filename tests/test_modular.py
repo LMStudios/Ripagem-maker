@@ -57,7 +57,8 @@ class Isolated(unittest.TestCase):
         plan = {'produto': 'Old', 'produto_novo': 'NovaPure', 'itens': [], 'entrega': {'xml_absoluto': str(out / 'trocas/x.xml'), 'xml': 'trocas/x.xml'},
                 'previa': {'arquivo': 'trocas/previa_atual/previa.mp4'}}
         T.write(out / 'trocas/plano.json', plan)
-        url = 'file://' + str((out / 'trocas/encaixados/001_PRONTO.wav').resolve()).replace(' ', '%20')
+        from plataforma import xmeml  # como o Premiere grava: file:///Users/... no Mac, file://localhost/C:/... no Windows
+        url = xmeml.path_url(out / 'trocas/encaixados/001_PRONTO.wav')
         (out / 'trocas/x.xml').write_text(f'<xmeml><pathurl>{url}</pathurl></xmeml>')
         return out
 
@@ -88,8 +89,9 @@ class NamingAndSecurityTests(unittest.TestCase):
 
     def test_xml_paths_on_windows_and_mac(self):
         text = '<pathurl>file:///C:/Users/Ana/Fatiador/P1/_fonte.mp4</pathurl><pathurl>file://localhost/C:/Users/Ana/a%20b.wav</pathurl><pathurl>file://servidor/v/x.mp4</pathurl>'
-        self.assertEqual(P.pathurls(text, True), {'C:\\Users\\Ana\\Fatiador\\P1\\_fonte.mp4', 'C:\\Users\\Ana\\a b.wav', '\\\\servidor\\v\\x.mp4'})
-        self.assertEqual(P.pathurls('<pathurl>file:///Users/a/EDI%C3%87%C3%83O/x.wav</pathurl>'), {'/Users/a/EDIÇÃO/x.wav'})
+        # P.key: no Windows a comparação ignora maiúsculas, como o próprio sistema.
+        self.assertEqual(P.pathurls(text, True), {P.key(p) for p in ('C:\\Users\\Ana\\Fatiador\\P1\\_fonte.mp4', 'C:\\Users\\Ana\\a b.wav', '\\\\servidor\\v\\x.mp4')})
+        self.assertEqual(P.pathurls('<pathurl>file:///Users/a/EDI%C3%87%C3%83O/x.wav</pathurl>'), {P.key('/Users/a/EDIÇÃO/x.wav')})
 
     def test_logs_hide_keys_and_emails(self):
         text = D.redact('xi-api-key: sk_abcdefghijklmnop1234 Authorization: Bearer eyJabcdefghijkl.mnopqrstuvwxyz assembly 0123456789abcdef0123456789abcdef pessoa@exemplo.com AIzaSyA12345678901234567890')
@@ -189,7 +191,7 @@ class MoveTests(Isolated):
         self.assertFalse(out.exists())
         plan = json.loads((final / 'trocas/plano.json').read_text())
         self.assertEqual(plan['entrega']['xml_absoluto'], str(final / 'trocas/x.xml'))
-        self.assertEqual(result['xmls_a_refazer'], ['trocas/x.xml'])
+        self.assertEqual(result['xmls_a_refazer'], [str(Path('trocas/x.xml'))])  # lista mostrada ao editor, no formato do sistema
         self.assertIn(str(dest.resolve()), [str(Path(p)) for p in S.read()['pastas_projetos']])
         self.assertEqual(P.find(out.name).resolve(), final.resolve())
         self.assertEqual(json.loads(P.JOURNAL.read_text())[-1]['etapa'], 'concluido')
@@ -289,7 +291,8 @@ class CleanupTests(Isolated):
     def test_project_referenced_by_another_xml_is_protected(self):
         old = self.project('Base_2025-01-01_000000')
         other = self.project('Usa_base_2026-01-01_000000')
-        (other / 'trocas/y.xml').write_text('<xmeml><pathurl>file://' + str((old / '_fonte.mp4').resolve()) + '</pathurl></xmeml>')
+        from plataforma import xmeml
+        (other / 'trocas/y.xml').write_text('<xmeml><pathurl>' + xmeml.path_url(old / '_fonte.mp4') + '</pathurl></xmeml>')
         past = time.time() - 400 * 86400
         for f in old.rglob('*'):
             os.utime(f, (past, past))

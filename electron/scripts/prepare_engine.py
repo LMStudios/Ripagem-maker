@@ -22,6 +22,11 @@ if args.freeze:
  for n in ('ffmpeg','ffprobe'):
   executable=shutil.which(n)
   if not executable:raise SystemExit('Instale '+n+' antes de congelar o motor.')
+  if n=='ffmpeg':
+   # O ffmpeg do Homebrew (9.x) veio sem a libass: o motor sairia sem legenda gravada na imagem.
+   listing=subprocess.run([executable,'-hide_banner','-filters'],capture_output=True,text=True).stdout
+   if not any(len(p:=line.split())>=3 and p[1]=='ass' for line in listing.splitlines()):
+    raise SystemExit('O ffmpeg em '+executable+' não tem o filtro de legendas (libass). Instale com: brew install ffmpeg-full (e coloque-o antes no PATH).')
   command+=['--add-binary',executable+':.']
  command+=[str(HERE/'scripts/engine_entry.py')];subprocess.run(command,check=True)
 if args.freeze:(HERE/'engine'/'runtime.json').write_text(json.dumps({'platform':sys.platform,'machine':platform.machine(),'python':platform.python_version()}))
