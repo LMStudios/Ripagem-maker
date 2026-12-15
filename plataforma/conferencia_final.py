@@ -130,8 +130,14 @@ def script_hits(out, words):
     clean = [{'w': str(w['w']), 's': float(w['s']), 'e': float(w['e'])} for w in words]
     sentences = M.build_sentences(clean, M.load_rules()) if clean else []
     original_currencies = {m.group(0).lower() for m in CFA._FOREIGN.finditer(_original_text(out))}
+    # Forma de outro remédio ("took Viagra… the pill") ou antes da apresentação não é a forma do produto.
+    from . import formas as F, formas_sinais as FS
+    texts = [x['texto'] for x in sentences]
+    timed = [[{'start': x['s'] * 1000, 'end': x['e'] * 1000}] for x in sentences]
+    product = FS.name_pattern([plan.get('produto_novo') or ''])
+    first = next((t[0]['start'] for t, x in zip(timed, texts) if product and product.search(x)), None)
     hits = []
-    for sentence in sentences:
+    for index, sentence in enumerate(sentences):
         text, start, end = sentence['texto'], round(sentence['s'], 2), round(sentence['e'], 2)
         def add(kind, term):
             hits.append({'tipo': kind, 'inicio_s': start, 'fim_s': end, 'termo': term, 'certeza': 'possivel', 'contexto': text})
@@ -148,7 +154,8 @@ def script_hits(out, words):
                 roles = P.analyze(text, learned=False)
             except Exception:
                 roles = []
-            if any(m['forma'] == old_form and m['papel'] == 'produto' for m in roles):
+            rival = old_form in F.FORM_PATTERNS and F.rival_reference(texts, timed, index, {'origem': old_form}, product, first)
+            if not rival and any(m['forma'] == old_form and m['papel'] == 'produto' for m in roles):
                 add('forma', text[:60])
     return hits
 

@@ -916,9 +916,22 @@ def old_form_scenes(out, plan, taken=()):
         return []
     new = F.FORMS.get(form.get('destino'), {}).get('pt', ('forma nova',))[0]
     old = F.FORMS[form['origem']]['pt'][0]
+    # Só onde a forma é a do produto: depois da apresentação e sem ser de outro remédio citado ("the pill" do Viagra).
+    from . import formas_sinais as FS, visuais as V
+    texts = [x['texto'] for x in script]
+    timed = [[{'start': x['inicio_ms'], 'end': x['fim_ms']}] for x in script]
+    product = FS.name_pattern([plan.get('produto') or '', *str(plan.get('produto_aliases') or '').split(',')])
+    try:
+        first = V.first_product_mention(out, plan=plan)
+    except (OSError, ValueError):
+        first = None
     spans = []
-    for sentence in script:
+    for index, sentence in enumerate(script):
         if not rx.search(sentence['texto']):
+            continue
+        if first is not None and sentence['fim_ms'] <= first:
+            continue
+        if F.rival_reference(texts, timed, index, form, product, first):
             continue
         a, b = sentence['inicio_ms'], sentence['fim_ms']
         if any(x <= a and b <= y for x, y in taken):

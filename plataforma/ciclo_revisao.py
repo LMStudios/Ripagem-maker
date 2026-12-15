@@ -114,7 +114,12 @@ def record_return(out, task):
                 'alteracoes': comments, 'em': _now()}
         data['retornos'].append(item)
         _save(out, data)
-        return item
+    try:
+        from . import relatorio_ripagem as R
+        R.refresh_quality(out)
+    except (OSError, ValueError, KeyError):
+        pass
+    return item
 
 
 def last_return(out):
@@ -149,3 +154,17 @@ def summary(folders, delivered=None):
     return {'vsls': projects, 'alteracoes_por_vsl': per(changes), 'decisoes_por_vsl': per(decisions),
             'sem_parada_pct': round(100 * clean / projects) if projects else 0,
             'motivos': [{'tipo': k, 'rotulo': LABELS.get(k, k), 'vezes': n} for k, n in reasons.most_common(5)]}
+
+
+QUALITY_KEYS = ('paradas', 'decisoes', 'retornos', 'alteracoes', *(key for key, _, _ in CATEGORIES), 'outro')
+
+
+def counts(out):
+    """Contagens do projeto para o painel da equipe (sem o texto das notas)."""
+    from collections import Counter
+    data = load(out)
+    reasons = Counter(c for item in data['retornos'] for c in (item.get('categorias') or ['outro']))
+    result = {'paradas': len(data['paradas']), 'decisoes': len(data['decisoes']), 'retornos': len(data['retornos']),
+              'alteracoes': sum(max(1, int(item.get('alteracoes') or 0)) for item in data['retornos'])}
+    result.update({key: reasons[key] for key in QUALITY_KEYS[4:] if reasons[key]})
+    return {key: min(int(value), 100000) for key, value in result.items()}

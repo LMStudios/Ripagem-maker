@@ -367,6 +367,19 @@
     ];
   }
 
+  // Ciclo com a revisão: só entregas que já mandam a coluna qualidade (3.31.2 ou mais nova).
+  const REASONS = [['produto_antigo', 'Produto antigo'], ['kit_oferta', 'Kits e preços'], ['audio', 'Áudio e voz'], ['imagem', 'Imagem e takes'],
+    ['legenda', 'Legenda'], ['modo_uso', 'Modo de uso'], ['speaker', 'Speaker'], ['outro', 'Outro']];
+  function quality(rows) {
+    const list = rows.filter((r) => delivered(r) && r.qualidade && typeof r.qualidade === 'object' && Object.keys(r.qualidade).length);
+    const n = list.length;
+    const sum = (key) => list.reduce((total, r) => total + (Number(r.qualidade[key]) || 0), 0);
+    const motivos = REASONS.map(([key, nome]) => ({chave: key, nome, vezes: sum(key)})).filter((m) => m.vezes).sort((a, b) => b.vezes - a.vezes);
+    return {projetos: n, alteracoesPorVsl: n ? sum('alteracoes') / n : null, decisoesPorVsl: n ? sum('decisoes') / n : null,
+      semParada: n ? list.filter((r) => !r.qualidade.paradas && !r.qualidade.decisoes).length / n : null,
+      comRetorno: n ? list.filter((r) => r.qualidade.retornos).length / n : null, motivos};
+  }
+
   function compute(reports, profiles, filters, now) {
     const rows = Array.isArray(reports) ? reports.filter((r) => r && typeof r === 'object') : [];
     const names = new Map((Array.isArray(profiles) ? profiles : []).map((p) => [p.id, p]));
@@ -398,6 +411,7 @@
       editores: editorTable(current, names),
       tempo: stepTimes(current),
       implementacoes: implementations(current),
+      qualidade: quality(current),
       limpas: cleanest(current, names),
       alertas: alertList,
       feedback: feedback(current),
@@ -750,6 +764,26 @@
     return section;
   }
 
+  function renderQuality(data, tip) {
+    const q = data.qualidade;
+    const section = card('Ciclo com a revisão', 'Paradas da esteira, decisões do editor e pedidos de alteração do Squad nas entregas do período', 'eqd-t-quality');
+    if (!q.projetos) { section.append(empty('Nenhuma entrega com estes dados ainda. Aparecem a partir da versão 3.31.2 do app.')); return section; }
+    section.append(table([['Entregas', true], ['Alterações da revisão por VSL', true], ['Decisões por VSL', true], ['Sem nenhuma parada', true], ['Voltaram da revisão', true]],
+      [[td(q.projetos, 'r'), td(decimal(q.alteracoesPorVsl), 'r' + (q.alteracoesPorVsl >= 2 ? ' eqd-bad' : '')), td(decimal(q.decisoesPorVsl), 'r'),
+        td(percent(q.semParada), 'r'), td(percent(q.comRetorno), 'r')]]));
+    if (q.motivos.length) {
+      const rank = el('div', 'eqd-rank eqd-rank-3 eqd-rank-small');
+      const max = Math.max(...q.motivos.map((m) => m.vezes), 1);
+      for (const item of q.motivos) {
+        const barNode = bar(item.vezes / max);
+        rank.append(el('div', '', item.nome), barNode, el('div', 'eqd-num', item.vezes));
+        tip(barNode, item.nome, item.vezes + ' pedido(s) de alteração com este motivo');
+      }
+      section.append(el('p', 'eqd-note', 'Motivos de retorno mais comuns:'), rank);
+    }
+    return section;
+  }
+
   function renderClean(data) {
     const section = card('Ripagens mais limpas', 'Entregues, medidas, sem retrabalho e sem pendências: boas referências para a equipe', 'eqd-t-clean');
     if (!data.limpas.length) { section.append(empty('Nenhuma ripagem limpa no período.')); return section; }
@@ -818,7 +852,7 @@
       root.append(renderKpis(data));
       const row = (...cards) => { const grid = el('div', 'eqd-grid eqd-two'); grid.append(...cards); return grid; };
       root.append(row(renderProducts(data, tip), renderWeeks(data, tip)), row(renderEditors(data), renderSteps(data, tip)),
-        renderBest(data), row(renderClean(data), renderAlerts(data)), renderFeedback(data, tip),
+        renderBest(data), renderQuality(data, tip), row(renderClean(data), renderAlerts(data)), renderFeedback(data, tip),
         el('p', 'eqd-foot', 'Dados: resumos de ripagem sincronizados pelo Ripagem Maker. A data do projeto é o início (ou o primeiro envio). Projetos ainda não sincronizados não aparecem.'));
       container.replaceChildren(root);
       if (focusKey) {

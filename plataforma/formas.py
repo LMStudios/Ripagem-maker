@@ -488,7 +488,9 @@ def adapt(text,config,state=None,*,brands=None,lang_hint=''):
     from . import papeis as P
     # Frases inteiras são substituídas por orientações confirmadas, sem herdar dose/rota antigas.
     parts=re.split(r'(?<!\b[Dd][Rr]\.)(?<!\b[Ss][Rr]\.)(?<!\b[A-Z]\.)(?<=[.!?])\s+',text);result=[];notes=[];flagged=[]
+    rivals=(state or {}).get('rivais') or ()
     for sentence in parts:
+        if ' '.join(sentence.split()) in rivals:result.append(sentence);notes.append(RIVAL_KEPT);continue
         if kept(sentence,config) and not P.criticizes(sentence,config['destino']):result.append(sentence);notes.append(KEPT);continue
         label=source_label(sentence,config)
         named=signals.brand_instruction(sentence,brands,DOSE)
@@ -700,6 +702,47 @@ def extend_product_phrase(row, sentence, swap):
     row.pop('file',None)
 
 
+# Remédios e concorrentes citados na história ("he took Viagra… then he took the pill"): a forma
+# que vem depois, sem o nome do produto, fala do concorrente e não do produto.
+RIVAL_NAMES=re.compile(r'\b(?:viagra|cialis|levitra|sildenafil|tadalafil|ozempic|wegovy|mounjaro|metformin|statins?|xanax|ambien|'
+    r'prescriptions?|prescri[cç](?:[aã]o|[oõ]es)|receitas?|pharmac\w*|farm[aá]c\w*|drugs?|medications?|medicamentos?|medicinas?|rem[eé]dios?|'
+    r'blue pills?|little blue|p[ií]lulas? azu(?:l|is)|pastillas? azul(?:es)?)\b',re.I)
+# A forma do próprio produto costuma vir apresentada: "this capsule", "one gummy", "a tiny capsule".
+OWN_FORM=re.compile(r'\b(?:this|these|our|my|one|a|an|single|esta|este|estas|estes|nossa|nosso|nossas|nossos|minha|meu|uma|um|una|un|esta|nuestra|nuestro)\s+(?:\w+\s+){0,2}$',re.I)
+DEFINITE=re.compile(r'\b(?:the|that|those|o|os|as|essa|esse|essas|esses|aquel[ea]s?|el|los|las|ese|esa|esos|esas)\s+(?:\w+\s+)?$',re.I)
+RIVAL_KEPT='Mantida: a forma citada aqui é de outro remédio ou concorrente, não do produto.'
+
+
+def rival_reference(texts,sentences,index,config,product=None,first_ms=None):
+    """A forma antiga desta frase fala de outro remédio (citado na frase ou logo antes) ou aparece antes da
+    apresentação do produto sem ser apresentada como dele. Nesses casos a frase não é do produto."""
+    from .papeis import HERO, _clauses
+    text=texts[index]
+    hits=list(pattern(config).finditer(text))
+    if not hits or (product is not None and product.search(text)):return False
+    if any(HERO.search(text[:m.start()]) for m in hits):return False
+    clauses=_clauses(text)
+    def clause(m):return next((text[a:b] for a,b in clauses if a<=m.start()<b),text)
+    if all(RIVAL_NAMES.search(clause(m)) for m in hits):return True
+    # Antes da apresentação, só a forma apresentada como do produto ("this/one capsule") é dele.
+    if first_ms is not None and sentences[index][-1]['end']<=first_ms and not any(OWN_FORM.search(text[:m.start()]) for m in hits):
+        return True
+    if all(DEFINITE.search(text[:m.start()]) for m in hits):
+        for j in (index-1,index-2):
+            if j<0 or sentences[index][0]['start']-sentences[j][-1]['end']>8000:break
+            if product is not None and product.search(texts[j]):break
+            if RIVAL_NAMES.search(texts[j]):return True
+    return False
+
+
+def first_product_ms(rows,texts,sentences,product):
+    """Início da primeira menção ao produto (troca de nome ou nome na transcrição); None se não houver."""
+    starts=[r['start'] for r in rows if r.get('origem') in ('produto','produto_e_preco')]
+    if product is not None:
+        starts+=[sentence[0]['start'] for text,sentence in zip(texts,sentences) if product.search(text)]
+    return min(starts) if starts else None
+
+
 def augment(phrases,raw,config,old_names,new_name):
     if not config.get('ativo'):return phrases
     from .mencoes import transcript_words
@@ -724,8 +767,10 @@ def augment(phrases,raw,config,old_names,new_name):
     lang=str(raw.get('language_code') or raw.get('language') or '').lower().split('-')[0].split('_')[0]
     named=[signals.brand_instruction(text,old_brands,DOSE) for text in texts]
     implicit=[implicit_usage(text,config) for text in texts]
-    plain=[i in blocks or relevant(t,config) or named[i]
-           or (patch_to_capsule(config) and BROKEN_TRANSCRIPT.search(t)) for i,t in enumerate(texts)]
+    first=first_product_ms(rows,texts,sentences,old_brands)
+    rival=[not named[i] and rival_reference(texts,sentences,i,config,old_brands,first) for i in range(len(texts))]
+    plain=[not rival[i] and (i in blocks or relevant(t,config) or named[i]
+           or (patch_to_capsule(config) and BROKEN_TRANSCRIPT.search(t))) for i,t in enumerate(texts)]
     # Carry offer context only to neighboring sentences with the same speaker.
     commerce=[bool(OFFER.search(t) and not UNRELATED_BOX.search(t)) for t in texts]
     # Only already detected rows can seed usage through a timeline overlap.
@@ -744,6 +789,7 @@ def augment(phrases,raw,config,old_names,new_name):
     packages=[packaging(text,config,offer_context=any(near(i,j) and commerce[j] for j in (i-1,i+1)))
               for i,text in enumerate(texts)]
     for i,text in enumerate(texts):
+        if rival[i]:usage[i]=False;continue
         if packages[i]!=text:usage[i]=True
         if UNRELATED_OBJECT.search(text) and not plain[i]:continue
         if not usage[i] and contextual_instruction(text,config) and any(near(i,j) and plain[j] for j in (i-1,i+1)):
@@ -785,7 +831,7 @@ def augment(phrases,raw,config,old_names,new_name):
         if index in blocks:rows[-1]['forma_bloco']=blocks[index]
         rows.sort(key=lambda r:r['start'])
     from .papeis import preferred_words
-    state={'palavras':preferred_words(texts)}
+    state={'palavras':preferred_words(texts),'rivais':{' '.join(texts[i].split()) for i in range(len(texts)) if rival[i]}}
     for row in rows:
         if row.get('forma_detectada') or relevant(row.get('novo') or row['text'],config):
             revised=row.get('novo') or row['text']
