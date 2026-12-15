@@ -1,5 +1,11 @@
 # Notas de versão
 
+## 3.30.6
+- Quando a transcrição escreve o nome do produto de outro jeito, os takes não param mais em "Não localizei a primeira menção". A primeira menção vem da primeira troca do produto aprovada ou da grafia mais parecida. Trocas só de preço não contam.
+- Chave de voz inválida ou sem créditos pausa a VSL com o aviso para atualizar a chave em Ajustes → Integrações, em vez de marcar cada fala como falha. Ao salvar a chave nova, as VSLs paradas por isso continuam sozinhas.
+- Na Previsão da task do Squad, a quantidade de menções vem preenchida com a contagem feita pelo app na transcrição da VSL. Sem transcrição, o botão Transcrever e contar pelo app prepara a VSL e preenche o campo quando termina. Confira antes de enviar.
+- A transcrição local roda com prioridade baixa: os outros programas passam na frente e o computador continua respondendo. Com uma placa NVIDIA, ela pode rodar na placa de vídeo (Ajustes → Transcrição local com a placa de vídeo). Se a placa falhar, a transcrição termina no processador.
+
 ## 3.30.5
 - Ouça a fala original e localize o arquivo isolado na pasta pela tela de falhas de voz.
 - Quando três ou mais falas falham, confirme o pulo em lote. O XML conserva o áudio original e marca cada pendência.

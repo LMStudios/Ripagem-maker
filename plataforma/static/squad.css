@@ -108,3 +108,5 @@ html body .chip.sq-st[data-st="em_revisao"]{background:rgba(245,158,11,.15);bord
 html body .chip.sq-st[data-st="revisado"]{background:rgba(139,92,246,.15);border:1px solid rgba(139,92,246,.4);color:rgb(139,92,246)}
 html body .chip.sq-st[data-st="em_ajustes"]{background:rgba(236,72,153,.15);border:1px solid rgba(236,72,153,.4);color:rgb(236,72,153)}
 html body .chip.sq-st{filter:brightness(1.25)}
+.sq-count{display:block;margin-top:4px;font-size:12.5px;color:var(--mute);font-weight:400}
+.sq-count .btn{margin-left:6px}

@@ -790,6 +790,43 @@ def project_of(task_id, index=None):
     return {'pasta': name, 'pronto': False} if name else None
 
 
+def prevision_hint(task_id):
+    """Quantidade de menções para a Previsão da task, contada pelo app na transcrição que ele já fez.
+
+    É a mesma contagem da tela da VSL (aceita grafias parecidas do nome). Sem transcrição ou sem
+    o nome do produto antigo, nada vem preenchido: o editor informa como antes.
+    """
+    from . import conferencia_mencoes as CM, projetos as PROJ, trocas as T
+    task_id = _uuid(task_id)
+    folder = _project_index().get(task_id)
+    if folder is None:
+        from . import ml_core as M
+        starting = any(job.kind == 'squad' and job.status in ('na_fila', 'executando')
+                       and (job.params.get('row') or {}).get('id') == task_id for job in list(M.JOBS.values()))
+        return {'pronto': False, 'preparando': bool(PREPARING.get(task_id) or starting or _active_download(task_id))}
+    try:
+        plan = T.load(folder)
+    except (OSError, ValueError, KeyError):
+        link = PROJ.read_meta(folder).get('squad') or {}
+        plan = {'produto': link.get('produto_antigo') or '', 'produto_novo': link.get('produto_novo') or '', 'itens': []}
+    if plan.get('somente_valores'):
+        return {'pronto': True, 'pasta': folder.name, 'mencoes': 0, 'somente_valores': True}
+    if not plan.get('produto'):
+        return {'pronto': True, 'pasta': folder.name, 'mencoes': None,
+                'motivo': 'O app ainda não identificou o produto antigo desta VSL.'}
+    if not plan.get('produto_novo'):
+        plan = dict(plan, produto_novo=plan['produto'] + ' (novo)')  # só para a contagem: o nome novo não muda o resultado
+    try:
+        found = CM.scan(folder, plan)
+    except (OSError, ValueError, KeyError):
+        return {'pronto': True, 'pasta': folder.name, 'mencoes': None, 'motivo': 'Não consegui ler a transcrição desta VSL.'}
+    if found.get('indisponivel'):
+        return {'pronto': False, 'preparando': True}
+    return {'pronto': True, 'pasta': folder.name, 'produto_antigo': plan['produto'],
+            'mencoes': sum(row['status'] != 'descartada' for row in found['itens']),
+            'parcial': bool(found.get('transcricao_parcial'))}
+
+
 def _active_download(task_id):
     from . import ml_core as M
     for job in list(M.JOBS.values()):
