@@ -57,7 +57,8 @@ class Isolated(unittest.TestCase):
         plan = {'produto': 'Old', 'produto_novo': 'NovaPure', 'itens': [], 'entrega': {'xml_absoluto': str(out / 'trocas/x.xml'), 'xml': 'trocas/x.xml'},
                 'previa': {'arquivo': 'trocas/previa_atual/previa.mp4'}}
         T.write(out / 'trocas/plano.json', plan)
-        url = 'file://' + str((out / 'trocas/encaixados/001_PRONTO.wav').resolve()).replace(' ', '%20')
+        from plataforma import xmeml  # como o Premiere grava: file:///Users/... no Mac, file://localhost/C:/... no Windows
+        url = xmeml.path_url(out / 'trocas/encaixados/001_PRONTO.wav')
         (out / 'trocas/x.xml').write_text(f'<xmeml><pathurl>{url}</pathurl></xmeml>')
         return out
 
@@ -90,7 +91,7 @@ class NamingAndSecurityTests(unittest.TestCase):
         text = '<pathurl>file:///C:/Users/Ana/Fatiador/P1/_fonte.mp4</pathurl><pathurl>file://localhost/C:/Users/Ana/a%20b.wav</pathurl><pathurl>file://servidor/v/x.mp4</pathurl>'
         # P.key: no Windows a comparação ignora maiúsculas, como o próprio sistema.
         self.assertEqual(P.pathurls(text, True), {P.key(p) for p in ('C:\\Users\\Ana\\Fatiador\\P1\\_fonte.mp4', 'C:\\Users\\Ana\\a b.wav', '\\\\servidor\\v\\x.mp4')})
-        self.assertEqual(P.pathurls('<pathurl>file:///Users/a/EDI%C3%87%C3%83O/x.wav</pathurl>'), {'/Users/a/EDIÇÃO/x.wav'})
+        self.assertEqual(P.pathurls('<pathurl>file:///Users/a/EDI%C3%87%C3%83O/x.wav</pathurl>'), {P.key('/Users/a/EDIÇÃO/x.wav')})
 
     def test_logs_hide_keys_and_emails(self):
         text = D.redact('xi-api-key: sk_abcdefghijklmnop1234 Authorization: Bearer eyJabcdefghijkl.mnopqrstuvwxyz assembly 0123456789abcdef0123456789abcdef pessoa@exemplo.com AIzaSyA12345678901234567890')
