@@ -56,6 +56,8 @@
    video: 'Escolha no computador o arquivo do vídeo original desta VSL.',
    estudio: 'Abre o estúdio direto no ponto que precisa da sua conferência. Quando você voltar, o app continua sozinho.',
    baixar: 'Baixa o pacote da entrega com o XML para o Premiere e a legenda.',
+   'relatorio-final': 'Abre o relatório da conferência do vídeo final, com o tempo e o quadro de cada ponto.',
+   'abrir-exportacoes': 'Abre a pasta onde você exporta o vídeo final. Cada vídeo salvo ali é conferido sozinho.',
    mencoes: 'Grava o que você marcou em cada trecho e continua sozinho.',
    vozes: 'Usa estas vozes, gera as falas e continua sozinho.',
    audios: 'Aprova os áudios marcados como certos, gera de novo os que saíram errados ou eram de outro speaker e continua sozinho.',
@@ -593,6 +595,7 @@
     const e = item.entrega || {}, rel = e.xml || e.pacote;
     list.push(rel ? {label: e.xml ? 'Salvar XML' : a.rotulo, href: files(item.pasta, rel) + '?dl=1', download: true, xml: e.xml, kind: 'baixar'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
    } else if (a.tipo === 'ajustes') list.push({label: a.rotulo, href: '#/ajustes', kind: 'ajustes'});
+   else if (a.tipo === 'relatorio-final') list.push(a.arquivo ? {label: a.rotulo, href: files(item.pasta, a.arquivo), kind: 'relatorio-final'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
    else list.push({label: a.rotulo, run: a.tipo});
   }
   if (item.revisao?.tipo === 'alerta-roteiro')
@@ -722,6 +725,7 @@
      return;
     }
     if (kind === 'abrir-pasta') { await post('/api/projetos/abrir-pasta', {pasta: item.pasta}); toast('Pasta aberta no ' + (navigator.platform.startsWith('Win') ? 'Explorador.' : 'Finder.')); return; }
+    if (kind === 'abrir-exportacoes') { await post('/api/projetos/abrir-pasta', {pasta: item.pasta, subpasta: 'exportacoes'}); toast('Exporte o vídeo final nesta pasta. O app confere sozinho.'); return; }
     if (kind === 'arquivos') { extra = extra ? '' : `<div class="rm-vsl-files">${deliveryLinks(item)}</div>`; draw(); return; }
     if (kind === 'dados-demanda') { extra = extra ? '' : demandForm(item); draw(); bindDemandForm(); return; }
     if (kind === 'escolher-pasta') { const folder = await chooseFolder(); if (folder) { const n = $('#rm-vsl-takes'); if (n) n.value = folder; } return; }

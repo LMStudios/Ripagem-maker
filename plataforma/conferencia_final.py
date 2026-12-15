@@ -105,8 +105,52 @@ def _audio(job, out, path, aliases, prices):
             context = ' '.join(x['w'] for x in words[max(0, i - 6):i + 7])
             hits.append({'tipo': 'preco', 'inicio_s': round(float(w['s']), 2), 'fim_s': round(float(w['e']), 2), 'termo': token,
                          'certeza': 'possivel', 'contexto': context})
+    hits += script_hits(out, words)
     hits.sort(key=lambda h: h['inicio_s'])
     return hits, {'motor': transcript.get('engine'), 'palavras': len(words)}
+
+
+def _original_text(out):
+    try:
+        raw = json.loads((Path(out) / 'transcricao_bruta.json').read_text())
+    except (OSError, ValueError):
+        return ''
+    return ' '.join(str(w.get('text', '')) for w in raw.get('words') or [])
+
+
+def script_hits(out, words):
+    """Erros que a revisão apontou e o nome do produto não pega: kit que saiu da oferta, outra moeda e a forma antiga."""
+    from . import coerencia as CO, conferencia_falas as CFA, kits_otimizacao as K, papeis as P, valores as VAL
+    try:
+        plan = T.load(out)
+        offer = CO.offer(out)
+        product_form, old_form = CO.product_forms(plan, out)
+    except (OSError, ValueError, KeyError):
+        return []
+    clean = [{'w': str(w['w']), 's': float(w['s']), 'e': float(w['e'])} for w in words]
+    sentences = M.build_sentences(clean, M.load_rules()) if clean else []
+    original_currencies = {m.group(0).lower() for m in CFA._FOREIGN.finditer(_original_text(out))}
+    hits = []
+    for sentence in sentences:
+        text, start, end = sentence['texto'], round(sentence['s'], 2), round(sentence['e'], 2)
+        def add(kind, term):
+            hits.append({'tipo': kind, 'inicio_s': start, 'fim_s': end, 'termo': term, 'certeza': 'possivel', 'contexto': text})
+        if offer:
+            stale = [q for *_x, q, _d in VAL.supply_kits(text, offer.get('dias_por_frasco')) if q not in offer['quantidades']]
+            stale += [a['q'] for a in K._anchors(text, offer.get('dias_por_frasco')) if not a.get('weak') and a['q'] not in offer['quantidades']]
+            if stale:
+                add('kit', f'kit de {stale[0]}')
+        foreign = {m.group(0).lower() for m in CFA._FOREIGN.finditer(text)} - original_currencies
+        if foreign:
+            add('moeda', ', '.join(sorted(foreign)))
+        if product_form and old_form and old_form != product_form:
+            try:
+                roles = P.analyze(text, learned=False)
+            except Exception:
+                roles = []
+            if any(m['forma'] == old_form and m['papel'] == 'produto' for m in roles):
+                add('forma', text[:60])
+    return hits
 
 
 def _ocr(job, out, path, info, aliases, prices):
@@ -234,7 +278,7 @@ def render_html(report, target):
         out = []
         for h in items:
             image = _img(target, h.get('quadro'))
-            what = 'Valor antigo' if h['tipo'] == 'preco' else 'Produto antigo'
+            what = {'preco': 'Valor antigo', 'kit': 'Kit fora da oferta', 'moeda': 'Outra moeda', 'forma': 'Forma antiga'}.get(h['tipo'], 'Produto antigo')
             sure = 'Encontrado' if h['certeza'] == 'encontrado' else 'Possível · conferir'
             context = '<br><small>' + e(h.get('contexto', ''))[:180] + '</small>' if h.get('contexto') else ''
             picture = '<img src="' + image + '" alt="">' if image else ''

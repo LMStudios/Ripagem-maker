@@ -95,3 +95,27 @@ class ReportTests(Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ScriptHitTests(Base):
+    """Kit que saiu da oferta, outra moeda e a forma antiga no vídeo final."""
+
+    def words(self, text):
+        return [{'w': w, 's': i * .3, 'e': i * .3 + .25} for i, w in enumerate(text.split())]
+
+    def test_stale_supply_and_foreign_currency(self):
+        T.write(self.out / 'trocas' / 'ofertas.json', {
+            'config': {'kits': [{'quantidade': 3, 'unitario': '59', 'total': '177'}, {'quantidade': 6, 'unitario': '49', 'total': '294'}]},
+            'blocos': [{'start': 0, 'end': 1000, 'quantidade': 6, 'precos_detectados': ['49']}]})
+        hits = CF.script_hits(self.out, self.words('Even the 30-day supply is covered. The total is 294 Australian dollars.'))
+        self.assertEqual([(h['tipo'], h['termo']) for h in hits], [('kit', 'kit de 1'), ('moeda', 'australian')])
+
+    def test_without_offer_or_form_change_nothing_is_flagged(self):
+        self.assertEqual(CF.script_hits(self.out, self.words('Even the 30-day supply is covered.')), [])
+
+    def test_old_form_presented_as_the_product(self):
+        plan = T.load(self.out)
+        plan['forma'] = {'ativo': True, 'origem': 'patch', 'destino': 'capsule'}
+        T.write(T.plan_path(self.out), plan)
+        hits = CF.script_hits(self.out, self.words('Just apply the patch to your skin every morning.'))
+        self.assertEqual([h['tipo'] for h in hits], ['forma'])

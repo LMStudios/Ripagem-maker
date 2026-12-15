@@ -259,6 +259,7 @@ LABELS = [
     (r'nicho', 'nicho'),
     (r'numero da vsl|vsl n', 'numero_vsl'),
     (r'copy|copywriter', 'copy'),
+    (r'speakers?|(?:quantidade|numero|qtd) de (?:speakers?|locutores|vozes|pessoas)|locutores|pessoas que falam', 'speakers'),
     (r'produto', 'produto'),
 ]
 LABEL_RX = [(re.compile(r'^(?:' + rx + r')$'), field) for rx, field in LABELS]
@@ -296,6 +297,25 @@ def _forms():
     return FORM_PATTERNS
 
 
+def expected_speakers(demand):
+    """Quantas pessoas falam na VSL, quando a task diz ("Speakers: 9", "9 speakers", "nove locutores").
+
+    A transcrição separa melhor as vozes sabendo o número; sem ele, ela pode juntar várias pessoas numa só.
+    """
+    words = {'dois': 2, 'duas': 2, 'tres': 3, 'quatro': 4, 'cinco': 5, 'seis': 6, 'sete': 7, 'oito': 8, 'nove': 9, 'dez': 10,
+             'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}
+    def number(token):
+        token = _norm(token)
+        return int(token) if token.isdigit() else words.get(token)
+    field = _norm(demand.get('speakers'))
+    found = re.search(r'\b(\d{1,2}|' + '|'.join(words) + r')\b', field) if field else None
+    if not found:
+        free = ' '.join(_norm(demand.get(k)) for k in ('instrucoes', 'titulo', 'demanda'))
+        found = re.search(r'\b(\d{1,2}|' + '|'.join(words) + r')\s+(?:speakers?|locutores|vozes diferentes|pessoas falando)\b', free)
+    value = number(found[1]) if found else None
+    return value if value and 1 <= value <= 10 else None
+
+
 def form_change(text):
     """'cápsula para gotas' -> {'origem': 'capsule', 'destino': 'dropper'}; vazio quando não dá para afirmar."""
     parts = re.split(r'\s*(?:->|→|=>|\bpara\b|\bto\b|\bpor\b)\s*', str(text or ''), maxsplit=1, flags=re.I)
@@ -321,7 +341,7 @@ def parse_task(text):
             except ValueError:
                 raw = None
     fields = {k: '' for k in ('titulo', 'demanda', 'squad', 'produto_novo', 'produto_antigo', 'vsl_url',
-                              'video_local', 'prazo', 'oferta', 'modo_uso', 'uso_novo', 'instrucoes', 'nicho', 'numero_vsl', 'copy')}
+                              'video_local', 'prazo', 'oferta', 'modo_uso', 'uso_novo', 'instrucoes', 'nicho', 'numero_vsl', 'copy', 'speakers')}
     if raw is not None:
         if not isinstance(raw, dict):
             raise ValueError('A demanda em JSON precisa ser um objeto.')
@@ -575,7 +595,7 @@ def ml_view(demand, info):
 
 
 def set_fields(did, values):
-    allowed = {'produto_novo', 'produto_antigo', 'vsl_url', 'video_local', 'oferta', 'modo_uso', 'titulo', 'prazo', 'squad', 'demanda'}
+    allowed = {'produto_novo', 'produto_antigo', 'vsl_url', 'video_local', 'oferta', 'modo_uso', 'titulo', 'prazo', 'squad', 'demanda', 'speakers'}
     if not isinstance(values, dict) or not values or any(k not in allowed for k in values):
         raise ValueError('Informe somente os dados da demanda.')
     clean = {k: re.sub(r'\s+', ' ', str(v or '')).strip()[:400] for k, v in values.items()}
@@ -1071,7 +1091,9 @@ def start_from_file(did, source, copy=True, profile=None, job=None, name=None):
     except ValueError:
         prod['nomenclatura'] = ID.for_new_project({}, profile)
     try:
-        jid = STARTER(dest, name or source.name, prefs['idioma'], prod)
+        speakers = expected_speakers(demand)
+        jid = (STARTER(dest, name or source.name, prefs['idioma'], prod, speakers=speakers) if speakers
+               else STARTER(dest, name or source.name, prefs['idioma'], prod))
     except (ValueError, RuntimeError, OSError):
         dest.unlink(missing_ok=True)
         raise
@@ -1312,6 +1334,34 @@ def view(did, demand=None, *, detailed=False):
                    'acao': {'tipo': 'abrir', 'rotulo': 'Começar'}}
 
 
+FINAL_EXPORT = 'Exporte o vídeo final do Premiere na pasta "Exportações do Premiere" do projeto: o app confere sozinho.'
+
+
+def _final_check(out):
+    """Depois da entrega: o vídeo exportado na pasta do projeto é conferido sozinho (áudio, imagem e legenda)."""
+    from . import exportacoes as EXP
+    final = EXP.watch(out)
+    state = final.get('estado')
+    folder = {'tipo': 'abrir-exportacoes', 'rotulo': 'Abrir pasta de exportação'}
+    if state == 'aguardando':
+        return {'mensagem': 'Entrega pronta. ' + FINAL_EXPORT, 'conferencia_final': final, 'secundaria': folder}
+    if state in ('recebendo', 'conferindo'):
+        return {'mensagem': 'Conferindo o vídeo exportado: áudio, imagem e legenda.', 'conferencia_final': final}
+    if state == 'aprovado':
+        return {'mensagem': 'Vídeo final conferido, nenhum ponto encontrado. Pronta para enviar à revisão.', 'conferencia_final': final}
+    if state == 'pontos':
+        count = final.get('pontos', 0)
+        return {'status': 'revisao', 'fase': 'entrega', 'retomavel': False, 'revisao': None, 'conferencia_final': final,
+                'mensagem': f'A conferência do vídeo final achou {count} ponto{"s" if count != 1 else ""}. '
+                            'Corrija no Premiere e exporte de novo na mesma pasta.',
+                'acao': {'tipo': 'relatorio-final', 'rotulo': 'Ver pontos', 'arquivo': final.get('relatorio', '')},
+                'secundaria': folder}
+    if state == 'erro':
+        return {'mensagem': 'Não consegui conferir o vídeo exportado. Exporte de novo na pasta "Exportações do Premiere".',
+                'conferencia_final': final, 'secundaria': folder}
+    return {}
+
+
 def project_state(out, detailed=False):
     """Estado de um projeto (com ou sem demanda): andamento real e a única próxima ação."""
     from . import automatico as AUTO
@@ -1341,8 +1391,9 @@ def project_state(out, detailed=False):
                         for row in report.get('pendencias_audio_aceitas') or []]
             markers += [{'inicio_ms': round(row['premiere_inicio_s'] * 1000) if isinstance(row.get('premiere_inicio_s'), (int, float)) else row.get('inicio_ms', 0),
                          'motivo': 'Produto antigo visível'} for row in report.get('pendencias_visuais') or []]
-            return result | {'marcacoes': markers} | {'status': 'concluida', 'mensagem': 'Entrega pronta.', 'entrega': auto.get('entrega'), 'progresso': 100,
-                             'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
+            done = result | {'marcacoes': markers} | {'status': 'concluida', 'mensagem': 'Entrega pronta.', 'entrega': auto.get('entrega'), 'progresso': 100,
+                                                     'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
+            return done | _final_check(out)
         message = auto.get('mensagem') or ''
         # Pausa antiga em que todas as falas falharam pela conta do serviço de voz (ex.: HTTP 401):
         # é um ajuste só, em Ajustes → Integrações, e não uma gravação por trecho.

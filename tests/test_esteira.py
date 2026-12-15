@@ -120,8 +120,9 @@ class FlowTests(unittest.TestCase):
             item.stop()
         self.temp.cleanup()
 
-    def fake_start(self, src, name, lang, prod):
+    def fake_start(self, src, name, lang, prod, speakers=None):
         self.started.append((Path(src), name, lang, prod))
+        self.speakers = speakers
         jid = 'j' + str(len(self.started))
         E.TRANSCRIPTIONS[jid] = {'status': 'running', 'step': 'Transcrevendo', 'pct': 40}
         return jid
@@ -166,6 +167,15 @@ class FlowTests(unittest.TestCase):
             E.start_squad(task['id'])
             setup.assert_not_called()
         self.assertEqual(len(self.started), 1)
+
+    def test_speaker_count_from_the_task_reaches_the_transcription(self):
+        source = self.root / 'VSL 01 Glycowise.mp4'
+        make_video(source)
+        E.preferences({'pasta_vsls': str(self.root), 'autoriza_consumo': True})
+        state, _task = self.start_squad_fixture('ripagem', creation_obs='Speakers: 9\nModo de uso: adesivo para cápsulas')
+        ready = self.wait_prepare(state['id'])
+        self.assertEqual(ready['status'], 'transcrevendo', ready)
+        self.assertEqual(self.speakers, 9)
 
     def test_squad_microlead_resumes_with_both_ranges_and_delivery(self):
         from plataforma import demandas as D
