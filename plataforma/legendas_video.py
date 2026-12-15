@@ -14,6 +14,10 @@ from pathlib import Path
 
 from . import ml_core as M, trocas as T, legendas as L
 
+# FFmpeg sem libass (ex.: o do Homebrew a partir da 9.x) não grava legenda na imagem: "Invalid argument" não ajuda o editor.
+NO_LIBASS = ('O FFmpeg deste computador não grava legendas na imagem (falta a biblioteca libass). '
+             'Use o arquivo de legenda no Premiere ou atualize o aplicativo. No Mac com Homebrew: brew install ffmpeg-full.')
+
 VERSION = 'video-legendas-1'
 CHUNK_S = 60
 PREVIEW_S = 15
@@ -234,6 +238,8 @@ class Montage:
         return result
 
     def command(self, a, b, ass_file, target, scale=None, audio=None, crf=18):
+        if not M.ffmpeg_has_filter('ass'):
+            raise ValueError(NO_LIBASS)
         fps, w, h = self.fps, self.width, self.height
         cmd = [M.FFMPEG, '-y', '-v', 'error']
         filters, segments, n = [], [], 0

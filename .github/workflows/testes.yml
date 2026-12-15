@@ -49,7 +49,10 @@ jobs:
 
       - name: ffmpeg (Mac)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        # O ffmpeg do Homebrew veio sem a libass (sem o filtro das legendas). O ffmpeg-full tem.
+        run: |
+          brew install ffmpeg-full
+          echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
 
       - name: ffmpeg (Windows)
         if: runner.os == 'Windows'
@@ -57,6 +60,9 @@ jobs:
 
       - name: Dependências Python
         run: python -m pip install -r distribuicao/requirements.txt pytest
+
+      - name: Versão do ffmpeg
+        run: ffmpeg -hide_banner -version | head -1 && ffmpeg -hide_banner -filters | grep -E " (ass|subtitles) "
 
       - name: Testes Python
         run: python -m pytest -q -p no:cacheprovider tests

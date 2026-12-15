@@ -88,7 +88,8 @@ class NamingAndSecurityTests(unittest.TestCase):
 
     def test_xml_paths_on_windows_and_mac(self):
         text = '<pathurl>file:///C:/Users/Ana/Fatiador/P1/_fonte.mp4</pathurl><pathurl>file://localhost/C:/Users/Ana/a%20b.wav</pathurl><pathurl>file://servidor/v/x.mp4</pathurl>'
-        self.assertEqual(P.pathurls(text, True), {'C:\\Users\\Ana\\Fatiador\\P1\\_fonte.mp4', 'C:\\Users\\Ana\\a b.wav', '\\\\servidor\\v\\x.mp4'})
+        # P.key: no Windows a comparação ignora maiúsculas, como o próprio sistema.
+        self.assertEqual(P.pathurls(text, True), {P.key(p) for p in ('C:\\Users\\Ana\\Fatiador\\P1\\_fonte.mp4', 'C:\\Users\\Ana\\a b.wav', '\\\\servidor\\v\\x.mp4')})
         self.assertEqual(P.pathurls('<pathurl>file:///Users/a/EDI%C3%87%C3%83O/x.wav</pathurl>'), {'/Users/a/EDIÇÃO/x.wav'})
 
     def test_logs_hide_keys_and_emails(self):
@@ -289,7 +290,8 @@ class CleanupTests(Isolated):
     def test_project_referenced_by_another_xml_is_protected(self):
         old = self.project('Base_2025-01-01_000000')
         other = self.project('Usa_base_2026-01-01_000000')
-        (other / 'trocas/y.xml').write_text('<xmeml><pathurl>file://' + str((old / '_fonte.mp4').resolve()) + '</pathurl></xmeml>')
+        from plataforma import xmeml
+        (other / 'trocas/y.xml').write_text('<xmeml><pathurl>' + xmeml.path_url(old / '_fonte.mp4') + '</pathurl></xmeml>')
         past = time.time() - 400 * 86400
         for f in old.rglob('*'):
             os.utime(f, (past, past))

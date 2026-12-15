@@ -55,7 +55,8 @@ class QuickCleanupTests(Isolated):
         P.write_meta(favorite, favorito=True)
         os.utime(favorite / P.META, (time.time() - 40 * 86400,) * 2)
         shared = old / '_fonte.mp4'
-        (favorite / 'trocas/y.xml').write_text(f'<xmeml><pathurl>file://{shared}</pathurl></xmeml>')
+        from plataforma import xmeml  # pathurl como o Premiere grava (file://localhost/C:/... no Windows)
+        (favorite / 'trocas/y.xml').write_text(f'<xmeml><pathurl>{xmeml.path_url(shared)}</pathurl></xmeml>')
         plan = L.quick_plan(self.job(), 'antigos')
         self.assertEqual([p['pasta'] for p in plan['protegidos']], ['Favorito'])
         row = plan['projetos'][0]

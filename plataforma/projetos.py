@@ -249,7 +249,14 @@ def xml_paths(xml_file):
         text = Path(xml_file).read_text(encoding='utf-8', errors='replace')
     except OSError:
         return set()
-    return pathurls(text, os.name == 'nt')
+    # Resolvido como os arquivos do projeto: no Windows, C:\Users\RUNNER~1 e C:\Users\runneradmin são o mesmo.
+    result = set()
+    for path in pathurls(text, os.name == 'nt'):
+        try:
+            result.add(key(Path(path).resolve()))
+        except (OSError, ValueError):
+            result.add(path)
+    return result
 
 
 def pathurls(text, windows=False):
@@ -371,10 +378,24 @@ def _rewrite_paths(folder, old, new):
     changed = []
     olds = sorted(_variants(old), key=len, reverse=True)
     new = str(new)
+    real_old = str(Path(old).resolve())
+    def relocate(text):
+        """No Windows, o mesmo caminho pode estar gravado com outras maiúsculas ou com nomes curtos (RUNNER~1)."""
+        if os.name != 'nt' or not re.match(r'^(?:[A-Za-z]:[\\/]|\\\\)', text):
+            return None
+        try:
+            real = str(Path(text).resolve())
+        except (OSError, ValueError):
+            return None
+        if key(real) == key(real_old) or key(real).startswith(key(real_old) + '\\'):
+            return new + real[len(real_old):]
+        return None
     def walk(value):
         if isinstance(value, str):
             hit = _under(unicodedata.normalize('NFC', value), [unicodedata.normalize('NFC', o) for o in olds])
-            return new + unicodedata.normalize('NFC', value)[len(hit):] if hit else value
+            if hit:
+                return new + unicodedata.normalize('NFC', value)[len(hit):]
+            return relocate(value) or value
         if isinstance(value, list):
             return [walk(v) for v in value]
         if isinstance(value, dict):

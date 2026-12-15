@@ -1,14 +1,14 @@
 import importlib.util,json,sys,tempfile,unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch,Mock
+from unittest.mock import patch,Mock,MagicMock
 from plataforma import sistema
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('win_desktop',ROOT/'distribuicao/windows/desktop_win.py');W=importlib.util.module_from_spec(spec);spec.loader.exec_module(W)
 class WindowsDownloadsTests(unittest.TestCase):
  def test_downloads_enabled_before_creating_window(self):
   fake=SimpleNamespace(settings={},start=Mock())
-  def create(*a,**k):self.assertTrue(fake.settings['ALLOW_DOWNLOADS'])
+  def create(*a,**k):self.assertTrue(fake.settings['ALLOW_DOWNLOADS']);return MagicMock()  # janela com window.events.shown (Windows)
   fake.create_window=Mock(side_effect=create)
   reply=Mock();reply.__enter__=Mock(return_value=reply);reply.__exit__=Mock(return_value=False);reply.read.return_value=b'{"forma_produto":true}'
   with tempfile.TemporaryDirectory() as tmp,patch.object(W,'LOG',Path(tmp)/'log'),patch.dict(sys.modules,{'webview':fake}),patch.object(W.urllib.request,'urlopen',return_value=reply):W.main()

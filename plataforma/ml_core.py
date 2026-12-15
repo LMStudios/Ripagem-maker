@@ -51,6 +51,27 @@ def ffmpeg_major(binary=None):
     return _FFMPEG_MAJOR[binary]
 
 
+_FFMPEG_FILTERS = {}
+
+
+def ffmpeg_has_filter(name, binary=None):
+    """O FFmpeg instalado tem este filtro? O do Homebrew (9.x) veio sem a libass, sem o filtro "ass" das legendas.
+
+    Se não der para listar os filtros, responde True e deixa o próprio FFmpeg decidir.
+    """
+    binary = binary or FFMPEG
+    if binary not in _FFMPEG_FILTERS:
+        try:
+            listing = subprocess.run([binary, "-hide_banner", "-filters"], capture_output=True, text=True, timeout=20,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            names = {parts[1] for parts in (line.split() for line in listing.splitlines()) if len(parts) >= 3}
+            _FFMPEG_FILTERS[binary] = names or None
+        except (OSError, subprocess.SubprocessError):
+            _FFMPEG_FILTERS[binary] = None
+    found = _FFMPEG_FILTERS[binary]
+    return True if found is None else name in found
+
+
 def filter_complex_file(path):
     """Filtros lidos de arquivo. "-/filter_complex" só existe do FFmpeg 7 em diante; antes, "-filter_complex_script"."""
     major = ffmpeg_major()

@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import test_trocas_completas as base
-from plataforma import trocas as T,visuais as V,workflow as W,ml_core as M,montagem as MT
+from plataforma import trocas as T,visuais as V,workflow as W,ml_core as M,montagem as MT,xmeml as XM
 
 class StudioTests(unittest.TestCase):
  setUpClass=classmethod(base.FlowTests.setUpClass.__func__)
@@ -35,7 +35,7 @@ class StudioTests(unittest.TestCase):
   video=self.setup_full();s=V.schedule(self.out,seed=1);self.assertFalse(s['issues'])
   with patch.object(M,'run_proc') as render:V.prepare(self.job(),self.out);render.assert_not_called()
   prepared=V.valid_prepared(self.out);self.assertEqual(Path(prepared[0]['file']),video.resolve());self.assertTrue(prepared[0]['take_completo'])
-  xml=T.export_xml(self.out);c=ET.parse(self.out/xml['xml']).findall('.//sequence/media/video/track')[1].find('clipitem');self.assertEqual(c.findtext('file/pathurl'),video.resolve().as_uri());self.assertEqual(c.findtext('in'),'0');self.assertEqual(c.findtext('out'),'48');self.assertEqual(c.findtext('rate/timebase'),'24');self.assertIsNotNone(c.find('filter/effect/parameter'))
+  xml=T.export_xml(self.out);c=ET.parse(self.out/xml['xml']).findall('.//sequence/media/video/track')[1].find('clipitem');self.assertEqual(c.findtext('file/pathurl'),XM.path_url(video.resolve()));self.assertEqual(c.findtext('in'),'0');self.assertEqual(c.findtext('out'),'48');self.assertEqual(c.findtext('rate/timebase'),'24');self.assertIsNotNone(c.find('filter/effect/parameter'))
   self.assertFalse(list((self.out/'trocas/visuais').glob('prontos_*')))
  def test_duration_conflict_never_silently_cuts_or_freezes(self):
   video=self.setup_full(window=(1000,1500));s=V.schedule(self.out,seed=1);self.assertTrue(s['issues']);self.assertFalse(s['segments'])
@@ -65,7 +65,7 @@ class StudioTests(unittest.TestCase):
   for index,row in enumerate(p['itens']):
    a=T.fit(self.job(),self.out,row,raw if index==0 else self.out/row['audio']['raw']);T.record_audio(self.out,row['id'],a);T.approve_audio(self.out,row['id'],a['texto_hash'])
   state=V.schedule(self.out);self.assertFalse(state['issues']);V.prepare(self.job(),self.out);result=T.export_xml(self.out)
-  v2=ET.parse(self.out/result['xml']).findall('.//sequence/media/video/track')[1].findall('clipitem');self.assertEqual(len(v2),1);self.assertEqual(v2[0].findtext('file/pathurl'),video.resolve().as_uri());self.assertEqual(v2[0].findtext('in'),'0');self.assertEqual(v2[0].findtext('out'),'96');self.assertEqual(v2[0].findtext('end'),'125')
+  v2=ET.parse(self.out/result['xml']).findall('.//sequence/media/video/track')[1].findall('clipitem');self.assertEqual(len(v2),1);self.assertEqual(v2[0].findtext('file/pathurl'),XM.path_url(video.resolve()));self.assertEqual(v2[0].findtext('in'),'0');self.assertEqual(v2[0].findtext('out'),'96');self.assertEqual(v2[0].findtext('end'),'125')
   preview=T.preview_job(self.job(),self.out);path=self.out/preview['arquivo']
   def frame(at):return subprocess.check_output([M.FFMPEG,'-v','error','-ss',str(at),'-i',str(path),'-frames:v','1','-vf','scale=32:32','-f','rawvideo','-pix_fmt','rgb24','-'])
   self.assertNotEqual(frame(3.2),frame(4.2))
@@ -83,7 +83,7 @@ class StudioTests(unittest.TestCase):
   video=self.setup_full(window=(1000,1500));V.save(self.out,{'modo_takes':'encaixar'});s=V.schedule(self.out,seed=1)
   self.assertFalse(s['issues']);self.assertEqual(len(s['segments']),1);self.assertFalse(s['segments'][0]['take_completo']);self.assertEqual(s['segments'][0]['end_frame']-s['segments'][0]['start_frame'],13)
   with patch.object(M,'run_proc') as render:V.prepare(self.job(),self.out);render.assert_not_called()
-  xml=T.export_xml(self.out);c=ET.parse(self.out/xml['xml']).findall('.//sequence/media/video/track')[1].find('clipitem');self.assertEqual(c.findtext('file/pathurl'),video.resolve().as_uri());self.assertEqual(c.findtext('in'),'0');self.assertEqual(c.findtext('out'),'12')
+  xml=T.export_xml(self.out);c=ET.parse(self.out/xml['xml']).findall('.//sequence/media/video/track')[1].find('clipitem');self.assertEqual(c.findtext('file/pathurl'),XM.path_url(video.resolve()));self.assertEqual(c.findtext('in'),'0');self.assertEqual(c.findtext('out'),'12')
  def test_default_kit_is_explicit_and_never_overrides_named_quantity(self):
   self.setup_full();s=V.load(self.out);s['cobrir_falas']=True;V.write(self.out,s);V.save(self.out,{'modo_takes':'encaixar'});s=V.schedule(self.out,seed=1);self.assertTrue(s['issues']);self.assertTrue(all(i['code']=='variedade' for i in s['issues']))
   V.save(self.out,{'kit_sem_quantidade':'1'});s=V.schedule(self.out,seed=1)
