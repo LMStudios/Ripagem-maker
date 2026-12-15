@@ -60,8 +60,8 @@ A migração `20261123100000_atualizacoes_storage.sql` cria um bucket privado no
 Toda versão sai da `main`, depois do merge do PR. Não publique a partir de outra branch.
 
 1. No PR, aumente `VERSION`, `electron/package*.json` e crie a seção `## <versão>` no `CHANGELOG.md`. Liste em `qa/para-testar.md` o que não deu para testar no desenvolvimento.
-2. Depois do merge, abra **Actions → Publicar atualização → Run workflow** na `main`.
-3. O workflow roda os testes no Linux, no Windows e no Mac, gera o ZIP e o `latest.json` e cria a release `v<versão>` com esses arquivos e a lista de módulos do motor. Ele para se a versão já tiver release ou se faltar a seção no CHANGELOG.
+2. O merge que muda `VERSION` na `main` dispara sozinho o workflow **Publicar atualização**. Para publicar à mão, abra **Actions → Publicar atualização → Run workflow** na `main`.
+3. O workflow roda os testes no Linux, no Windows e no Mac, gera o ZIP e o `latest.json` e cria a release `v<versão>` com esses arquivos e a lista de módulos do motor. Se faltar a seção no CHANGELOG, ele para com erro. Se a versão já tiver release, o disparo automático termina sem publicar nada, e o disparo à mão para com erro.
 4. Com os segredos `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` cadastrados em **Settings → Secrets and variables → Actions**, o workflow envia o ZIP e depois o `latest.json` ao bucket. Sem eles, baixe os dois arquivos da release e envie pelo painel (passos 1 e 2 acima).
 5. Se o workflow avisar de módulos usados pela primeira vez, confira num Mac com o app instalado (`python3 distribuicao/modulos_motor.py`) ou gere um instalador novo antes de publicar o ZIP.
 

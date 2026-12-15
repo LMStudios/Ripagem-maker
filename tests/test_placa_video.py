@@ -49,6 +49,7 @@ class NvencTests(unittest.TestCase):
             with self.assertRaises(M.Cancelled):
                 M.encode(None, lambda codec: ['ffmpeg', *codec])
         self.assertEqual(run.call_count, 1)
+        self.assertIn('h264_nvenc', run.call_args[0][1])
 
 
 class BackgroundReadingTests(unittest.TestCase):
