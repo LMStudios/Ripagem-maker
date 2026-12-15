@@ -37,7 +37,7 @@ class NvencTests(unittest.TestCase):
                 raise RuntimeError('OpenEncodeSessionEx failed: out of memory')
             return ''
         M._NVENC[M.FFMPEG] = True
-        with patch.object(M, 'run_proc', side_effect=run):
+        with patch.object(M.sys, 'platform', 'win32'), patch.object(M, 'run_proc', side_effect=run):
             M.encode(None, lambda codec: ['ffmpeg', '-i', 'a.png', *codec, 'b.mp4'])
             M.encode(None, lambda codec: ['ffmpeg', '-i', 'c.png', *codec, 'd.mp4'])
         self.assertEqual([c[4] for c in commands], ['h264_nvenc', 'libx264', 'libx264'])
@@ -45,10 +45,11 @@ class NvencTests(unittest.TestCase):
 
     def test_cancel_is_not_retried_on_the_cpu(self):
         M._NVENC[M.FFMPEG] = True
-        with patch.object(M, 'run_proc', side_effect=M.Cancelled()) as run:
+        with patch.object(M.sys, 'platform', 'win32'), patch.object(M, 'run_proc', side_effect=M.Cancelled()) as run:
             with self.assertRaises(M.Cancelled):
                 M.encode(None, lambda codec: ['ffmpeg', *codec])
         self.assertEqual(run.call_count, 1)
+        self.assertIn('h264_nvenc', run.call_args[0][1])
 
 
 class BackgroundReadingTests(unittest.TestCase):
