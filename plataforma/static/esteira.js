@@ -634,6 +634,7 @@
   if (item.tipo === 'demanda' && !item.pasta) tools.push(['Usar outro vídeo', 'Envie ou indique o arquivo da VSL original.', {run: 'video'}]);
   if (item.tipo === 'demanda') tools.push(['Dados da demanda', 'Confira ou corrija o que foi lido da task.', {run: 'dados-demanda'}]);
   if (deliveryLinks(item)) tools.push(['Arquivos da entrega', 'XML, legenda e relatório separados.', {run: 'arquivos'}]);
+  tools.push(['Relatar problema', 'Copia um resumo sem chaves nem caminhos (versão, etapa, mensagem e erros) para colar na conversa com o suporte.', {run: 'relatar'}]);
   tools.push([item.arquivada ? 'Voltar para a lista' : 'Arquivar', item.arquivada ? 'Mostra de novo em VSL / Demandas.' : 'Tira da lista principal. Continua no histórico.', {run: 'arquivar'}]);
   tools.push(['Ferramentas avulsas', 'Transcrição, áudio, takes, legendas e XML fora da esteira.', {href: '#/ferramentas'}]);
   return tools;
@@ -721,6 +722,16 @@
      return;
     }
     if (kind === 'abrir-pasta') { await post('/api/projetos/abrir-pasta', {pasta: item.pasta}); toast('Pasta aberta no ' + (navigator.platform.startsWith('Win') ? 'Explorador.' : 'Finder.')); return; }
+    if (kind === 'relatar') {
+     const report = await api('/api/esteira/relato?id=' + encodeURIComponent(item.id));
+     let copied = false;
+     try { await navigator.clipboard.writeText(report.texto); copied = true; } catch (e) {}
+     extra = `<div class="rm-vsl-report"><p class="small">${copied ? 'Copiado. Cole na conversa com o suporte, junto com o que você tentou fazer.' : 'Selecione e copie o texto abaixo para a conversa com o suporte.'} Não leva chaves, e-mails nem caminhos de arquivos.</p><textarea readonly rows="12" aria-label="Relato do problema">${esc(report.texto)}</textarea></div>`;
+     draw();
+     const area = $('.rm-vsl-report textarea'); if (area && !copied) { area.focus(); area.select(); }
+     if (copied) toast('Relato copiado.');
+     return;
+    }
     if (kind === 'arquivos') { extra = extra ? '' : `<div class="rm-vsl-files">${deliveryLinks(item)}</div>`; draw(); return; }
     if (kind === 'dados-demanda') { extra = extra ? '' : demandForm(item); draw(); bindDemandForm(); return; }
     if (kind === 'escolher-pasta') { const folder = await chooseFolder(); if (folder) { const n = $('#rm-vsl-takes'); if (n) n.value = folder; } return; }

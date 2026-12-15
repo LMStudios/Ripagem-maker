@@ -67,6 +67,9 @@ def aggregate(events, names=None, *, source='local'):
     js_errors = Counter()
     task_errors = Counter()
     editor_stops = Counter()  # paradas de propósito (falta material, seleção mudou): não são defeitos
+    # Mesma mensagem na mesma versão em várias VSLs: mesmo uma "parada para o editor" costuma ser defeito
+    # (ex.: "Não localizei a primeira menção" quando a transcrição escreve o nome de outro jeito).
+    recurring = defaultdict(lambda: {'vezes': 0, 'projetos': set(), 'editores': set(), 'sistemas': set(), 'ultima': None})
     warnings = Counter()
     stage_time = defaultdict(lambda: {'ativo': [], 'ocioso': [], 'visitas': 0, 'voltas': 0})
     machines = {}
@@ -140,6 +143,16 @@ def aggregate(events, names=None, *, source='local'):
                 if isinstance(step, dict) and step.get('passo'):
                     steps[(name, step['passo'])].append({'s': step.get('segundos'), 'sistema': e.get('sistema')})
             stop = data.get('estado') == 'erro' and (data.get('parada_esperada') or data.get('erro') == 'pendencia_do_editor')
+            if data.get('estado') == 'erro':
+                message = data.get('erro_resumo') or data.get('erro') or 'sem mensagem'
+                rec = recurring[('parada' if stop else 'erro', TASK_NAMES.get(name, name), message, e.get('versao_app') or '?')]
+                rec['vezes'] += 1
+                rec['editores'].add(editor)
+                rec['ultima'] = e['quando']
+                if pid:
+                    rec['projetos'].add(pid)
+                if e.get('sistema'):
+                    rec['sistemas'].add(e['sistema'])
             if stop:
                 editor_stops[(TASK_NAMES.get(name, name), data.get('erro_resumo') or 'pendência do editor')] += 1
             elif data.get('estado') == 'erro':
@@ -262,6 +275,10 @@ def aggregate(events, names=None, *, source='local'):
         'etapas': stages, 'equipe': team, 'maquinas': list(machines.values()),
         'erros_tarefas': [{'tarefa': k[0], 'mensagem': k[1], 'vezes': v} for k, v in task_errors.most_common(25)],
         'paradas_do_editor': [{'tarefa': k[0], 'mensagem': k[1], 'vezes': v} for k, v in editor_stops.most_common(25)],
+        'recorrentes': sorted(({'tipo': k[0], 'tarefa': k[1], 'mensagem': k[2], 'versao': k[3], 'vezes': v['vezes'],
+                                'vsls': len(v['projetos']), 'editores': len(v['editores']), 'sistemas': sorted(v['sistemas']),
+                                'ultima': v['ultima']} for k, v in recurring.items() if v['vezes'] >= 2),
+                              key=lambda x: (-x['vsls'], -x['vezes'], x['mensagem']))[:25],
         'erros_interface': [{'mensagem': k[0], 'arquivo': k[1], 'vezes': v} for k, v in js_errors.most_common(25)],
         'avisos': [{'tipo': k[0], 'rota': k[1], 'vezes': v} for k, v in warnings.most_common(25)],
     }
@@ -296,6 +313,11 @@ def recommendations(r):
         tips.append((err['vezes'] * 100, f"Erro na interface repetido {err['vezes']}×: {err['mensagem']} ({err['arquivo']})."))
     for err in r['erros_tarefas'][:2]:
         tips.append((err['vezes'] * 200, f"Erro em {err['tarefa']} repetido {err['vezes']}×: {err['mensagem']}"))
+    for rec in r.get('recorrentes', [])[:3]:
+        if rec['vsls'] >= 3:
+            kind = 'Parada para o editor' if rec['tipo'] == 'parada' else 'Erro'
+            tips.append((rec['vsls'] * 400, f"{kind} em {rec['tarefa']} em {rec['vsls']} VSLs na versão {rec['versao']} "
+                         f"({rec['editores']} editor(es)): {rec['mensagem']}. Repetir em várias VSLs costuma ser defeito, não falta do editor."))
     tips.sort(key=lambda t: -(t[0] or 0))
     return [text for _, text in tips[:12]]
 
@@ -387,7 +409,7 @@ def render(r):
 <title>Relatório de uso · Ripagem Maker</title><style>{CSS}</style></head><body><main>
 <p><a href="javascript:history.back()">← Voltar ao Ripagem Maker</a></p><h1>Relatório de uso do Ripagem Maker</h1>
 <p class="sub">{'Equipe inteira (Supabase)' if r['fonte'] == 'equipe' else 'Somente este computador'} · de {_date(r['periodo']['inicio'])} a {_date(r['periodo']['fim'])} · gerado em {_date(r['gerado_em'])} · {s['eventos']} eventos</p>
-<nav class="toc"><a href="#recomendacoes">O que otimizar</a><a href="#vsls">Cada VSL</a><a href="#processos">Processos mais demorados</a><a href="#passos">Passos internos</a><a href="#fases">Busca visual por fase</a><a href="#botoes">Botões</a><a href="#etapas">Etapas</a><a href="#equipe">Editores</a><a href="#erros">Erros</a><a href="#maquinas">Computadores</a></nav>
+<nav class="toc"><a href="#recomendacoes">O que otimizar</a><a href="#vsls">Cada VSL</a><a href="#processos">Processos mais demorados</a><a href="#passos">Passos internos</a><a href="#fases">Busca visual por fase</a><a href="#botoes">Botões</a><a href="#etapas">Etapas</a><a href="#equipe">Editores</a><a href="#recorrentes">O que se repete</a><a href="#erros">Erros</a><a href="#maquinas">Computadores</a></nav>
 <div class="tiles">{''.join(f'<div class="tile"><b>{_e(v)}</b><span>{_e(k)}</span></div>' for k, v in tiles)}</div>"""]
 
     tips = r['recomendacoes']
@@ -459,6 +481,12 @@ def render(r):
                  [[_e(x['editor']), _e(x['vsls']), _e(x['sessoes']), _e(_dur(x['ativo_s'])), _e(_dur(x['ativo_s'] / x['vsls']) if x['vsls'] else '—'),
                    _e(x['cliques']), _e(x['erros']), _e(', '.join(x['sistemas']))] for x in tm]) + '</section>')
 
+    parts.append('<section id="recorrentes"><h2>O que se repete, por versão</h2><p class="note">Mesma mensagem, mesma versão, em mais de uma execução. '
+                 'Quando a mesma parada para o editor aparece em várias VSLs, olhe primeiro aqui: costuma ser defeito do app.</p>'
+                 + _table(['VSLs', 'Vezes', 'Tipo', 'Tarefa', 'Mensagem', 'Versão', 'Editores', 'Sistemas', 'Última'],
+                          [[_e(x['vsls']), _e(x['vezes']), _e('Parada' if x['tipo'] == 'parada' else 'Erro'), _e(x['tarefa']), _e(x['mensagem']),
+                            _e(x['versao']), _e(x['editores']), _e(', '.join(x['sistemas'])), _e(_date(x['ultima']))] for x in r.get('recorrentes', [])])
+                 + '</section>')
     parts.append('<section id="erros"><h2>Erros e avisos</h2><h3>Erros em tarefas</h3>'
                  + _table(['Tarefa', 'Mensagem', 'Vezes'], [[_e(x['tarefa']), _e(x['mensagem']), _e(x['vezes'])] for x in r['erros_tarefas']])
                  + '<h3>Paradas para o editor resolver</h3><p>Falta de material, seleção que mudou ou revisão pendente. O app parou de propósito; não é defeito.</p>'

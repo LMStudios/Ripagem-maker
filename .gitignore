@@ -52,6 +52,10 @@
 /tests/visual/*
 !/tests/visual/*.py
 !/tests/visual/*.cjs
+!/tests/casos_reais
+/tests/casos_reais/*
+!/tests/casos_reais/*.md
+!/tests/casos_reais/*.json
 
 .env
 .env.*

@@ -207,6 +207,7 @@
             <a class="btn" data-usage-open href="/api/telemetria/relatorio?fonte=equipe&dias=30" >Abrir relatório da equipe</a>
             <a class="btn" data-usage-local href="/api/telemetria/relatorio?fonte=local&dias=30">Só este computador</a>
           </div>
+          <p class="equipe-detalhe"><a href="/api/telemetria/relatorio?fonte=equipe&dias=7#recorrentes" data-usage-recurring>O que se repetiu nesta semana</a>: a mesma mensagem, na mesma versão, em várias VSLs. Costuma ser defeito do app, mesmo quando aparece como parada para o editor.</p>
           </div>
           <div class="row equipe-filtros">
             <label class="f">Editor<select data-report-editor><option value="">Todos</option></select></label>

@@ -71,10 +71,25 @@ class AggregateTests(unittest.TestCase):
 
     def test_html_renders_every_section(self):
         page = TR.render(self.report)
-        for anchor in ('recomendacoes', 'vsls', 'processos', 'passos', 'fases', 'botoes', 'etapas', 'equipe', 'erros', 'maquinas'):
+        for anchor in ('recomendacoes', 'vsls', 'processos', 'passos', 'fases', 'botoes', 'etapas', 'equipe', 'recorrentes', 'erros', 'maquinas'):
             self.assertIn(f'id="{anchor}"', page)
         self.assertIn('FUNIL_VSL_SODA', page)
         self.assertIn('Corrigir nome do produto', page)
+
+    def test_same_editor_stop_in_several_vsls_is_flagged_as_likely_defect(self):
+        stop = {'tipo_tarefa': 'automatico', 'estado': 'erro', 'erro': 'pendencia_do_editor', 'parada_esperada': True,
+                'erro_resumo': 'Não localizei a primeira menção ao produto.'}
+        projects = ['33333333-3333-4333-8333-33333333333' + str(i) for i in range(3)]
+        events = sample() + [ev('tarefa', stop, f'2026-12-03T1{i}:00:00+00:00', stage='takes', project=pid, user=f'u{i % 2 + 1}')
+                             for i, pid in enumerate(projects)]
+        report = TR.aggregate(events, {'u1': 'Thomas', 'u2': 'Luiz'}, source='equipe')
+        top = report['recorrentes'][0]
+        self.assertEqual((top['tipo'], top['vsls'], top['vezes'], top['versao'], top['editores']),
+                         ('parada', 3, 3, '3.16.29', 2))
+        self.assertTrue(any('3 VSLs na versão 3.16.29' in tip and 'primeira menção' in tip for tip in report['recomendacoes']))
+        self.assertIn('Não localizei a primeira menção', TR.render(report))
+        # Uma ocorrência isolada não entra na lista.
+        self.assertFalse(any(r['mensagem'] == 'Cota da ElevenLabs esgotada' for r in report['recorrentes']))
 
     def test_empty_report_renders(self):
         page = TR.render(TR.aggregate([]))
