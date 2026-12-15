@@ -191,7 +191,7 @@ class MoveTests(Isolated):
         self.assertFalse(out.exists())
         plan = json.loads((final / 'trocas/plano.json').read_text())
         self.assertEqual(plan['entrega']['xml_absoluto'], str(final / 'trocas/x.xml'))
-        self.assertEqual(result['xmls_a_refazer'], [str(Path('trocas/x.xml'))]  # na lista mostrada ao editor, no formato do sistema)
+        self.assertEqual(result['xmls_a_refazer'], [str(Path('trocas/x.xml'))])  # lista mostrada ao editor, no formato do sistema
         self.assertIn(str(dest.resolve()), [str(Path(p)) for p in S.read()['pastas_projetos']])
         self.assertEqual(P.find(out.name).resolve(), final.resolve())
         self.assertEqual(json.loads(P.JOURNAL.read_text())[-1]['etapa'], 'concluido')
