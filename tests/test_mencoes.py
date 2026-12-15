@@ -153,3 +153,36 @@ class SplitNameTests(unittest.TestCase):
     def test_parts_far_apart_or_only_similar_are_not_joined(self):
         self.assertEqual(find_phrases(self.raw([('Gluco.', 0, 'A'), ('Trust.', 1800, 'A'), ('Pro.', 6000, 'A')]), 'Gluco Trust Pro')[0], [])
         self.assertEqual(find_phrases(self.raw([('Glucose.', 0, 'A'), ('Trust.', 900, 'A'), ('Pro.', 1800, 'A')]), 'Gluco Trust Pro')[0], [])
+
+
+class ShortNameSoundTests(unittest.TestCase):
+    """Marcas curtas ouvidas de outro jeito vão para revisão (nunca troca automática)."""
+
+    def test_split_and_respelled_short_names(self):
+        from plataforma import mencoes as m
+        cases = [
+            ('Mitolyn', ['mito', 'lynn'], [(0, 2, .85)]),
+            ('Mitolyn', ['try', 'mightolin'], [(1, 1, .85)]),
+            ('Mitolyn', ['mightolin'], []),  # uma palavra solta precisa de contexto de produto
+            ('Mitolyn', ['my', 'to', 'lin'], []),
+            ('Lipozem', ['lipase'], []),
+            ('Nagano', ['nagging'], []),
+        ]
+        for name, tokens, expected in cases:
+            with self.subTest(name=name, tokens=tokens):
+                self.assertEqual(m.spans(tokens, m.names(name)), expected)
+
+    def test_learned_spellings_feed_the_final_checks(self):
+        import json, tempfile
+        from pathlib import Path
+        from plataforma import conferencia_final as CF, conferencia_mencoes as CM
+        folder = Path(tempfile.mkdtemp())
+        words = [{'text': w, 'start': i * 300, 'end': i * 300 + 250, 'speaker': 'A'} for i, w in enumerate('Try Dermasept today.'.split())]
+        (folder / 'transcricao_bruta.json').write_text(json.dumps({'words': words}))
+        plan = {'produto': 'Dermacept', 'produto_novo': 'Glowa', 'produto_aliases': '',
+                'itens': [{'id': 'r1', 'inicio_ms': 0, 'fim_ms': 1000, 'original': 'Try Dermasept today.', 'novo': 'Try Glowa today.',
+                           'aprovado': True, 'speaker': 'A'}]}
+        self.assertEqual(CM.known_spellings(folder, plan), ['Dermacept', 'Dermasept'])
+        self.assertEqual(CF.names(folder, plan), ['Dermacept', 'Dermasept'])
+        plan['itens'][0]['aprovado'] = False
+        self.assertEqual(CM.known_spellings(folder, plan), ['Dermacept'])

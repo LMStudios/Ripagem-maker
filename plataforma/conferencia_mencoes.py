@@ -35,6 +35,22 @@ def aliases(plan,words=None):
     return list(found.values())
 
 
+def known_spellings(out,plan=None):
+    """Grafias do produto antigo que valem até a entrega: as cadastradas, as confirmadas pelo editor numa fala
+    e as que se repetem na VSL com contexto de produto. O editor não precisa cadastrar nada."""
+    plan=T.load(out) if plan is None else plan
+    explicit=[n for n in names(plan.get('produto'),str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases',''))) if n]
+    if plan.get('somente_valores'):return []
+    file=Path(out)/'transcricao_bruta.json'
+    try:words=transcript_words(json.loads(file.read_text())) if file.exists() else []
+    except (OSError,ValueError):words=[]
+    try:learned=aliases(plan,words)
+    except Exception:learned=[]  # leitura auxiliar: falhar aqui nunca impede a checagem com as grafias cadastradas
+    result={compact(n):n for n in explicit}
+    for n in learned:result.setdefault(compact(n),n)
+    return [n for k,n in result.items() if k]
+
+
 def identity(out,plan,raw):
     return T.digest([T.source_identity(T.source(out)),plan.get('produto'),raw])
 

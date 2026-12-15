@@ -75,7 +75,9 @@ def _correct_srt(out, path):
     if not plan.get('produto_novo'):
         raise ValueError('Informe o produto novo do projeto antes de corrigir o SRT.')
     text = path.read_bytes().decode('utf-8-sig', errors='replace')
-    return SRT.correct_project(out, text, plan['produto'], plan['produto_novo'], plan.get('produto_aliases', ''), path.name)
+    from . import conferencia_mencoes as CM
+    aliases = ', '.join(CM.known_spellings(out, plan)) or plan.get('produto_aliases', '')
+    return SRT.correct_project(out, text, plan['produto'], plan['produto_novo'], aliases, path.name)
 
 
 def _process(out, path, entry, submit_video, correct_srt):

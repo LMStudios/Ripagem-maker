@@ -90,3 +90,51 @@ def format_amount(value,symbol):
         whole,cents=value.split('.')
         return whole+(',' if symbol=='R$' else '.')+cents.ljust(2,'0')
     return value
+
+
+# ── Suprimento: "30-day supply", "a six-month supply", "suprimento de 90 dias" ──────────────
+# Revisores apontaram "30 day supply" esquecido numa troca de 2/3/6 para 1/3/6: a frase descreve
+# um kit sem dizer "bottle". Dias e meses viram quantidade de frascos pela duração de cada frasco.
+_SPOKEN_NUM = r'(?:(?:a|one|two)\s+hundred(?:\s+and)?\s+)?(?:' + '|'.join(sorted([*TENS, *ONES], key=len, reverse=True)) + r')(?:[ -](?:' + '|'.join(ONES) + r'))?|(?:a|one|two|three)\s+hundred'
+_PT_DAYS = {'trinta': 30, 'sessenta': 60, 'noventa': 90, 'cento e vinte': 120, 'cento e cinquenta': 150, 'cento e oitenta': 180,
+            'trezentos e sessenta': 360, 'trezentos e sessenta e cinco': 365}
+_PT_MONTHS = {'um': 1, 'dois': 2, 'tres': 3, 'três': 3, 'quatro': 4, 'cinco': 5, 'seis': 6, 'doze': 12}
+SUPPLY = re.compile(
+    r'\b(?P<d>\d{1,3}|' + _SPOKEN_NUM + r')[ -](?:day|days)[ -](?:supply|treatment|protocol|program)\b'
+    r'|\b(?P<m>\d{1,2}|one|two|three|four|five|six|twelve)[ -]months?[ -](?:supply|treatment|protocol|program)\b'
+    r'|\b(?:suprimento|tratamento|estoque)\s+(?:completo\s+)?(?:de|para)\s+(?P<pd>\d{1,3}|' + '|'.join(sorted(_PT_DAYS, key=len, reverse=True)) + r')\s+dias\b'
+    r'|\b(?:suprimento|tratamento|estoque)\s+(?:completo\s+)?(?:de|para)\s+(?P<pm>\d{1,2}|' + '|'.join(sorted(_PT_MONTHS, key=len, reverse=True)) + r')\s+m[eê]s(?:es)?\b',
+    re.I)
+
+
+def _supply_number(token, table=None):
+    token = re.sub(r'\s+', ' ', token.strip().lower())
+    if token.isdigit():
+        return int(token)
+    if table and token in table:
+        return table[token]
+    try:
+        return int(spoken_number(re.sub(r'^a ', 'one ', token)))
+    except ValueError:
+        return None
+
+
+def supply_days(match):
+    """Dias descritos por um SUPPLY (meses contam 30 dias)."""
+    if match.group('d'):
+        return _supply_number(match.group('d'))
+    if match.group('pd'):
+        return _supply_number(match.group('pd'), _PT_DAYS)
+    months = _supply_number(match.group('m') or match.group('pm'), _PT_MONTHS)
+    return months * 30 if months else None
+
+
+def supply_kits(text, days_per_bottle=None):
+    """[(início, fim, frascos, dias)] para cada suprimento que corresponde a um número inteiro de frascos."""
+    per = int(days_per_bottle) if str(days_per_bottle or '').isdigit() and int(days_per_bottle) > 0 else 30
+    found = []
+    for match in SUPPLY.finditer(text):
+        days = supply_days(match)
+        if days and days % per == 0 and 1 <= days // per <= 12:
+            found.append((match.start(), match.end(), days // per, days))
+    return found

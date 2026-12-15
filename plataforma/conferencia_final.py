@@ -53,7 +53,17 @@ def names(out, plan):
     (ex.: "gelatin" numa VSL de gelatina), que gerariam alarmes falsos no vídeo final.
     """
     aliases = ','.join(str(v) for v in (plan.get('produto', ''), plan.get('produto_aliases', ''), (plan.get('editorial') or {}).get('aliases', '')) if v)
-    return [n for n in dict.fromkeys(x.strip() for x in re.split(r'[,;\n]', aliases)) if n]
+    found = [n for n in dict.fromkeys(x.strip() for x in re.split(r'[,;\n]', aliases)) if n]
+    # Grafias confirmadas pelo editor numa fala ou repetidas com contexto de produto ("alkalean", "dermacept").
+    # A lista passa pelo mesmo filtro de palavras comuns da conferência de menções.
+    from . import conferencia_mencoes as CM
+    from .mencoes import compact
+    seen = {compact(n) for n in found}
+    for name in CM.known_spellings(out, plan):
+        if compact(name) not in seen:
+            seen.add(compact(name))
+            found.append(name)
+    return found
 
 
 def old_prices(out):

@@ -32,6 +32,11 @@ def pronunciation(plan,text):
     if not value or not name:return str(text)
     return re.sub(r'(?<!\w)'+re.escape(name)+r'(?!\w)',lambda _:value,str(text),flags=re.I)
 
+def speakable(plan,text):
+    """Texto que vai ao serviço de voz: pronúncia do produto e valores por extenso ("$294" vira "two hundred ninety-four dollars")."""
+    from .fala_texto import speakable as spell
+    return spell(pronunciation(plan,text))
+
 def settings(out,body):
     value=str(body.get('pronuncia','')).strip()
     if len(value)>180 or '\n' in value:raise ValueError('Use uma orientação de pronúncia de até 180 caracteres, em uma linha.')

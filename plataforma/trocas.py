@@ -482,20 +482,22 @@ def fit(job,out,row,raw,autofit=True,allow_short=False,*,trim_edges=False,mode=N
     info=probe(raw);plan=load(out);fps=plan['fps']
     start=round(row['inicio_ms']/1000*fps);end=round(row['fim_ms']/1000*fps);target=max(1,end-start)/fps
     expand=(mode if mode is not None else plan.get('modo_duracao','fixo'))=='expandir'
+    from . import tratamento_audio as TA
+    gain=TA.original_gain(out,row,raw)
+    level=TA.gain_filter(gain)
     trim=''
-    removed={}
+    removed={'ganho_db':gain} if gain else {}
     if trim_edges:
-        from . import tratamento_audio as TA
         edges=TA.analyze(raw)
         a,b=TA.plan_edges(edges,TA.normalize({}))
         if a or b<edges['duracao_s']:
             trim=f'atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-STARTPTS,'
-            removed={'silencio_bordas_ms':round((edges['duracao_s']-(b-a))*1000)}
+            removed['silencio_bordas_ms']=round((edges['duracao_s']-(b-a))*1000)
             info=dict(info,duration=b-a)
             allow_short=allow_short or info['duration']+removed['silencio_bordas_ms']/1000>=target*.75
     if expand:
         frames=max(end-start,math.ceil(info['duration']*fps-1e-3));target=frames/fps
-        dst=audio_path(out,row,'PRONTO','.wav');M.run_proc(job,[M.FFMPEG,'-y','-v','error','-i',str(raw),'-vn','-af',f'{trim}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={target:.9f},asetpts=PTS-STARTPTS','-c:a','pcm_s16le',str(dst)])
+        dst=audio_path(out,row,'PRONTO','.wav');M.run_proc(job,[M.FFMPEG,'-y','-v','error','-i',str(raw),'-vn','-af',f'{trim}{level}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={target:.9f},asetpts=PTS-STARTPTS','-c:a','pcm_s16le',str(dst)])
         return {'raw':str(Path(raw).relative_to(out)),'duracao_s':round(info['duration'],3),'alvo_s':round((end-start)/fps,3),'diferenca_ms':round((target-(end-start)/fps)*1000),'texto_hash':digest([row['novo'],row['speaker']]),'aprovado':False,'fit':str(dst.relative_to(out)),'status':'espaco_ampliado' if frames>end-start else 'silencio_adicionado' if info['duration']<target-.1 else 'encaixa','timeline_frames':frames,'modo_duracao':'expandir',**removed}
     ratio=info['duration']/target
     result={'raw':str(Path(raw).relative_to(out)),'duracao_s':round(info['duration'],3),'alvo_s':round(target,3),'diferenca_ms':round((info['duration']-target)*1000),'texto_hash':digest([row['novo'],row['speaker']]),'aprovado':False,'fit':None,**removed}
@@ -503,7 +505,7 @@ def fit(job,out,row,raw,autofit=True,allow_short=False,*,trim_edges=False,mode=N
     if ratio>1.1 or (ratio<.75 and not allow_short) or (ratio>1.005 and not autofit):
         result['status']='regenerar_longo' if ratio>1 else 'regenerar_curto';return result
     dst=audio_path(out,row,'PRONTO','.wav')
-    af=trim+'aresample=48000,aformat=channel_layouts=stereo'
+    af=trim+level+'aresample=48000,aformat=channel_layouts=stereo'
     if ratio>1.005:af+=f',atempo={ratio:.8f}';result['status']='velocidade_ajustada'
     elif target-info['duration']>.1:result['status']='silencio_adicionado'
     else:result['status']='encaixa'

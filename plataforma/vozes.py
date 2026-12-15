@@ -237,8 +237,9 @@ def generate(job,out,options,key):
     try:
         for i,row in enumerate(rows):
             if job.cancel:raise M.Cancelled()
-            spoken=E.pronunciation(plan,row['novo'])
-            fingerprint=T.digest([row['novo'],spoken,row['speaker'],provider,model,options.get('voices',{}).get(row['speaker'],''),bool(options.get('autofit',True))])
+            # A assinatura segue a pronúncia (áudios antigos continuam válidos); o envio leva os valores por extenso.
+            fingerprint=T.digest([row['novo'],E.pronunciation(plan,row['novo']),row['speaker'],provider,model,options.get('voices',{}).get(row['speaker'],''),bool(options.get('autofit',True))])
+            spoken=E.speakable(plan,row['novo'])
             audio=row.get('audio',{})
             if not options.get('regenerar') and audio.get('assinatura')==fingerprint and audio.get('fit') and (Path(out)/audio['fit']).exists():
                 results.append({'id':row['id'],'status':'reutilizado'});progress('Áudio reutilizado',row);continue
@@ -296,7 +297,7 @@ def sample(out,options):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,256}',voice):raise ValueError('Informe um ID de voz existente para o teste de pronúncia.')
     plan=T.load(out);text=str(options.get('texto','')).strip() or plan['produto_novo']
     if len(text)>250:raise ValueError('A amostra deve ter até 250 caracteres.')
-    spoken=E.pronunciation(plan,text)
+    spoken=E.speakable(plan,text)
     try:key=C.key(provider)
     except RuntimeError as error:raise ValueError(str(error)) from None
     def run(job):
