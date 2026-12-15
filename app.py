@@ -906,6 +906,38 @@ from plataforma import squad_fluxo as _SQUAD_FLUXO  # noqa: E402
 _SQUAD_FLUXO.PROJECT_STARTER, _SQUAD_FLUXO.UPLOADS = start_project_file, UPLOADS
 
 
+def reuse_project(out, video, old):
+    """Transcrição e leitura da imagem de um projeto anterior com o mesmo vídeo (o editor confirmou).
+
+    Devolve a transcrição, ou None para transcrever normalmente quando o projeto anterior não serve mais."""
+    from plataforma import projetos as PROJ
+    try:
+        meta = PROJ.read_meta(old)
+        old_id = (meta.get('fonte') or {}).get('id') or (PROJ.video_id(PROJ._source_file(old)) if PROJ._source_file(old) else None)
+        if not old_id or old_id != PROJ.video_id(video):
+            raise ValueError('o vídeo é diferente')
+        transcript = json.loads((old / "transcricao_bruta.json").read_text(encoding="utf-8"))
+        if not transcript.get("utterances"):
+            raise ValueError('a transcrição anterior está vazia')
+    except (OSError, ValueError, TypeError) as error:
+        print(f"Aviso: transcrição de {old.name} não reaproveitada ({error}); transcrevendo de novo.", flush=True)
+        PROJ.write_meta(out, reaproveitamento={'de': old.name, 'erro': str(error)[:200]})
+        return None
+    copied = False
+    identity = PROJ.source_identity_of(old)
+    detection = old / "trocas/visuais/deteccao"
+    if identity and identity[0] == video.stat().st_size and detection.is_dir():
+        # Mesmo conteúdo: o vídeo novo recebe a mesma identidade (tamanho e data) do anterior, e toda a leitura da imagem
+        # (OCR, intervalos e revisões) continua válida sem ler o vídeo de novo.
+        os.utime(video, ns=(time.time_ns(), int(identity[1])))
+        target = out / "trocas/visuais/deteccao"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(detection, target, dirs_exist_ok=True)
+        copied = True
+    PROJ.write_meta(out, reaproveitamento={'de': old.name, 'nome': meta.get('nome') or old.name, 'transcricao': True, 'leitura_imagem': copied})
+    return transcript
+
+
 def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=None, second_half=False, studio_started=None, demo_raw=None):
     started_studio = studio_started or time.time()
     started_wall = time.time()
@@ -936,6 +968,14 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
                 print(f"Aviso: não foi possível ligar o projeto à task do Squad: {error}", flush=True)
         video = out / f"_fonte{src.suffix}"
         shutil.move(str(src), str(video))
+        reused = None
+        if (prod or {}).get('reaproveitar'):
+            set_state(jid, step="Reaproveitando a transcrição do projeto anterior…", pct=3)
+            reused = reuse_project(out, video, Path(prod['reaproveitar']))
+        try:
+            PROJ.record_source(out, video, lang, second_half)
+        except OSError as error:
+            print(f"Aviso: não foi possível identificar o vídeo do projeto: {error}", flush=True)
         if prod is not None and not prod.get('otimizacao') and prod.get('auto_visual', True):
             from plataforma import deteccao_visual as DV
             try:
@@ -950,19 +990,25 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         hints = (prod or {})
         terms = [] if hints.get('otimizacao') else product_names(hints.get('product'), hints.get('aliases'))
         terms = list({t.casefold(): t for t in reversed(terms[:20]) if 3 <= len(t) <= 50}.values())
-        if demo_raw is not None:
-            # Projeto de demonstração: a transcrição já vem pronta e nada é enviado ao serviço.
-            set_state(jid, step="Lendo a transcrição de demonstração…", pct=40)
-            raw = demo_raw
+        if reused is not None:
+            # Mesma VSL já transcrita em outro projeto: nada vai ao serviço de transcrição (a transcrição já está nos tempos do vídeo).
+            d = reused
         else:
-            resume_key = None
-            try:
-                from plataforma import transcricoes_pendentes as PEND
-                resume_key = PEND.fingerprint(src, {"lang": lang, "speakers": speakers, "segunda_metade": bool(second_half), "keyterms": terms})
-            except OSError:
-                pass
-            raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms, resume_key=resume_key) if terms else transcribe(jid, asr_src, lang, speakers, resume_key=resume_key)
-        d = RECORTE.restore_times(raw, selection)
+            if demo_raw is not None:
+                # Projeto de demonstração: a transcrição já vem pronta e nada é enviado ao serviço.
+                set_state(jid, step="Lendo a transcrição de demonstração…", pct=40)
+                raw = demo_raw
+            else:
+                resume_key = None
+                try:
+                    from plataforma import transcricoes_pendentes as PEND
+                    # O vídeo já foi movido para o projeto: a identificação usa o arquivo de lá (antes lia o caminho antigo
+                    # e falhava, e a transcrição já paga nunca era reaproveitada ao repetir).
+                    resume_key = PEND.fingerprint(video, {"lang": lang, "speakers": speakers, "segunda_metade": bool(second_half), "keyterms": terms})
+                except OSError:
+                    pass
+                raw = transcribe(jid, asr_src, lang, speakers, keyterms=terms, resume_key=resume_key) if terms else transcribe(jid, asr_src, lang, speakers, resume_key=resume_key)
+            d = RECORTE.restore_times(raw, selection)
         if demo_raw is not None:
             from plataforma import demonstracao as DEMO
             set_state(jid, step="Preparando os takes de demonstração…", pct=63)
@@ -1137,6 +1183,45 @@ ESTEIRA.STARTER, ESTEIRA.TRANSCRIPTIONS, ESTEIRA.UPLOADS = start_transcription, 
 
 
 # ---------------------------------------------------------------- servidor
+class _Body:
+    """Corpo do pedido. Uma rota que recusa um envio sem lê-lo (arquivo do tipo errado) deixaria bytes no socket: ao fechar,
+    o sistema derruba a conexão (no Mac, sempre) e a tela mostra "falha de rede" em vez da mensagem. O resto é descartado."""
+    LIMIT = 256 * 1024 * 1024  # acima disso, mais barato deixar a conexão cair do que receber o arquivo inteiro
+
+    def __init__(self, raw, size):
+        self.raw, self.left = raw, max(0, size)
+
+    def read(self, n=-1):
+        if self.left <= 0:
+            return b''
+        data = self.raw.read(self.left if n is None or n < 0 else min(n, self.left))
+        self.left -= len(data)
+        if not data:
+            self.left = 0
+        return data
+
+    def readline(self, limit=-1):
+        if self.left <= 0:
+            return b''
+        data = self.raw.readline(self.left if limit is None or limit < 0 else min(limit, self.left))
+        self.left -= len(data)
+        if not data:
+            self.left = 0
+        return data
+
+    def discard(self):
+        if not 0 < self.left <= self.LIMIT:
+            return
+        try:
+            while self.read(1 << 20):
+                pass
+        except OSError:
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self.raw, name)
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1203,6 +1288,12 @@ class H(BaseHTTPRequestHandler):
 
     def _guarded(self, handler):
         """Uma rota que quebra responde com uma mensagem, em vez de fechar a conexão sem resposta."""
+        raw = self.rfile
+        try:
+            size = int(self.headers.get('Content-Length', 0) or 0)
+        except ValueError:
+            size = 0
+        self.rfile = body = _Body(raw, size)
         try:
             handler()
         except (BrokenPipeError, ConnectionResetError):
@@ -1217,6 +1308,10 @@ class H(BaseHTTPRequestHandler):
                 self.send(400 if bad_input else 500, {"erro": message})
             except Exception:
                 pass
+        finally:
+            self.body_read = size - body.left  # o que a rota leu (o portão de login não lê nada antes de autorizar)
+            body.discard()
+            self.rfile = raw
 
     def _do_GET(self):
         if not self.local_request():return
@@ -1789,6 +1884,12 @@ if __name__ == "__main__":
         from plataforma import telemetria
         telemetria.start_session()
         telemetria.schedule_sync()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        # Windows: leitura da imagem pela placa de vídeo (DirectML), testada uma vez depois que o app já abriu.
+        from plataforma import acelerador_ocr as _ACEL
+        threading.Timer(90, _ACEL.auto_check_once).start()
     except Exception:  # noqa: BLE001
         pass
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)

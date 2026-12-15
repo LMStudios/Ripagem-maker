@@ -64,7 +64,7 @@ def _submit_video(out, path):
     from . import conferencia_final as CF, ml_core as M
     video = CF.check_path(str(path))
     return M.submit('conferencia_final', 'Conferência final do vídeo exportado', CF.check_job, 'asr',
-                    dedupe_key=str(out) + ':final', out=str(out), caminho=str(video))
+                    dedupe_key=str(out) + ':final', out=str(out), caminho=str(video), automatico=True)
 
 
 def _correct_srt(out, path):

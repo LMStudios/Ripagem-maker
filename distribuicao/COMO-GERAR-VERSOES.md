@@ -55,4 +55,16 @@ A migração `20261123100000_atualizacoes_storage.sql` cria um bucket privado no
 2. Envie o arquivo `.latest.json` gerado junto do ZIP com o nome `latest.json`, substituindo o catálogo anterior. Publique o catálogo depois do ZIP.
 3. Confira a atualização em **Ajustes → Versão e atualizações** com uma conta de teste.
 
+### Pela main, com o GitHub Actions (a partir da 3.30.7)
+
+Toda versão sai da `main`, depois do merge do PR. Não publique a partir de outra branch.
+
+1. No PR, aumente `VERSION`, `electron/package*.json` e crie a seção `## <versão>` no `CHANGELOG.md`. Liste em `qa/para-testar.md` o que não deu para testar no desenvolvimento.
+2. Depois do merge, abra **Actions → Publicar atualização → Run workflow** na `main`.
+3. O workflow roda os testes no Linux, no Windows e no Mac, gera o ZIP e o `latest.json` e cria a release `v<versão>` com esses arquivos e a lista de módulos do motor. Ele para se a versão já tiver release ou se faltar a seção no CHANGELOG.
+4. Com os segredos `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` cadastrados em **Settings → Secrets and variables → Actions**, o workflow envia o ZIP e depois o `latest.json` ao bucket. Sem eles, baixe os dois arquivos da release e envie pelo painel (passos 1 e 2 acima).
+5. Se o workflow avisar de módulos usados pela primeira vez, confira num Mac com o app instalado (`python3 distribuicao/modulos_motor.py`) ou gere um instalador novo antes de publicar o ZIP.
+
+Os instaladores completos continuam saindo do `gerar_versao.py` no Mac, como na seção Próximas versões.
+
 A 3.15.2 é a primeira versão com consulta online. Para ativá-la em instalações mais antigas, distribua os instaladores completos. O canal online atualiza o código. Mudanças no Electron ou nas dependências nativas ainda requerem instalador completo.

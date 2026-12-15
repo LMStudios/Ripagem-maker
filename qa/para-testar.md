@@ -1,0 +1,25 @@
+# Para testar nas máquinas da equipe
+
+O que não deu para testar no desenvolvimento: placa de vídeo real, chaves reais, sites de terceiros, Windows de um editor.
+Cada PR acrescenta aqui uma seção com a versão. Quem testar marca o item com `[x]`, a data e o nome, ou descreve o que aconteceu.
+Use **Relatar problema** (Mais ferramentas, na tela da VSL) para mandar o que der errado.
+
+## 3.31.0
+- [ ] Tela inicial → uma demanda sem modo de uso na task: antes de transcrever, aparece "O produto novo tem outra forma ou outro modo de uso?". Com Sim (ex.: conta-gotas → cápsulas), as frases de uso aparecem para conferir antes das falas.
+- [ ] Recebidas do Squad → **Iniciar edição** numa task de ripagem: pergunta o modo de uso, transcreve e, no fim, mostra **Envie a previsão ao Squad** com as menções contadas. Ao enviar, a task vira Em edição no site do Squad.
+- [ ] Página Demandas do Squad → **Iniciar edição** numa task de ripagem: abre a tela da VSL, sem pedir a previsão antes.
+- [ ] Recomeçar do zero uma VSL já feita: o app pergunta se reaproveita a transcrição; com Reaproveitar, não aparece "Transcrevendo" do AssemblyAI e a leitura da imagem não recomeça do zero.
+- [ ] Windows com NVIDIA, VSL no piloto automático: no Gerenciador de Tarefas, a "Codificação de vídeo" da GPU sobe enquanto os takes são preparados, e o processador fica mais livre que na 3.30.7.
+- [ ] Windows (instalador novo): uns 2 minutos depois de abrir, Ajustes → "Leitura da imagem com a placa de vídeo" mostra o resultado do teste (ligada, ou o motivo).
+
+## 3.30.7
+- [ ] Mais ferramentas → **Relatar problema** numa VSL parada: o texto foi copiado, sem chaves e sem caminhos de pasta.
+- [ ] Equipe → Relatórios → **O que se repetiu nesta semana** abre o relatório na seção "O que se repete, por versão" (só administradores).
+- [ ] No Mac, envie um vídeo grande no campo de foto do Avatar (HeyGen): aparece "Envie uma foto…", não erro de rede.
+
+## 3.30.6
+- [ ] Windows com placa NVIDIA: Ajustes → Aparência e fluxo → **Ativar placa de vídeo**. Baixa ~1 GB, testa e mostra "Pronto". Uma VSL transcrita localmente depois disso sai mais rápida, e o processador fica livre.
+- [ ] Windows sem NVIDIA (vídeo Intel/AMD): o bloco explica que a placa não é aceita; a transcrição local não trava os outros programas.
+- [ ] Salvar uma chave nova da ElevenLabs em Ajustes → Integrações com uma VSL parada por "chave inválida": a VSL continua sozinha.
+- [ ] VSL EREGUMMY (ou outra com o nome transcrito de outro jeito): os takes são preparados sem parar em "Não localizei a primeira menção".
+- [ ] Squad → Previsão da task: o campo de menções vem preenchido; sem transcrição, **Transcrever e contar pelo app** preenche quando termina.

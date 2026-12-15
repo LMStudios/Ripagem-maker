@@ -526,6 +526,8 @@ def perform(task_id, action, data, expected_status):
             save_setup(task)
         except OSError:
             pass
+        from . import esteira
+        esteira.prevision_sent(task['id'])
     return {'ok': True, 'status': rows[0].get('status'), 'status_nome': STATUS_LABELS.get(rows[0].get('status'), '')}
 
 

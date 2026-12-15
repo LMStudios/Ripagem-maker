@@ -627,10 +627,49 @@
   if (keep) { keep.disabled = select.value === 'CLONAR'; if (keep.disabled) keep.checked = false; }
  }
 
+ // Task do Squad: a previsão sai depois da transcrição, com a quantidade de menções contada pelo app.
+ function squadPrevisionHTML(item) {
+  if (!item.squad_previsao) return '';
+  return `<section class="card rm-vsl-squad" data-squad-previsao data-ajuda="A task continua 'A iniciar' no Squad até a previsão ser enviada. O app já contou as menções na transcrição.">
+   <div><b>Envie a previsão ao Squad</b><p class="small mute">A transcrição terminou e as menções já estão contadas. Confira, informe a entrega para revisão e envie. A task passa para Em edição no Squad.</p></div>
+   <button class="btn pri" type="button" data-squad-previsao-open>Enviar previsão</button>
+  </section>`;
+ }
+
+ // Troca de modo de uso: respondida antes de começar, para o projeto não terminar sem adaptar o modo de uso.
+ function usageQuestionHTML(c) {
+  const options = first => `<option value="">${first}</option>` + (c.formas || []).map(f => `<option value="${esc(f.valor)}">${esc(f.rotulo)}</option>`).join('');
+  return `<fieldset class="rm-vsl-usage" data-usage-question>
+   <legend>${esc(c.rotulo)}</legend>
+   <p class="small mute">Exemplo: a VSL fala de gotas e o produto novo é em cápsulas. Com a troca, o app encontra as frases de uso e pede a sua conferência antes de gerar as falas.</p>
+   <div class="rm-rev-choice" role="radiogroup">
+    <label><input type="radio" name="rm-usage" value="nao"> Não, mesma forma e mesmo modo de uso</label>
+    <label><input type="radio" name="rm-usage" value="sim"> Sim, muda</label>
+   </div>
+   <div data-usage-detail hidden>
+    <div class="row"><label class="f">Forma na VSL original<select data-usage="forma_origem">${options('Escolha')}</select></label>
+    <label class="f">Forma do produto novo<select data-usage="forma_destino">${options('Escolha')}</select></label></div>
+    <label class="f" data-ajuda="Copie da task ou da ficha do produto. Se não souber, deixe vazio: o app não inventa e pede a sua conferência nas frases de uso.">Modo de uso do produto novo (opcional)<textarea data-usage="uso_novo" rows="2" maxlength="1000" placeholder="Ex.: tome 2 cápsulas por dia com água"></textarea></label>
+   </div>
+  </fieldset>`;
+ }
+
+ function readUsageQuestion(container) {
+  const box = container.querySelector('[data-usage-question]');
+  if (!box) return {};
+  const answer = box.querySelector('[name="rm-usage"]:checked')?.value;
+  if (!answer) throw Error('Responda se o produto novo tem outra forma ou outro modo de uso.');
+  if (answer === 'nao') return {troca_uso: 'nao'};
+  const value = key => box.querySelector(`[data-usage="${key}"]`).value.trim();
+  if (!value('forma_origem') || !value('forma_destino')) { box.querySelector('[data-usage="forma_origem"]').focus(); throw Error('Escolha a forma original e a forma nova.'); }
+  if (value('forma_origem') === value('forma_destino')) throw Error('A forma original e a nova precisam ser diferentes.');
+  return {troca_uso: 'sim', forma_origem: value('forma_origem'), forma_destino: value('forma_destino'), uso_novo: value('uso_novo')};
+ }
+
  function contextHTML(item, newSpeakers) {
   const a = item.acao || {};
   if (item.revisao) return reviewHTML(item, newSpeakers);
-  if (a.tipo === 'dados') return `<div class="rm-vsl-context">${(a.campos || []).map(c => `<label class="f" data-ajuda="A task não trouxe este dado e o app não inventa. Digite exatamente como deve aparecer na VSL.">${esc(c.rotulo)}<input data-field="${esc(c.campo)}" value="${esc(item[c.campo] || c.sugestao || '')}" maxlength="400" autocomplete="off"></label>${c.sugestao && !item[c.campo] ? '<p class="small mute">Sugestão tirada da task. Confira e clique em Continuar.</p>' : ''}`).join('')}</div>`;
+  if (a.tipo === 'dados') return `<div class="rm-vsl-context">${(a.campos || []).map(c => c.tipo === 'modo_uso' ? usageQuestionHTML(c) : `<label class="f" data-ajuda="A task não trouxe este dado e o app não inventa. Digite exatamente como deve aparecer na VSL.">${esc(c.rotulo)}<input data-field="${esc(c.campo)}" value="${esc(item[c.campo] || c.sugestao || '')}" maxlength="400" autocomplete="off"></label>${c.sugestao && !item[c.campo] ? '<p class="small mute">Sugestão tirada da task. Confira e clique em Continuar.</p>' : ''}`).join('')}</div>`;
   if (a.tipo === 'montar-ml') return `<div class="rm-vsl-context rm-ml-cuts">${[['start', 'Trecho de abertura'], ['end', 'Trecho da VSL base']].map(([side, label]) =>
     `<fieldset><legend>${label}</legend>${[['from', 'Início'], ['to', 'Fim']].map(([key, text]) => `<label class="f">${text}<input data-cut-side="${side}" data-cut-time="${key}" value="${esc(item.ml_cortes?.[side]?.[key] || '')}" placeholder="mm:ss"></label>`).join('')}</fieldset>`).join('')}</div>`;
   if (a.tipo === 'takes') return `<div class="rm-vsl-context"><label class="f" data-ajuda="A pasta com os vídeos do produto novo usados para cobrir os trechos trocados. Em Ajustes, a pasta raiz dos takes faz o app achar sozinho nas próximas VSLs.">Pasta dos takes de ${esc(item.produto_novo || 'produto novo')}<input id="rm-vsl-takes" placeholder="Cole ou arraste o caminho da pasta" autocomplete="off"></label></div>`;
@@ -700,6 +739,7 @@
   if (item.tipo === 'demanda' && !item.pasta) tools.push(['Usar outro vídeo', 'Envie ou indique o arquivo da VSL original.', {run: 'video'}]);
   if (item.tipo === 'demanda') tools.push(['Dados da demanda', 'Confira ou corrija o que foi lido da task.', {run: 'dados-demanda'}]);
   if (deliveryLinks(item)) tools.push(['Arquivos da entrega', 'XML, legenda e relatório separados.', {run: 'arquivos'}]);
+  tools.push(['Relatar problema', 'Copia um resumo sem chaves nem caminhos (versão, etapa, mensagem e erros) para colar na conversa com o suporte.', {run: 'relatar'}]);
   tools.push([item.arquivada ? 'Voltar para a lista' : 'Arquivar', item.arquivada ? 'Mostra de novo em VSL / Demandas.' : 'Tira da lista principal. Continua no histórico.', {run: 'arquivar'}]);
   tools.push(['Ferramentas avulsas', 'Transcrição, áudio, takes, legendas e XML fora da esteira.', {href: '#/ferramentas'}]);
   return tools;
@@ -726,9 +766,12 @@
    stopPlayer();
    const keepContext = body.querySelector('.rm-vsl-context');
    const values = keepContext ? Object.fromEntries([...keepContext.querySelectorAll('input[data-field],#rm-vsl-takes')].map(n => [n.dataset.field || n.id, n.value])) : {};
+   const usage = keepContext?.querySelector('[data-usage-question]') ? {answer: keepContext.querySelector('[name="rm-usage"]:checked')?.value,
+    fields: Object.fromEntries([...keepContext.querySelectorAll('[data-usage]')].map(n => [n.dataset.usage, n.value]))} : null;
    body.innerHTML = `
     <header class="rm-vsl-title"><div><h1>${esc(item.titulo || item.demanda || 'VSL')}</h1>
      <p class="rm-vsl-meta">${[item.produto_novo && `Produto novo <b>${esc(item.produto_novo)}</b>`, item.demanda && esc(item.demanda), item.squad && esc(item.squad), item.prazo && 'Prazo ' + esc(item.prazo)].filter(Boolean).map(x => `<span>${x}</span>`).join('')}</p></div>${chipOf(item.status)}</header>
+    ${squadPrevisionHTML(item)}
     <section class="card rm-vsl-now" data-status="${esc(item.status)}" data-ajuda="Aqui aparece só o que você precisa fazer nesta VSL. Todo o resto o app faz sozinho.">
      <p class="rm-vsl-ask">${running ? 'O que está acontecendo' : 'O que fazer agora'}</p>
      <h2>${esc(running ? NEXT[item.status] : item.status === 'concluida' ? NEXT.concluida : (item.mensagem || label))}</h2>
@@ -748,11 +791,34 @@
     ${stagesBox(item)}`;
    const box = $('#rm-vsl-stages-box'); if (box) box.ontoggle = () => { state.stagesOpen = box.open; };
    for (const [k, v] of Object.entries(values)) { const n = k === 'rm-vsl-takes' ? $('#rm-vsl-takes') : body.querySelector(`[data-field="${k}"]`); if (n) n.value = v; }
+   const usageBox = body.querySelector('[data-usage-question]');
+   if (usageBox) {
+    // A tela se redesenha sozinha a cada poucos segundos: a resposta em andamento não pode sumir.
+    const sync = () => { usageBox.querySelector('[data-usage-detail]').hidden = usageBox.querySelector('[name="rm-usage"]:checked')?.value !== 'sim'; };
+    if (usage?.answer) usageBox.querySelector(`[name="rm-usage"][value="${usage.answer}"]`).checked = true;
+    for (const [k, v] of Object.entries(usage?.fields || {})) { const n = usageBox.querySelector(`[data-usage="${k}"]`); if (n) n.value = v; }
+    usageBox.addEventListener('change', sync); sync();
+   }
    restorePicks(body);
    fillVoices();
    for (const select of body.querySelectorAll('[data-review="vozes"] select[data-voice]')) syncVoice(select);
    goStep(stepAt);
    bindVideo();
+   bindSquadPrevision();
+  };
+
+  const checkedTasks = new Set();
+  function bindSquadPrevision() {
+   const info = item.squad_previsao;
+   if (!info || !window.RMSquad) return;
+   const done = () => act(item.id, 'previsao-enviada').then(r => { item = r; lastJSON = JSON.stringify(r); draw(); }).catch(() => {});
+   // Previsão já enviada por outro caminho (site ou página do Squad): o card some sem pedir de novo.
+   if (!checkedTasks.has(info.task_id)) {
+    checkedTasks.add(info.task_id);
+    window.RMSquad.task(info.task_id).then(t => { if (t && t.status !== 'a_iniciar') done(); }).catch(() => {});
+   }
+   const button = $('#rm-vsl-body [data-squad-previsao-open]');
+   if (button) button.onclick = () => window.RMSquad.previsao(info.task_id, {usageChange: info.troca_uso}, done).catch(e => error(e.message));
   };
 
   const error = msg => { const n = $('#rm-vsl-error'); if (n) n.textContent = msg || ''; };
@@ -790,6 +856,16 @@
      return;
     }
     if (kind === 'abrir-pasta') { await post('/api/projetos/abrir-pasta', {pasta: item.pasta}); toast('Pasta aberta no ' + (navigator.platform.startsWith('Win') ? 'Explorador.' : 'Finder.')); return; }
+    if (kind === 'relatar') {
+     const report = await api('/api/esteira/relato?id=' + encodeURIComponent(item.id));
+     let copied = false;
+     try { await navigator.clipboard.writeText(report.texto); copied = true; } catch (e) {}
+     extra = `<div class="rm-vsl-report"><p class="small">${copied ? 'Copiado. Cole na conversa com o suporte, junto com o que você tentou fazer.' : 'Selecione e copie o texto abaixo para a conversa com o suporte.'} Não leva chaves, e-mails nem caminhos de arquivos.</p><textarea readonly rows="12" aria-label="Relato do problema">${esc(report.texto)}</textarea></div>`;
+     draw();
+     const area = $('.rm-vsl-report textarea'); if (area && !copied) { area.focus(); area.select(); }
+     if (copied) toast('Relato copiado.');
+     return;
+    }
     if (kind === 'arquivos') { extra = extra ? '' : `<div class="rm-vsl-files">${deliveryLinks(item)}</div>`; draw(); return; }
     if (kind === 'dados-demanda') { extra = extra ? '' : demandForm(item); draw(); bindDemandForm(); return; }
     if (kind === 'escolher-pasta') { const folder = await chooseFolder(); if (folder) { const n = $('#rm-vsl-takes'); if (n) n.value = folder; } return; }
@@ -852,7 +928,7 @@
     if (kind === 'dados') {
      const values = Object.fromEntries([...document.querySelectorAll('.rm-vsl-context [data-field]')].map(n => [n.dataset.field, n.value.trim()]));
      if (Object.values(values).some(v => !v)) throw Error('Preencha o campo para continuar.');
-     body = {valores: values};
+     body = {valores: {...values, ...readUsageQuestion(container)}};
     }
     if (kind === 'takes') {
      let folder = $('#rm-vsl-takes')?.value.trim();

@@ -138,7 +138,9 @@ class VisualTests(unittest.TestCase):
 
     def test_basis_uses_canonical_source_path(self):
         import os
-        self.assertEqual(V.basis(self.out),V.basis(Path(os.path.relpath(self.out,Path.cwd()))))
+        # Caminho relativo a partir da pasta de cima (no Windows, relpath não cruza de C: para D:).
+        previous=Path.cwd();os.chdir(self.out.parent);self.addCleanup(os.chdir,previous)
+        self.assertEqual(V.basis(self.out),V.basis(Path(self.out.name)))
 
     def test_appledouble_and_hidden_materials_are_ignored(self):
         from unittest.mock import patch

@@ -1,0 +1,93 @@
+# Publica a atualização online a partir da main, com a versão do arquivo VERSION.
+# Rodar em Actions → "Publicar atualização" → Run workflow (só aceita a branch main).
+#
+# 1. Roda os testes nos três sistemas (o mesmo workflow dos PRs).
+# 2. Gera o ZIP e o latest.json com distribuicao/gerar_atualizacao.py.
+# 3. Cria a release v<versão> no GitHub com os arquivos e a lista de módulos do motor.
+#    Se a versão já tem release, para: aumente VERSION e o CHANGELOG antes.
+# 4. Envia ao bucket ripagem-updates do Supabase só se os segredos SUPABASE_URL e
+#    SUPABASE_SERVICE_ROLE_KEY estiverem cadastrados no repositório. Sem eles, baixe os
+#    arquivos da release e envie pelo painel, como em distribuicao/COMO-GERAR-VERSOES.md.
+name: Publicar atualização
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  testes:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/testes.yml
+
+  publicar:
+    needs: testes
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Versão nova
+        id: versao
+        run: |
+          versao=$(tr -d '[:space:]' < VERSION)
+          echo "versao=$versao" >> "$GITHUB_OUTPUT"
+          if gh release view "v$versao" >/dev/null 2>&1; then
+            echo "::error::A versão $versao já foi publicada. Aumente VERSION e o CHANGELOG antes de publicar."
+            exit 1
+          fi
+          grep -q "^## $versao$" CHANGELOG.md || { echo "::error::O CHANGELOG não tem a seção ## $versao."; exit 1; }
+
+      - name: Módulos novos para o motor
+        run: |
+          python distribuicao/modulos_motor.py --lista > modulos.json
+          anterior=$(gh release list --limit 1 --json tagName --jq '.[0].tagName' || true)
+          if [ -n "$anterior" ] && gh release download "$anterior" --pattern modulos.json --output modulos-anterior.json 2>/dev/null; then
+            novos=$(python -c "import json;a=json.load(open('modulos-anterior.json'));b=json.load(open('modulos.json'));print(', '.join(sorted(set(b)-set(a))))")
+            if [ -n "$novos" ]; then
+              echo "::warning::Módulos usados pela primeira vez desde $anterior: $novos. No Mac, o motor instalado pode não ter esses módulos; confira com python distribuicao/modulos_motor.py num Mac com o app instalado ou gere um instalador novo."
+            fi
+          fi
+
+      - name: Pacote de atualização
+        id: pacote
+        run: |
+          zip=$(python distribuicao/gerar_atualizacao.py | tail -1)
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+          cp "${zip%.zip}.latest.json" latest.json
+
+      - name: Release no GitHub
+        run: |
+          versao='${{ steps.versao.outputs.versao }}'
+          awk -v v="## $versao" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notas.md
+          testar=$(awk -v v="## $versao" '$0==v{f=1;next} /^## /{f=0} f' qa/para-testar.md)
+          if [ -n "$testar" ]; then printf '\n### Para testar nas máquinas da equipe\n%s\n' "$testar" >> notas.md; fi
+          gh release create "v$versao" --target "$GITHUB_SHA" --title "Ripagem Maker $versao" --notes-file notas.md \
+            '${{ steps.pacote.outputs.zip }}' latest.json modulos.json
+
+      - name: Enviar ao Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::notice::Sem os segredos do Supabase: baixe o ZIP e o latest.json da release e envie pelo painel."
+            exit 0
+          fi
+          zip='${{ steps.pacote.outputs.zip }}'
+          enviar() {
+            curl --fail --silent --show-error -X POST "$SUPABASE_URL/storage/v1/object/ripagem-updates/$2" \
+              -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+              -H "x-upsert: true" -H "Content-Type: $3" --data-binary "@$1" > /dev/null
+          }
+          # O ZIP antes do catálogo: ninguém vê a versão nova antes de o arquivo existir.
+          enviar "$zip" "$(basename "$zip")" application/zip
+          enviar latest.json latest.json application/json
+          echo "::notice::Atualização ${{ steps.versao.outputs.versao }} publicada para a equipe."

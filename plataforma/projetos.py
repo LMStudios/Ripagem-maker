@@ -118,6 +118,75 @@ def all_projects():
     return rows
 
 
+# ---------- mesma VSL em outro projeto (reaproveitar transcrição e leitura da imagem)
+
+def video_id(video):
+    """Identifica o conteúdo do vídeo (tamanho, início e fim do arquivo), não o nome nem a data do arquivo."""
+    from . import transcricoes_pendentes as PEND
+    return PEND.fingerprint(video, {})
+
+
+def _source_file(folder):
+    return next((f for f in Path(folder).glob('_fonte.*') if f.is_file()), None)
+
+
+def record_source(out, video, lang='', second_half=False):
+    """Grava no projeto qual vídeo foi transcrito e como, para uma nova demanda da mesma VSL poder reaproveitar."""
+    stat = Path(video).stat()
+    return write_meta(out, fonte={'id': video_id(video), 'identidade': [stat.st_size, stat.st_mtime_ns],
+                                  'segunda_metade': bool(second_half), 'idioma': str(lang or '')})
+
+
+def same_video(video, second_half=False, lang='', exclude=None):
+    """Projeto mais recente com a transcrição deste mesmo vídeo, feita do mesmo jeito (vídeo inteiro ou só a segunda metade)."""
+    video = Path(video)
+    try:
+        size = video.stat().st_size
+    except OSError:
+        return None
+    wanted, found = None, []
+    for folder in all_projects():
+        if exclude and key(folder.resolve()) == key(Path(exclude).resolve()):
+            continue
+        meta = read_meta(folder)
+        source = meta.get('fonte') if isinstance(meta.get('fonte'), dict) else None
+        if source is None:
+            # Projeto de versão anterior: só confere o conteúdo quando o vídeo dele ainda existe e tem o mesmo tamanho.
+            old = _source_file(folder)
+            try:
+                if not old or old.stat().st_size != size:
+                    continue
+            except OSError:
+                continue
+            source = {'id': video_id(old), 'segunda_metade': meta.get('tipo') == 'otimizacao', 'idioma': ''}
+        wanted = wanted or video_id(video)
+        if source.get('id') != wanted or bool(source.get('segunda_metade')) != bool(second_half):
+            continue
+        if lang and source.get('idioma') and source['idioma'] != lang:
+            continue
+        found.append((str(meta.get('criado') or ''), folder, meta))
+    if not found:
+        return None
+    _, folder, meta = max(found, key=lambda row: row[0])
+    return {'pasta': folder.name, 'caminho': str(folder), 'nome': meta.get('nome') or folder.name, 'criado': meta.get('criado') or ''}
+
+
+def source_identity_of(folder):
+    """[tamanho, data] do vídeo de um projeto, mesmo depois de a limpeza apagar o vídeo (fica gravado no projeto)."""
+    old = _source_file(folder)
+    if old:
+        stat = old.stat()
+        return [stat.st_size, stat.st_mtime_ns]
+    source = read_meta(folder).get('fonte') or {}
+    if source.get('identidade'):
+        return list(source['identidade'])
+    try:
+        analysis = json.loads((Path(folder) / 'trocas/visuais/deteccao/estado.json').read_text(encoding='utf-8')).get('analise') or {}
+        return list(analysis['fonte']) if analysis.get('fonte') else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def active_folders(exclude=None):
     """Pastas usadas por tarefas na fila ou em andamento (não podem ser movidas nem limpas)."""
     from . import ml_core as M
@@ -249,7 +318,14 @@ def xml_paths(xml_file):
         text = Path(xml_file).read_text(encoding='utf-8', errors='replace')
     except OSError:
         return set()
-    return pathurls(text, os.name == 'nt')
+    # Resolvido como os arquivos do projeto: no Windows, C:\Users\RUNNER~1 e C:\Users\runneradmin são o mesmo.
+    result = set()
+    for path in pathurls(text, os.name == 'nt'):
+        try:
+            result.add(key(Path(path).resolve()))
+        except (OSError, ValueError):
+            result.add(path)
+    return result
 
 
 def pathurls(text, windows=False):
@@ -371,10 +447,24 @@ def _rewrite_paths(folder, old, new):
     changed = []
     olds = sorted(_variants(old), key=len, reverse=True)
     new = str(new)
+    real_old = str(Path(old).resolve())
+    def relocate(text):
+        """No Windows, o mesmo caminho pode estar gravado com outras maiúsculas ou com nomes curtos (RUNNER~1)."""
+        if os.name != 'nt' or not re.match(r'^(?:[A-Za-z]:[\\/]|\\\\)', text):
+            return None
+        try:
+            real = str(Path(text).resolve())
+        except (OSError, ValueError):
+            return None
+        if key(real) == key(real_old) or key(real).startswith(key(real_old) + '\\'):
+            return new + real[len(real_old):]
+        return None
     def walk(value):
         if isinstance(value, str):
             hit = _under(unicodedata.normalize('NFC', value), [unicodedata.normalize('NFC', o) for o in olds])
-            return new + unicodedata.normalize('NFC', value)[len(hit):] if hit else value
+            if hit:
+                return new + unicodedata.normalize('NFC', value)[len(hit):]
+            return relocate(value) or value
         if isinstance(value, list):
             return [walk(v) for v in value]
         if isinstance(value, dict):

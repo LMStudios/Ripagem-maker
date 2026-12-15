@@ -1,0 +1,198 @@
+{
+ "nome": "exemplo-grafia-diferente",
+ "descricao": "Exemplo sintético do caso EREGUMMY: a transcrição escreve \"Nagrestra\" e o produto foi cadastrado como \"Nagristra\". Os takes não podem parar.",
+ "origem": "sintetico",
+ "versao": "3.30.7",
+ "plano": {
+  "produto": "Nagristra",
+  "produto_novo": "Vitalix",
+  "itens": [
+   {
+    "id": "f1",
+    "origem": "produto",
+    "aprovado": true,
+    "inicio_ms": 1750,
+    "fim_ms": 3450,
+    "original": "Nagrestra helps you sleep.",
+    "novo": "Vitalix helps you sleep.",
+    "speaker": "A"
+   },
+   {
+    "id": "f2",
+    "origem": "produto",
+    "aprovado": true,
+    "inicio_ms": 3500,
+    "fim_ms": 5550,
+    "original": "I tried Nagrestra for thirty days.",
+    "novo": "I tried Vitalix for thirty days.",
+    "speaker": "A"
+   }
+  ]
+ },
+ "transcricao": {
+  "words": [
+   {
+    "text": "Doctors",
+    "start": 0,
+    "end": 300,
+    "speaker": "A"
+   },
+   {
+    "text": "hate",
+    "start": 350,
+    "end": 650,
+    "speaker": "A"
+   },
+   {
+    "text": "this",
+    "start": 700,
+    "end": 1000,
+    "speaker": "A"
+   },
+   {
+    "text": "simple",
+    "start": 1050,
+    "end": 1350,
+    "speaker": "A"
+   },
+   {
+    "text": "trick.",
+    "start": 1400,
+    "end": 1700,
+    "speaker": "A"
+   },
+   {
+    "text": "Nagrestra",
+    "start": 1750,
+    "end": 2050,
+    "speaker": "A"
+   },
+   {
+    "text": "helps",
+    "start": 2100,
+    "end": 2400,
+    "speaker": "A"
+   },
+   {
+    "text": "you",
+    "start": 2450,
+    "end": 2750,
+    "speaker": "A"
+   },
+   {
+    "text": "sleep.",
+    "start": 2800,
+    "end": 3100,
+    "speaker": "A"
+   },
+   {
+    "text": "I",
+    "start": 3150,
+    "end": 3450,
+    "speaker": "A"
+   },
+   {
+    "text": "tried",
+    "start": 3500,
+    "end": 3800,
+    "speaker": "A"
+   },
+   {
+    "text": "Nagrestra",
+    "start": 3850,
+    "end": 4150,
+    "speaker": "A"
+   },
+   {
+    "text": "for",
+    "start": 4200,
+    "end": 4500,
+    "speaker": "A"
+   },
+   {
+    "text": "thirty",
+    "start": 4550,
+    "end": 4850,
+    "speaker": "A"
+   },
+   {
+    "text": "days.",
+    "start": 4900,
+    "end": 5200,
+    "speaker": "A"
+   },
+   {
+    "text": "Today",
+    "start": 5250,
+    "end": 5550,
+    "speaker": "A"
+   },
+   {
+    "text": "you",
+    "start": 5600,
+    "end": 5900,
+    "speaker": "A"
+   },
+   {
+    "text": "can",
+    "start": 5950,
+    "end": 6250,
+    "speaker": "A"
+   },
+   {
+    "text": "get",
+    "start": 6300,
+    "end": 6600,
+    "speaker": "A"
+   },
+   {
+    "text": "six",
+    "start": 6650,
+    "end": 6950,
+    "speaker": "A"
+   },
+   {
+    "text": "bottles",
+    "start": 7000,
+    "end": 7300,
+    "speaker": "A"
+   },
+   {
+    "text": "of",
+    "start": 7350,
+    "end": 7650,
+    "speaker": "A"
+   },
+   {
+    "text": "Nagrestra",
+    "start": 7700,
+    "end": 8000,
+    "speaker": "A"
+   },
+   {
+    "text": "with",
+    "start": 8050,
+    "end": 8350,
+    "speaker": "A"
+   },
+   {
+    "text": "free",
+    "start": 8400,
+    "end": 8700,
+    "speaker": "A"
+   },
+   {
+    "text": "shipping.",
+    "start": 8750,
+    "end": 9050,
+    "speaker": "A"
+   }
+  ],
+  "audio_duration": 9.1
+ },
+ "esperado": {
+  "primeira_mencao_ms": 1750,
+  "mencoes": 3
+ },
+ "conferido": true
+}

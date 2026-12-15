@@ -55,7 +55,8 @@ class LoginIntegrationTests(TestCase):
             upload = Request('/upload', body={'fake': True})
             app.H.do_POST(upload)
             self.assertEqual(upload.status, 401)
-            self.assertEqual(upload.rfile.tell(), 0)
+            self.assertEqual(upload.body_read, 0)  # a rota não leu o envio antes do login
+            self.assertEqual(upload.rfile.tell(), len(upload.rfile.getvalue()))  # só descartado, para a conexão fechar sem erro
             check.assert_called_with(online=True)
             ready = Request('/api/recursos')
             app.H.do_GET(ready)

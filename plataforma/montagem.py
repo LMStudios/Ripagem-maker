@@ -41,7 +41,7 @@ def hold(job,out,path,frame,length,info):
     still=directory/(key+'.frame.png')
     try:
         M.run_proc(job,[M.FFMPEG,'-y','-v','error','-ss',f'{max(0,frame)/fps:.9f}','-i',str(path),'-an','-frames:v','1','-update','1',str(still)])
-        M.run_proc(job,[M.FFMPEG,'-y','-v','error','-loop','1','-framerate',str(fps),'-i',str(still),'-an','-frames:v',str(length),'-r',str(fps),'-fps_mode','cfr','-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',str(tmp)])
+        M.encode(job,lambda codec:[M.FFMPEG,'-y','-v','error','-loop','1','-framerate',str(fps),'-i',str(still),'-an','-frames:v',str(length),'-r',str(fps),'-fps_mode','cfr',*codec,'-pix_fmt','yuv420p','-movflags','+faststart',str(tmp)])
         if abs(T.probe(tmp,False)['duration']-length/fps)>max(.003,.2/fps):raise ValueError('Não foi possível estender a imagem para a fala inteira.')
         tmp.replace(target)
     finally:

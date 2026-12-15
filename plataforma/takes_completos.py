@@ -244,8 +244,8 @@ def render_still(job, out, segment, asset, file):
         temporary = target.with_name(target.stem + '-' + uuid.uuid4().hex + '.mp4')
         scale = f"scale={info['width']}:{info['height']}:force_original_aspect_ratio=increase,crop={info['width']}:{info['height']},setsar=1"
         try:
-            M.run_proc(job, [M.FFMPEG, '-y', '-v', 'error', '-loop', '1', '-framerate', str(fps), '-i', str(file),
-                             '-frames:v', str(frames), '-an', '-vf', scale, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(temporary)])
+            M.encode(job, lambda codec: [M.FFMPEG, '-y', '-v', 'error', '-loop', '1', '-framerate', str(fps), '-i', str(file),
+                                         '-frames:v', str(frames), '-an', '-vf', scale, *codec, '-pix_fmt', 'yuv420p', str(temporary)])
             temporary.replace(target)
         finally:
             temporary.unlink(missing_ok=True)

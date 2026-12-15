@@ -15,7 +15,7 @@ jobs:
         with: {python-version: '3.12'}
       - run: python -m pip install -r distribuicao/requirements.txt pyinstaller
       - if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        run: brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"  # o ffmpeg do Homebrew veio sem libass
       - run: npm ci
         working-directory: electron
       - run: npx install-electron

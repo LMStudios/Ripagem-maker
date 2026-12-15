@@ -252,3 +252,15 @@ html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--ac
 .rm-rev-compare-t{display:block;font-size:12px;font-weight:600;color:var(--mute);margin-bottom:2px}
 .rm-rev-compare .rm-rev-samples{border-top:0;padding-top:6px}
 .rm-rev-compare .rm-rev-sample{color:var(--ink);font-weight:600}
+.rm-vsl-report{margin-top:12px}
+.rm-vsl-report textarea{width:100%;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical}
+
+/* Troca de modo de uso, respondida antes de começar */
+.rm-vsl-usage { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 12px 14px; margin: 0; }
+.rm-vsl-usage legend { font-weight: 600; padding: 0 4px; }
+.rm-vsl-usage .rm-rev-choice { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.rm-vsl-usage [data-usage-detail] .row { gap: 12px; flex-wrap: wrap; }
+
+/* Previsão para o Squad, depois da transcrição */
+.rm-vsl-squad { display: flex; align-items: center; gap: 16px; justify-content: space-between; border-left: 4px solid var(--accent, #3b6ef5); }
+.rm-vsl-squad p { margin: 4px 0 0; }

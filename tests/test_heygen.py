@@ -674,6 +674,15 @@ class RouteTests(Base):
         self.assertEqual(self.opened, [started['url']])
         H.logout('heygen')
 
+    def test_refused_large_upload_still_returns_the_message(self):
+        """Arquivo do tipo errado: a rota recusa sem ler o envio. A mensagem tem de chegar, não "conexão interrompida" (Mac)."""
+        big = self.dir / 'grande.wav'
+        big.write_bytes(b'\0' * (8 * 1024 * 1024))
+        for _ in range(3):
+            code, bad = self.upload(big, 'foto')
+            self.assertEqual(code, 400)
+            self.assertIn('foto', bad['erro'])
+
     def test_uploads_consent_credit_authorization_and_generation_record(self):
         code, bad = self.upload(self.audio, 'foto')
         self.assertEqual(code, 400)

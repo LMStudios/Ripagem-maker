@@ -462,7 +462,59 @@ def missing_fields(demand):
         missing.append({'campo': 'oferta', 'rotulo': 'Preços dos kits (1/3/6 → [79-59-35])'})
     elif not demand.get('produto_novo') and not demand.get('oferta'):
         missing.append({'campo': 'produto_novo', 'rotulo': 'Produto novo'})
+    if usage_question_open(demand):
+        missing.append({'campo': 'troca_uso', 'tipo': 'modo_uso', 'rotulo': USAGE_QUESTION, 'formas': form_options()})
     return missing
+
+
+USAGE_QUESTION = 'O produto novo tem outra forma ou outro modo de uso?'
+
+
+def usage_question_open(demand):
+    """A troca de modo de uso é decidida antes de começar: sem resposta, o projeto terminaria sem adaptar o modo de uso."""
+    if demand.get('tipo_trabalho') in ('otimizacao', 'ml') or prices_only(demand):
+        return False
+    form = demand.get('forma') or {}
+    if form.get('origem') and form.get('destino'):
+        return False
+    if demand.get('troca_uso') is None and NO_USAGE_CHANGE.search(str(demand.get('modo_uso') or '')):
+        return False  # a demanda já diz por escrito que não muda
+    return demand.get('troca_uso') != 'nao'
+
+
+NO_USAGE_CHANGE = re.compile(r'^\s*(?:n[aã]o\b|nenhuma?\b|sem (?:troca|mudan[cç]a|altera[cç][aã]o)|mesm[oa]s?\b|igual|mant[eé]m|manter)', re.I)
+
+
+def usage_answer(demand):
+    """'sim', 'nao' ou '' (sem resposta): o que já se sabe sobre a troca de modo de uso desta demanda."""
+    form = demand.get('forma') or {}
+    if demand.get('troca_uso') in ('sim', 'nao'):
+        return demand['troca_uso']
+    if form.get('origem') and form.get('destino'):
+        return 'sim'
+    return 'nao' if NO_USAGE_CHANGE.search(str(demand.get('modo_uso') or '')) else ''
+
+
+def form_options():
+    from .formas import FORMS
+    return [{'valor': name, 'rotulo': form['pt'][1][:1].upper() + form['pt'][1][1:]} for name, form in FORMS.items()]
+
+
+def _usage_answer(clean):
+    """troca_uso=nao, ou sim com forma original e nova (o modo de uso novo só entra se o editor escrever)."""
+    from . import formas as FORMS
+    answer = clean.pop('troca_uso')
+    source, target, usage = clean.pop('forma_origem', ''), clean.pop('forma_destino', ''), clean.pop('uso_novo', '')
+    if answer == 'nao':
+        return {'troca_uso': 'nao', 'forma': {}, 'modo_uso': 'Sem troca de modo de uso'}
+    if answer != 'sim':
+        raise ValueError('Responda se o produto novo tem outra forma ou outro modo de uso.')
+    if source not in FORMS.FORMS or target not in FORMS.FORMS:
+        raise ValueError('Escolha a forma original e a forma nova do produto.')
+    FORMS.normalize({'ativo': True, 'origem': source, 'destino': target, 'uso_novo': usage})
+    names = {o['valor']: o['rotulo'] for o in form_options()}
+    return {'troca_uso': 'sim', 'forma': {'origem': source, 'destino': target}, 'uso_novo': usage,
+            'modo_uso': names[source] + ' → ' + names[target]}
 
 
 # ------------------------------------------------------------------ entrada de demandas
@@ -584,10 +636,14 @@ def ml_view(demand, info):
 
 
 def set_fields(did, values):
-    allowed = {'produto_novo', 'produto_antigo', 'vsl_url', 'video_local', 'oferta', 'modo_uso', 'titulo', 'prazo', 'squad', 'demanda'}
+    allowed = {'produto_novo', 'produto_antigo', 'vsl_url', 'video_local', 'oferta', 'modo_uso', 'titulo', 'prazo', 'squad', 'demanda',
+               'troca_uso', 'forma_origem', 'forma_destino', 'uso_novo'}
     if not isinstance(values, dict) or not values or any(k not in allowed for k in values):
         raise ValueError('Informe somente os dados da demanda.')
-    clean = {k: re.sub(r'\s+', ' ', str(v or '')).strip()[:400] for k, v in values.items()}
+    clean = {k: re.sub(r'\s+', ' ', str(v or '')).strip()[:1000 if k == 'uso_novo' else 400] for k, v in values.items()}
+    usage = _usage_answer(clean) if 'troca_uso' in clean else {}
+    if not usage and any(k in clean for k in ('forma_origem', 'forma_destino', 'uso_novo')):
+        raise ValueError('Responda se o produto novo tem outra forma ou outro modo de uso.')
     if 'vsl_url' in clean and clean['vsl_url'] and not URL.fullmatch(clean['vsl_url']):
         raise ValueError('Cole o link completo da VSL.')
     if 'video_local' in clean and clean['video_local'] and not Path(clean['video_local']).is_absolute():
@@ -596,10 +652,11 @@ def set_fields(did, values):
         current = load().get(did)
         if not current:
             raise ValueError('Demanda não encontrada.')
-        edited = dict(current.get('editados') or {}, **{k: True for k in clean})
+        edited = dict(current.get('editados') or {}, **{k: True for k in clean}, **{k: True for k in usage})
         if 'modo_uso' in clean:
             clean['forma'] = form_change(clean['modo_uso'])
-        return update(did, **clean, editados=edited, bloqueio=None)
+            clean['troca_uso'] = 'sim' if clean['forma'] else current.get('troca_uso')
+        return update(did, **clean, **usage, editados=edited, bloqueio=None)
 
 
 def archive(did, value=True):
@@ -847,6 +904,33 @@ def prices_only(demand):
     return demand.get('tipo_trabalho') == 'otimizacao' or (bool(demand.get('oferta')) and not demand.get('produto_novo'))
 
 
+def reuse_candidate(did, video):
+    """Projeto anterior com a transcrição deste mesmo vídeo, enquanto o editor ainda não decidiu se reaproveita."""
+    demand = load().get(did) or {}
+    if demand.get('reaproveitar') is not None:
+        return None
+    from . import projetos as PROJ
+    try:
+        found = PROJ.same_video(video, prices_only(demand), preferences().get('idioma') or '')
+    except (OSError, ValueError):
+        return None
+    if found and demand.get('pasta') and found['pasta'] == demand['pasta']:
+        return None
+    return found
+
+
+def reuse_message(found):
+    day = (found.get('criado') or '')[:10]
+    day = '/'.join(reversed(day.split('-'))) if day else ''
+    return (f'Esta VSL já foi transcrita no projeto “{found["nome"]}”' + (f' ({day})' if day else '') +
+            '. Reaproveitar a transcrição e a leitura da imagem? Textos, vozes, takes e XML são feitos de novo para esta demanda.')
+
+
+def reusing(demand):
+    choice = demand.get('reaproveitar') or {}
+    return choice.get('caminho') if choice.get('usar') and choice.get('caminho') and Path(choice['caminho'], 'transcricao_bruta.json').is_file() else None
+
+
 def _block(did, kind, message, **extra):
     update(did, bloqueio={'tipo': kind, 'mensagem': message, **extra})
     return view(did)
@@ -872,7 +956,9 @@ def open_demand(did, authorize=False, profile=None):
             # Baixar não depende do produto: a VSL já desce enquanto o editor responde.
             if demand.get('vsl_url') and not find_video(demand, prefs) and current['status'] not in ('baixando', 'preparando'):
                 start_prepare(did, url=demand['vsl_url'], profile=profile)
-            return _block(did, 'dados', 'Qual é o produto novo desta VSL?' if [m['campo'] for m in missing] == ['produto_novo']
+            fields = [m['campo'] for m in missing]
+            return _block(did, 'dados', 'Qual é o produto novo desta VSL?' if fields == ['produto_novo'] else USAGE_QUESTION if fields == ['troca_uso']
+                          else 'Antes de começar, responda as perguntas abaixo.' if 'troca_uso' in fields
                           else 'Falta ' + ', '.join(m['rotulo'].lower() for m in missing) + ' na demanda.', campos=missing)
         if not prefs['iniciar_automaticamente'] and not (authorize or demand.get('autorizado')):
             return _block(did, 'iniciar', 'A automação está configurada para começar só quando você pedir.')
@@ -888,7 +974,10 @@ def open_demand(did, authorize=False, profile=None):
                 limit = check_limits(T.probe(video)['duration'] / 60, prefs)
             except (OSError, ValueError, KeyError) as error:
                 return _block(did, 'video', 'Não consegui ler o vídeo da VSL (' + str(error)[:160] + '). Selecione outro arquivo.')
-            if limit:
+            reuse = reuse_candidate(did, video)
+            if reuse:
+                return _block(did, 'reaproveitar', reuse_message(reuse), projeto=reuse)
+            if limit and not reusing(demand):
                 return _block(did, 'limite', limit)
             return start_prepare(did, video=video, profile=profile)
         if demand.get('vsl_url'):
@@ -954,7 +1043,8 @@ def start_prepare(did, video=None, url=None, profile=None):
             meta = M.read_meta(vid) or {}
             try:
                 source = M.vdir(vid) / meta.get('arquivo', 'original.mp4')
-                if _ready(load().get(did) or {}):
+                reuse = reuse_candidate(did, source)
+                if _ready(load().get(did) or {}) and not reuse:
                     start_from_file(did, source, copy=False, profile=profile, job=job)
                 else:
                     # Sem autorização ou sem o produto novo ainda: o vídeo fica guardado e a transcrição começa
@@ -964,7 +1054,10 @@ def start_prepare(did, video=None, url=None, profile=None):
                     shutil.move(str(source), str(keep))
                     demand = load().get(did) or {}
                     update(did, video_local=str(keep), editados=dict(demand.get('editados') or {}, video_local=True))
-                    if _ready(load().get(did) or {}):
+                    if reuse:
+                        # Mesma VSL já transcrita em outro projeto: o editor decide antes de gastar outra transcrição.
+                        _block(did, 'reaproveitar', reuse_message(reuse), projeto=reuse)
+                    elif _ready(load().get(did) or {}):
                         start_from_file(did, keep, copy=True, profile=profile, job=job)
             finally:
                 shutil.rmtree(M.vdir(vid), ignore_errors=True)
@@ -1044,7 +1137,8 @@ def start_from_file(did, source, copy=True, profile=None, job=None, name=None):
     if not info['video']:
         raise ValueError('O arquivo da VSL precisa ter vídeo e áudio.')
     minutes = info['duration'] / 60
-    limit = check_limits(minutes, prefs)
+    reuse = reusing(demand)
+    limit = None if reuse else check_limits(minutes, prefs)
     if limit:
         raise ValueError(limit)
     UPLOADS.mkdir(parents=True, exist_ok=True)
@@ -1065,6 +1159,8 @@ def start_from_file(did, source, copy=True, profile=None, job=None, name=None):
             'novo': demand.get('produto_novo') or product, 'cut': True, 'auto_visual': True,
             'otimizacao': only_prices, 'precos_segunda_metade': only_prices, 'automatico': automatic, 'editor_profile': profile,
             'esteira': did, 'studio_started': demand.get('iniciado_epoch')}
+    if reuse:
+        prod['reaproveitar'] = reuse
     identity = demand.get('squad_identidade')
     if identity:
         prod.update(squad=identity['id'], squad_identidade=identity)
@@ -1084,7 +1180,8 @@ def start_from_file(did, source, copy=True, profile=None, job=None, name=None):
     except (ValueError, RuntimeError, OSError):
         dest.unlink(missing_ok=True)
         raise
-    record_usage(minutes)
+    if not reuse:
+        record_usage(minutes)  # reaproveitada não gasta minutos de transcrição
     update(did, transcricao_job=jid, bloqueio=None, iniciada=_now(), duracao_minutos=round(minutes, 1), video_origem=str(source) if copy else demand.get('vsl_url', ''))
     return view(did)
 
@@ -1263,6 +1360,30 @@ def _base_stages(video=False, transcribing_pct=None):
 
 
 def view(did, demand=None, *, detailed=False):
+    state = _view(did, demand, detailed=detailed)
+    if not did.startswith('squad-'):
+        return state
+    demand = load().get(did) or demand or {}  # _view pode ter acabado de ligar a pasta do projeto
+    if squad_prevision_pending(did, demand, state):
+        state['squad_previsao'] = {'task_id': did[len('squad-'):], 'troca_uso': usage_answer(demand)}
+    return state
+
+
+def squad_prevision_pending(did, demand, state):
+    """Task do Squad: a previsão é enviada depois da transcrição, com as menções já contadas pelo app."""
+    return (did.startswith('squad-') and demand.get('tipo_trabalho') in ('ripagem', 'otimizacao') and not demand.get('previsao_enviada')
+            and bool(demand.get('pasta')) and bool(state.get('pasta_existe')))
+
+
+def prevision_sent(task_id):
+    """Chamado quando a previsão chega ao Squad (pela tela da VSL ou pela página do Squad)."""
+    did = 'squad-' + str(task_id)
+    with LOCK:
+        if did in load():
+            update(did, previsao_enviada=_now())
+
+
+def _view(did, demand=None, *, detailed=False):
     demand = demand or load().get(did)
     if not demand:
         raise ValueError('Demanda não encontrada.')
@@ -1315,7 +1436,11 @@ def view(did, demand=None, *, detailed=False):
             'video': {'tipo': 'video', 'rotulo': 'Selecionar vídeo da VSL'},
             'limite': {'tipo': 'ajustes', 'rotulo': 'Ajustar limites'},
             'interrompida': {'tipo': 'reiniciar', 'rotulo': 'Retomar transcrição'},
+            'reaproveitar': {'tipo': 'reaproveitar', 'rotulo': 'Reaproveitar'},
         }.get(block.get('tipo'), {'tipo': 'reiniciar', 'rotulo': 'Tentar novamente'})
+        if block.get('tipo') == 'reaproveitar':
+            return info | {'status': 'pendencia', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': 0, 'acao': action,
+                           'secundaria': {'tipo': 'transcrever-de-novo', 'rotulo': 'Transcrever de novo'}}
         if block.get('tipo') == 'erro':
             text = block.get('mensagem', '')
             if 'ID de voz' in text or 'Voice ID' in text:
@@ -2214,6 +2339,17 @@ def act(card_id, action, body=None, profile=None):
         return _public(open_demand(card_id, profile=profile))
     if action == 'autorizar':
         return _public(open_demand(card_id, authorize=True, profile=profile))
+    if action in ('reaproveitar', 'transcrever-de-novo'):
+        found = ((load().get(card_id) or {}).get('bloqueio') or {}).get('projeto') or {}
+        use = action == 'reaproveitar'
+        if use and not found.get('caminho'):
+            raise ValueError('O projeto anterior não foi encontrado. Abra a VSL de novo.')
+        update(card_id, reaproveitar={'usar': use, 'caminho': found.get('caminho', '') if use else '', 'pasta': found.get('pasta', '')}, bloqueio=None)
+        return _public(open_demand(card_id, profile=profile))
+    if action == 'previsao-enviada':
+        # A task já saiu de "A iniciar" no Squad (previsão enviada pelo site ou por outra tela).
+        prevision_sent(card_id[len('squad-'):] if card_id.startswith('squad-') else card_id)
+        return _public(view(card_id))
     if action == 'dados':
         set_fields(card_id, body.get('valores') or {})
         return _public(open_demand(card_id, profile=profile))

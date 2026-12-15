@@ -124,3 +124,30 @@ class RenderTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SubtitleFilterTests(unittest.TestCase):
+    """FFmpeg sem libass (Homebrew 9.x): mensagem clara em vez de "Invalid argument"."""
+
+    def setUp(self):
+        M._FFMPEG_FILTERS.clear()
+        self.addCleanup(M._FFMPEG_FILTERS.clear)
+
+    def listing(self, text):
+        from types import SimpleNamespace
+        return patch.object(M.subprocess, 'run', return_value=SimpleNamespace(stdout=text, returncode=0))
+
+    def test_reads_filters_from_ffmpeg(self):
+        text = 'Filters:\n  T.. = Timeline support\n ... ass               V->V       Render ASS subtitles.\n T.. scale             V->V       Scale.\n'
+        with self.listing(text):
+            self.assertTrue(M.ffmpeg_has_filter('ass', 'ffmpeg-teste'))
+            self.assertFalse(M.ffmpeg_has_filter('drawtext', 'ffmpeg-teste'))
+
+    def test_unreadable_listing_lets_ffmpeg_decide(self):
+        with self.listing(''):
+            self.assertTrue(M.ffmpeg_has_filter('ass', 'ffmpeg-vazio'))
+
+    def test_montage_without_libass_explains_what_to_do(self):
+        with patch.object(M, 'ffmpeg_has_filter', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'libass'):
+                LV.Montage.command(object(), 0, 10, 'a.ass', 'out.mp4')
