@@ -1,5 +1,9 @@
 # Notas de versão
 
+## 3.31.4
+- Quando o vídeo inteiro não cabe na janela, o preparo automático encaixa o take no tempo disponível e preserva os intervalos vizinhos.
+- O XML avisa se a montagem perder todos os takes planejados. Na entrega de revisão, o app tenta recuperar as janelas que versões anteriores deixaram apenas como marcadores, usando os materiais já salvos.
+
 ## 3.31.3
 - Na revisão de modo de uso da tela da VSL, cada trecho já mostra o que o app achou (por exemplo, uma dose diferente da instrução confirmada) antes de você confirmar.
 - Se a frase estiver correta, explique por quê no campo do próprio trecho e confirme sem reescrever. O aviso diz qual trecho precisa de ajuste e abre esse trecho.

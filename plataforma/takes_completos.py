@@ -3,7 +3,7 @@ import math,random,uuid
 from pathlib import Path
 from . import trocas as T,montagem as MT,fechamento as FC
 
-def schedule(out,state,seed=None,job=None,preserve=False):
+def schedule(out,state,seed=None,job=None,preserve=False,fit_if_needed=False):
     from . import visuais as V
     from .workflow import require_takes
     require_takes(out)
@@ -96,6 +96,19 @@ def schedule(out,state,seed=None,job=None,preserve=False):
             start,end=original_start,original_end
             picks,choices,start,end,window=_attempt(state,pool,start,end,bound,first_frame,segments,fps,last,next_asset,usage,screen,rank,job)
             if picks is not None:used_pool=name;break
+        fitted = False
+        if picks is None and fit_if_needed and state.get('modo_takes') == 'inteiro':
+            fitted_state = dict(state, modo_takes='encaixar')
+            pool = []
+            for name, items in options:
+                pool.extend(a for a in items if a['kind'] == 'video' and a['id'] not in {b['id'] for b in pool})
+                if not pool:
+                    continue
+                picks,choices,start,end,window=_attempt(fitted_state,pool,original_start,original_end,bound,first_frame,segments,fps,last,next_asset,usage,screen,rank,job)
+                if picks is not None:
+                    used_pool, fitted = name, True
+                    notes.append({'mention':row['id'],'motivo':'Take ajustado à duração da janela, sem mover os intervalos vizinhos.'})
+                    break
         if picks is None:
             issues.append({'mention':row['id'],'code':'variedade' if state.get('modo_takes')=='encaixar' else 'duracao','inicio_ms':row['start'],'fim_ms':row['end'],'error':'Não há combinação de vídeos completos para esta janela sem repetir em sequência. Escolha vídeos compatíveis, ajuste os tempos ou ative “Permitir estender a janela visual”. Nenhum vídeo foi cortado ou congelado.'});continue
         if window:review.append(dict(window,mention=row['id'],kit=chosen_kit,janelas=len(row.get('intervalos_originais',[row['id']]))))
@@ -105,7 +118,7 @@ def schedule(out,state,seed=None,job=None,preserve=False):
         assets={a['id']:a for a in choices};lengths={a['id']:end-start if a['kind']=='imagem' else max(1,round(a['duration']*fps)) for a in choices}
         cursor=start
         for aid in picks:
-            asset=assets[aid];length=min(lengths[aid],end-cursor) if state.get('modo_takes')=='encaixar' else lengths[aid];segments.append({'mention':row['id'],'asset':aid,'kit':asset.get('kit') if (random_product or generic_fill) else chosen_kit,'sorteio_produto':random_product or generic_fill,'aleatorio_autorizado':authorized,'kit_detectado':row.get('kit'),'kit_padrao_aplicado':fallback,'substituto':used_pool if used_pool!=primary else None,'start_frame':cursor,'end_frame':cursor+length,'timeline_final':True,'timeline_fechada':state.get('modo_takes')=='inteiro','take_completo':length==lengths[aid]});usage[aid]=usage.get(aid,0)+1;screen[aid]=screen.get(aid,0)+length;cursor+=length;last=aid
+            asset=assets[aid];length=min(lengths[aid],end-cursor) if fitted or state.get('modo_takes')=='encaixar' else lengths[aid];segments.append({'mention':row['id'],'asset':aid,'kit':asset.get('kit') if (random_product or generic_fill) else chosen_kit,'sorteio_produto':random_product or generic_fill,'aleatorio_autorizado':authorized,'kit_detectado':row.get('kit'),'kit_padrao_aplicado':fallback,'substituto':used_pool if used_pool!=primary else None,'start_frame':cursor,'end_frame':cursor+length,'timeline_final':True,'timeline_fechada':state.get('modo_takes')=='inteiro','take_completo':length==lengths[aid]});usage[aid]=usage.get(aid,0)+1;screen[aid]=screen.get(aid,0)+length;cursor+=length;last=aid
     state.update(segments=segments,issues=issues,revisao_intervalos=review,fallbacks=notes+[{'mention':r['id'],'kit_detectado':r.get('kit'),'motivo':'Potes aleatórios autorizados pelo usuário; conferir quantidade visual.'} for r in rows if V.random_authorized(state,r)],prepared=None,fps=fps,timeline_final=True,timeline_fechada=state.get('modo_takes')=='inteiro',coverage_mentions=[r for r in rows if r.get('fala')]);V.write(out,state);return state
 
 

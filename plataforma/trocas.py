@@ -693,6 +693,14 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         if not (visual_state.get('sem_takes') or visual_state.get('incluir')):
             raise ValueError('Prepare os takes ou escolha manter as imagens atuais antes do XML de revisão.')
     visuals=VIS.valid_prepared(out,not visual_only) if VIS.path(out).exists() or visual_only else []
+    if VIS.path(out).exists():
+        visual_state = VIS.load(out)
+        if not visual_state.get('sem_takes') and not visuals and (
+            visual_state.get('segments') or (visual_state.get('prepared') or {}).get('segments')
+            or visual_state.get('marcados_automaticamente') or visual_state.get('issues')
+            or any(not VIS.manual_authorized(visual_state, row) for row in VIS.covered_mentions(out, visual_state))
+        ):
+            raise ValueError('A montagem ficou sem takes em V2. Reprepare os takes com os materiais e janelas já salvos, ou confirme manter as imagens atuais.')
     src=source(out);info=probe(src);fps=info['fps'];frames=round(info['duration']*fps)
     if revisao_pendencias:
         rows, selected, coverage = _review_audio(out, plan, fps)
@@ -830,6 +838,9 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         track=seq.findall('media/video/track')[1]
         for i,v in enumerate(visuals):
             if v.get('timeline_fechada'):clip(track,Path(out)/v['file'],v['start_frame'],v['end_frame'],0,'video','visual-completo-'+str(i),video_only=True)
+    if visuals and (not info['video'] or not any(
+            c.get('id', '').startswith('visual-') for c in seq.findall('media/video/track[2]/clipitem'))):
+        raise ValueError('Os takes preparados não chegaram à faixa V2. O XML não foi salvo.')
     from .nomes_arquivos import write_xml
     if not visual_only:
         checked=coverage if not revisao_pendencias else {'itens':[r for r in coverage['itens'] if r['status']=='coberta']}
@@ -1079,6 +1090,8 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
             raise ValueError('Gere o XML de revisão diretamente para marcar as pendências.')
         if job.cancel:raise M.Cancelled()
         job.step = 'Gerando XML de revisão com pendências de áudio marcadas'
+        from . import visuais as VIS
+        VIS.recover_duration_markers(job, out)
         expected = preview_signature(out)
         result = export_xml(out,job=job,revisao_pendencias=True)
         xml = Path(out) / result['xml']
