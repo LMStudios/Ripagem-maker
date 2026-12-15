@@ -265,3 +265,4 @@ html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--ac
 /* Previsão para o Squad, depois da transcrição */
 .rm-vsl-squad { display: flex; align-items: center; gap: 16px; justify-content: space-between; border-left: 4px solid var(--accent, #3b6ef5); }
 .rm-vsl-squad p { margin: 4px 0 0; }
+.rm-rev-why{margin:10px 0 8px}.rm-rev-why .f{margin-top:6px}
