@@ -551,9 +551,10 @@
      </div>
      ${samples ? `<div class="rm-rev-samples" data-ajuda="Amostras de cada pessoa da VSL, para comparar com a fala nova.">${samples}</div>` : ''}</div>`));
   if (r.tipo === 'vozes') return `<div class="rm-vsl-review" data-review="vozes">
+    ${r.motivo ? `<p class="rm-vsl-voice-refused" data-voice-refused>${esc(r.motivo)}</p>` : ''}
     <p class="small mute">Ouça a amostra de quem fala e informe o ID da voz que vai gravar as falas novas.</p>
     ${r.speakers.map(x => `<div class="rm-rev" data-speaker="${esc(x.speaker)}">
-     <div class="rm-rev-top"><b>Speaker ${esc(x.speaker)}</b></div>
+     <div class="rm-rev-top"><b>Speaker ${esc(x.speaker)}</b>${x.voz_recusada ? `<span class="small mute">Voz recusada: <code>${esc(x.voz_recusada)}</code></span>` : ''}</div>
      ${x.amostra ? player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker) : ''}
      <label class="f" data-ajuda="O ID da voz no serviço de voz configurado em Ajustes → Integrações (por exemplo, o Voice ID do ElevenLabs).">ID da voz<input data-voice="${esc(x.speaker)}" autocomplete="off" maxlength="200" placeholder="Cole o ID da voz"></label>
      <label class="rm-auto-check" data-ajuda="Guarda esta voz em Ajustes. Nas próximas VSLs o speaker ${esc(x.speaker)} usa esta voz sem perguntar."><input type="checkbox" data-voice-default="${esc(x.speaker)}" checked> Usar nas próximas VSLs</label>
