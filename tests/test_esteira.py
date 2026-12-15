@@ -364,7 +364,7 @@ class FlowTests(unittest.TestCase):
             self.assertFalse(self.started, 'nada começa antes da resposta')
             E.act(did, 'reaproveitar')
             self.wait_prepare(did)
-            self.assertEqual(self.started[0][3]['reaproveitar'], str(old))
+            self.assertEqual(Path(self.started[0][3]['reaproveitar']).resolve(), old.resolve())
             self.assertEqual(E.usage(), 0, 'transcrição reaproveitada não conta minutos')
             # Outra demanda da mesma VSL: o editor prefere transcrever de novo.
             other = E.add(f'Produto novo: Outra\nModo de uso: sem troca\nArquivo: {video}')['id']
