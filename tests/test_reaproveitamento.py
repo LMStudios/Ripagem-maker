@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import app
 from plataforma import armazenamento as STORAGE, projetos as P
-from tests.test_esteira import make_video
+from test_esteira import make_video
 
 TRANSCRIPT = {'text': 'Velho funciona.', 'utterances': [{'speaker': 'A', 'start': 0, 'end': 1500, 'text': 'Velho funciona.',
                                                           'words': [{'text': 'Velho', 'start': 0, 'end': 600, 'speaker': 'A'},
