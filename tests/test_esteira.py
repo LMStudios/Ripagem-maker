@@ -126,6 +126,39 @@ class FlowTests(unittest.TestCase):
         E.TRANSCRIPTIONS[jid] = {'status': 'running', 'step': 'Transcrevendo', 'pct': 40}
         return jid
 
+    def test_manual_project_needs_no_squad_and_has_its_own_identity(self):
+        fields = {'titulo': 'Minha VSL', 'produto_novo': 'Nova'}
+        first = E.add_manual(fields)
+        second = E.add_manual(fields)
+        self.assertNotEqual(first['id'], second['id'])
+        self.assertEqual((first['titulo'], first['produto_novo'], first['squad'], first['origem']),
+                         ('Minha VSL', 'Nova', '', 'manual'))
+        self.assertEqual(E.view(first['id'])['status'], 'nova')
+
+    def test_pause_during_transcription_prevents_automatic_handoff(self):
+        demand = E.add_manual({'titulo': 'Minha VSL', 'produto_novo': 'Nova'})
+        did = demand['id']
+        E.update(did, transcricao_job='transcript')
+        E.TRANSCRIPTIONS['transcript'] = {'status': 'running', 'pct': 50}
+        self.assertEqual(E.view(did)['acao']['tipo'], 'pausar')
+        self.assertIn('transcrição', E.pause(did)['mensagem'])
+        self.assertEqual(E.open_demand(did)['acao']['tipo'], 'retomar')
+        out = self.root / 'projeto'
+        out.mkdir()
+        with patch.object(A, 'submit') as submit:
+            E.initialize_transcribed(did, out, {'vozes': {}}, 'Original')
+        submit.assert_not_called()
+        self.assertTrue(A.load(out)['pausa_manual'])
+
+    def test_pause_cancels_queued_video_preparation(self):
+        demand = E.add_manual({'titulo': 'Minha VSL', 'produto_novo': 'Nova'})
+        job = M.Job('esteira_preparar', 'Preparando o vídeo', lambda job: None)
+        E.update(demand['id'], preparo_job=job.id)
+        with patch.dict(M.JOBS, {job.id: job}):
+            self.assertEqual(E.pause(demand['id'])['acao']['tipo'], 'retomar')
+        self.assertTrue(job.cancel)
+        self.assertEqual(job.status, 'cancelado')
+
     def wait_prepare(self, did):
         for _ in range(600):
             state = E.view(did)

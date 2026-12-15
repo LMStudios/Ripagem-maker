@@ -537,12 +537,21 @@ def add(text, origem='colada', chave=None):
         record.update(data)
         record.update({k: existing[k] for k in edited if k in existing})
         for key in ('pasta', 'transcricao_job', 'preparo_job', 'pasta_takes', 'autorizado', 'bloqueio', 'arquivada', 'editados', 'fonte_mtime',
-                    'iniciada', 'auto', 'arquivo_demanda'):
+                    'iniciada', 'auto', 'arquivo_demanda', 'pausa_manual'):
             if key in existing:
                 record[key] = existing[key]
         demands[did] = record
         save(demands)
         return record
+
+
+def add_manual(body):
+    title, product, url = (str(body.get(key) or '').strip() for key in ('titulo', 'produto_novo', 'vsl_url'))
+    if not title or not product or len(title) > 400 or len(product) > 400:
+        raise ValueError('Informe o nome do projeto e o produto novo (até 400 caracteres).')
+    if url and (len(url) > 2000 or not URL.fullmatch(url)):
+        raise ValueError('Cole o link completo da VSL.')
+    return add({'titulo': title, 'produto_novo': product, 'vsl_url': url}, 'manual', uuid.uuid4().hex)
 
 
 def squad_inbox():
@@ -942,6 +951,8 @@ def open_demand(did, authorize=False, profile=None):
         demand = load().get(did)
         if not demand:
             raise ValueError('Demanda não encontrada.')
+        if demand.get('pausa_manual'):
+            return view(did)
         if authorize:
             demand = update(did, autorizado=True, bloqueio=None if (demand.get('bloqueio') or {}).get('tipo') in ('autorizacao', 'iniciar') else demand.get('bloqueio'))
         current = view(did)
@@ -1018,7 +1029,7 @@ def product_suggestion(demand, prefs=None):
 
 
 def _ready(demand):
-    return may_spend(demand) and not missing_fields(demand)
+    return not demand.get('pausa_manual') and may_spend(demand) and not missing_fields(demand)
 
 
 def _resume_if_possible(state):
@@ -1176,13 +1187,25 @@ def start_from_file(did, source, copy=True, profile=None, job=None, name=None):
     except ValueError:
         prod['nomenclatura'] = ID.for_new_project({}, profile)
     try:
-        jid = STARTER(dest, name or source.name, prefs['idioma'], prod)
+        with LOCK:
+            if (load().get(did) or {}).get('pausa_manual') or (job and job.cancel):
+                if not copy:
+                    keep = ROOT / 'videos' / (did + dest.suffix)
+                    keep.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(dest), str(keep))
+                    update(did, video_local=str(keep))
+                else:
+                    dest.unlink(missing_ok=True)
+                from .ml_core import Cancelled
+                raise Cancelled()
+            jid = STARTER(dest, name or source.name, prefs['idioma'], prod)
+            update(did, transcricao_job=jid, bloqueio=None, iniciada=_now(), duracao_minutos=round(minutes, 1),
+                   video_origem=str(source) if copy else demand.get('vsl_url', ''))
     except (ValueError, RuntimeError, OSError):
         dest.unlink(missing_ok=True)
         raise
     if not reuse:
         record_usage(minutes)  # reaproveitada não gasta minutos de transcrição
-    update(did, transcricao_job=jid, bloqueio=None, iniciada=_now(), duracao_minutos=round(minutes, 1), video_origem=str(source) if copy else demand.get('vsl_url', ''))
     return view(did)
 
 
@@ -1218,24 +1241,50 @@ def provide_takes(did, folder):
     return view(did)
 
 
-def resume(did):
+def resume(did, profile=None):
     from . import automatico as AUTO
-    out = project_dir(load().get(did) or {})
-    if not out:
-        return open_demand(did)
-    try:
-        AUTO.submit(out)
-    except ValueError as error:
-        raise ValueError(str(error)) from None
-    return view(did)
+    with LOCK:
+        demand = load().get(did)
+        if not demand:
+            raise ValueError('Demanda não encontrada.')
+        out = project_dir(demand)
+        if out:
+            AUTO.submit(out)
+            update(did, pausa_manual=False)
+            return view(did)
+        if demand.get('pausa_manual'):
+            from . import ml_core as M
+            prep = M.JOBS.get(demand.get('preparo_job'))
+            if prep and prep.status in ('na_fila', 'executando'):
+                raise ValueError('Aguarde a interrupção terminar antes de continuar.')
+            update(did, pausa_manual=False)
+        return open_demand(did, profile=profile)
 
 
 def pause(did):
+    from . import automatico as AUTO, ml_core as M
+    with LOCK:
+        demand = load().get(did)
+        if not demand:
+            raise ValueError('Demanda não encontrada.')
+        out = project_dir(demand)
+        if out:
+            AUTO.pause(out)
+        elif demand.get('tipo_trabalho') != 'ml':
+            update(did, pausa_manual=True)
+            prep = M.JOBS.get(demand.get('preparo_job'))
+            if prep and prep.status in ('na_fila', 'executando'):
+                M.cancel_job(prep.id)
+        return view(did)
+
+
+def initialize_transcribed(did, out, config, product):
     from . import automatico as AUTO
-    out = project_dir(load().get(did) or {})
-    if out:
-        AUTO.pause(out)
-    return view(did)
+    with LOCK:
+        demand = load().get(did) or {}
+        AUTO.initialize(out, config, product, paused=bool(demand.get('pausa_manual')))
+        if demand:
+            update(did, pasta=out.name)
 
 
 # ------------------------------------------------------------------ estado
@@ -1401,18 +1450,26 @@ def _view(did, demand=None, *, detailed=False):
     if out:
         return info | project_state(out, detailed=detailed)
     job = _transcription(demand)
+    from . import ml_core as M
+    prep = M.JOBS.get(demand.get('preparo_job') or '')
+    if demand.get('pausa_manual'):
+        stopping = bool(prep and prep.status in ('na_fila', 'executando'))
+        transcribing = bool(job and job.get('status') == 'running')
+        return info | {'status': 'revisao', 'mensagem': (
+            'Pausa solicitada. A transcrição em andamento será salva antes de parar.'
+            if transcribing else 'Interrompendo o preparo…' if stopping else 'Processamento interrompido. Continue quando quiser.'),
+            'etapas': _base_stages(transcribing), 'progresso': 0,
+            'acao': None if stopping else {'tipo': 'retomar', 'rotulo': 'Continuar processamento'}}
     if job and job.get('status') == 'running':
         rows = _base_stages(True)
         pct = float(job.get('pct') or 0) / 100
         return info | {'status': 'transcrevendo', 'mensagem': job.get('step') or 'Transcrevendo', 'etapas': rows,
-                       'progresso': _progress(rows, pct), 'acao': None}
+                       'progresso': _progress(rows, pct), 'acao': {'tipo': 'pausar', 'rotulo': 'Parar após a transcrição'}}
     if job and job.get('status') == 'error':
         return info | {'status': 'erro', 'mensagem': job.get('step') or 'A transcrição falhou.', 'etapas': _base_stages(True),
                        'progresso': 5, 'acao': {'tipo': 'reiniciar', 'rotulo': 'Tentar novamente'}}
     if demand.get('transcricao_job') and not job and not demand.get('pasta'):
         block = block or {'tipo': 'interrompida', 'mensagem': 'A transcrição foi interrompida quando o app fechou.'}
-    from . import ml_core as M
-    prep = M.JOBS.get(demand.get('preparo_job') or '')
     if prep and prep.status in ('na_fila', 'executando'):
         rows = _base_stages(False)
         downloading = prep.title.startswith('Baixando')
@@ -1420,10 +1477,12 @@ def _view(did, demand=None, *, detailed=False):
         if (block or {}).get('tipo') == 'dados' and missing_fields(demand):
             return info | {'status': 'pendencia', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': round(5 * (prep.pct or 0)),
                            'acao': {'tipo': 'dados', 'rotulo': 'Continuar', 'campos': block.get('campos') or []},
-                           'aviso': 'A VSL já está baixando. Responda e o app continua sozinho.'}
+                           'aviso': 'A VSL já está baixando. Responda e o app continua sozinho.',
+                           'secundaria': {'tipo': 'pausar', 'rotulo': 'Interromper'}}
         return info | {'status': 'baixando' if downloading else 'preparando', 'mensagem': prep.step or prep.title, 'etapas': rows,
                        'progresso': round(5 * (prep.pct or 0)),
-                       'acao': {'tipo': 'autorizar', 'rotulo': 'Autorizar transcrição'} if waiting else None,
+                       'acao': {'tipo': 'autorizar', 'rotulo': 'Autorizar transcrição'} if waiting else {'tipo': 'pausar', 'rotulo': 'Interromper'},
+                       'secundaria': {'tipo': 'pausar', 'rotulo': 'Interromper'} if waiting else None,
                        'aviso': 'Enquanto a VSL baixa, autorize os créditos para a transcrição começar sozinha no fim do download.' if waiting else ''}
     if prep and prep.status == 'erro' and not demand.get('transcricao_job'):
         block = {'tipo': 'erro', 'mensagem': prep.error or 'Não foi possível preparar o vídeo da VSL.'}
@@ -2362,7 +2421,7 @@ def act(card_id, action, body=None, profile=None):
         apply_review(out, action, body)
         return _public(view(card_id))
     if action == 'retomar':
-        return _public(resume(card_id))
+        return _public(resume(card_id, profile=profile))
     if action == 'pausar':
         return _public(pause(card_id))
     if action == 'arquivar':

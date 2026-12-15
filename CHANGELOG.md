@@ -1,5 +1,9 @@
 # Notas de versão
 
+## 3.31.1
+- Crie um projeto de VSL na tela inicial, com link ou vídeo do computador, sem precisar de uma demanda do Squad.
+- Interrompa o download, o preparo ou a automação pela tela da VSL. Se a transcrição já começou, use Parar após a transcrição para salvar o resultado e pausar antes das próximas etapas.
+
 ## 3.31.0
 - Antes de começar uma VSL pela tela inicial (Começar, Iniciar edição das tasks do Squad, Colar demanda ou início automático), o app pergunta se o produto novo tem outra forma ou outro modo de uso. Com "Sim", o editor escolhe a forma original e a nova e, se tiver, o modo de uso novo. A adaptação e a conferência do modo de uso passam a acontecer nesses caminhos também. Se a task já diz a troca ("cápsulas para gotas") ou que não muda ("sem troca"), a pergunta não aparece.
 - Tasks de ripagem e otimização do Squad: a previsão é enviada depois da transcrição, com as menções já contadas. Em Iniciar edição, o app abre a tela da VSL, baixa e transcreve. A task continua "A iniciar" no Squad até a previsão ser enviada pelo card "Envie a previsão ao Squad". A resposta sobre o modo de uso vem marcada. Antes, pela tela inicial, a previsão nunca era enviada.

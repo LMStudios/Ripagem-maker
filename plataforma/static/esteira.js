@@ -61,7 +61,7 @@
    precos: 'Mantém as falas com o preço certo, gera de novo as outras e continua sozinho.',
    audios: 'Aprova os áudios marcados como certos, regera os que eram de outro speaker e continua sozinho.',
    speakers: 'Grava quem fala em cada trecho, gera as falas com a voz certa e continua sozinho.',
-   pausar: 'Para o processamento. Nada se perde; você continua depois.',
+   pausar: 'Interrompe a preparação ou a automação. Uma transcrição em curso é salva antes da pausa.',
    'escolher-pasta': 'Abre a janela do computador para escolher a pasta.',
    ajustes: 'Abre Ajustes para mudar os limites de minutos de transcrição.',
   },
@@ -222,8 +222,15 @@
   view.innerHTML = `<div class="rm-vsl">
    <header class="rm-today-head">
     <div><p class="rm-today-date">Hoje · ${esc(today)}</p><h1 id="rm-today-title">Carregando…</h1><p class="rm-today-sub" id="rm-today-sub"></p></div>
-    <div class="row"><a class="btn ghost" href="#/squad">Demandas do Squad</a><button class="btn ghost" type="button" id="rm-vsl-new" data-ajuda="Cole aqui a task do squad. As tasks da pasta do squad (Ajustes) entram e começam sozinhas, sem precisar deste botão.">+ Colar demanda</button></div>
+    <div class="row"><button class="btn pri" type="button" id="rm-vsl-manual">Novo projeto</button><a class="btn ghost" href="#/squad">Demandas do Squad</a><button class="btn ghost" type="button" id="rm-vsl-new" data-ajuda="Cole aqui a task do squad. As tasks da pasta do squad (Ajustes) entram e começam sozinhas, sem precisar deste botão.">+ Colar demanda</button></div>
    </header>
+   <form class="card rm-vsl-paste" id="rm-vsl-manual-form" hidden>
+    <label class="f">Nome do projeto<input name="titulo" required maxlength="400"></label>
+    <label class="f">Produto novo<input name="produto_novo" required maxlength="400"></label>
+    <label class="f">Link do vídeo (opcional)<input name="vsl_url" type="url" maxlength="2000"></label>
+    <p class="small mute">Se você deixar o link vazio, poderá escolher um vídeo do computador.</p>
+    <div class="row"><button class="btn pri" type="submit">Criar projeto</button><span class="small" data-manual-status role="status"></span></div>
+   </form>
    <section class="card rm-vsl-paste" id="rm-vsl-paste" hidden>
     <label class="f" for="rm-vsl-text">Cole a task do squad de ripagem</label>
     <textarea id="rm-vsl-text" rows="7" placeholder="VSL, produto novo, link ou arquivo do vídeo, oferta, prazo…"></textarea>
@@ -239,7 +246,24 @@
     <div id="rm-vsl-groups"></div>
    </details>
   </div>`;
-  $('#rm-vsl-new').onclick = () => { const box = $('#rm-vsl-paste'); box.hidden = !box.hidden; if (!box.hidden) $('#rm-vsl-text').focus(); };
+  const manual = $('#rm-vsl-manual-form');
+  $('#rm-vsl-manual').onclick = () => {
+   manual.hidden = !manual.hidden;
+   if (!manual.hidden) { $('#rm-vsl-paste').hidden = true; manual.elements.titulo.focus(); }
+  };
+  manual.onsubmit = async event => {
+   event.preventDefault();
+   const button = event.submitter;
+   const status = manual.querySelector('[data-manual-status]');
+   button.disabled = true;
+   status.textContent = 'Criando projeto…';
+   try {
+    const item = await post('/api/esteira/projetos', Object.fromEntries(new FormData(manual)));
+    location.hash = '#/vsl?id=' + encodeURIComponent(item.id);
+   } catch (error) { status.textContent = error.message; }
+   finally { button.disabled = false; }
+  };
+  $('#rm-vsl-new').onclick = () => { const box = $('#rm-vsl-paste'); box.hidden = !box.hidden; if (!box.hidden) { manual.hidden = true; $('#rm-vsl-text').focus(); } };
   $('#rm-vsl-search').oninput = e => { state.filter = e.target.value; if (state.data) drawBoard(state.data); };
   $('#rm-vsl-add').onclick = async e => {
    const text = $('#rm-vsl-text').value.trim(); const status = $('#rm-vsl-paste-status');
@@ -734,7 +758,6 @@
     tools.push(['Corrigir identificação no estúdio', 'Abrir o editor completo na busca do produto.', {href: studio(item, 3, true)}]);
    tools.push(['Abrir pasta do projeto', 'Mostra os arquivos deste trabalho no computador.', {run: 'abrir-pasta'}]);
   }
-  if (item.automatico && item.status === 'processando') tools.push(['Pausar a automação', 'Os materiais salvos são reaproveitados ao retomar.', {run: 'pausar'}]);
   if (item.automatico && ['revisao', 'erro'].includes(item.status)) tools.push(['Retomar a automação', 'Continua da etapa em que parou.', {run: 'retomar'}]);
   if (item.tipo === 'demanda' && !item.pasta) tools.push(['Usar outro vídeo', 'Envie ou indique o arquivo da VSL original.', {run: 'video'}]);
   if (item.tipo === 'demanda') tools.push(['Dados da demanda', 'Confira ou corrija o que foi lido da task.', {run: 'dados-demanda'}]);

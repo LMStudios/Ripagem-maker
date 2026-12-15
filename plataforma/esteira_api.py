@@ -77,6 +77,9 @@ def handle(handler, method, path):
             _send(handler, 200, E.preferences() | {'consumo_mes': E.usage()})
         elif method == 'POST' and path == '/api/esteira/ajustes':
             _send(handler, 200, E.preferences(_body(handler)) | {'consumo_mes': E.usage()})
+        elif method == 'POST' and path == '/api/esteira/projetos':
+            record = E.add_manual(_body(handler))
+            _send(handler, 200, E.detail(record['id']))
         elif method == 'POST' and path == '/api/esteira/demandas':
             body = _body(handler)
             text = body.get('texto')
@@ -97,7 +100,8 @@ def handle(handler, method, path):
         elif method == 'POST' and path == '/api/esteira/acao':
             body = _body(handler)
             action = str(body.get('acao', ''))
-            if action in STARTS:
+            if action in STARTS or (action == 'retomar' and not str(body.get('id', '')).startswith('projeto:')
+                                    and not E.project_dir(E.load().get(str(body.get('id', ''))) or {})):
                 profile = _fresh_profile(handler)
             _send(handler, 200, E.act(str(body.get('id', '')), action, body, profile))
         elif method == 'POST' and path == '/api/esteira/video':

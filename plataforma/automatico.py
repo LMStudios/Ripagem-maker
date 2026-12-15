@@ -65,15 +65,18 @@ def validate(config, prices):
             'vozes': voices, 'autoriza': True, 'fluxo_squad': config.get('fluxo_squad') is True, 'renderizar_video': config.get('renderizar_video') is True}
 
 
-def initialize(out, config, product):
+def initialize(out, config, product, *, paused=False):
     if config.get('forma_produto'):
         from . import forma_video as FVID
         form = config.get('forma') or {}
         FVID.choose(out, {'original': form.get('origem') if form.get('ativo') else config['forma_produto'], 'novo': config['forma_produto']})
+    state = {'config': config, 'produto': product or '', 'estado': 'preparando',
+             'fase': 'textos', 'mensagem': 'Transcrição concluída.', 'textos': False}
+    if paused:
+        state.update(estado='pausado', pausa_manual=True, mensagem='Execução pausada por você.')
     with T.LOCK:
-        T.write(path(out), {'config': config, 'produto': product or '', 'estado': 'preparando',
-                            'fase': 'textos', 'mensagem': 'Transcrição concluída.', 'textos': False})
-    return submit(out)
+        T.write(path(out), state)
+    return None if paused else submit(out)
 
 
 def jobs_for(out, kind=None):

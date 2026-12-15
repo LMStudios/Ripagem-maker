@@ -1109,7 +1109,12 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
             DV.write(out, DV.load(out) | {'auto_erro': redact(str(visual_error))})
         if prod and prod.get('automatico'):
             from plataforma import automatico as AUTO
-            try:AUTO.initialize(out, prod['automatico'], prod.get('product'))
+            try:
+                if prod.get('esteira'):
+                    from plataforma import esteira as ESTEIRA
+                    ESTEIRA.initialize_transcribed(prod['esteira'], out, prod['automatico'], prod.get('product'))
+                else:
+                    AUTO.initialize(out, prod['automatico'], prod.get('product'))
             except (OSError, ValueError):
                 # A transcrição e a configuração já foram salvas. O projeto pode retomar pela interface.
                 pass
