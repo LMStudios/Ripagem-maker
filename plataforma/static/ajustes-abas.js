@@ -1,13 +1,11 @@
-/* Ajustes em abas (3.12): os cartões criados pelos outros scripts são agrupados por assunto.
+/* Ajustes em abas: os cartões criados pelos outros scripts são agrupados em Essencial, Avançado e Versão.
    Nenhum cartão é removido; só aparece o grupo escolhido. A aba fica lembrada nesta janela. */
 (() => {
   if (typeof routes === 'undefined' || !routes['/ajustes']) return;
+  // Três abas: o que se configura uma vez (Essencial), o resto (Avançado) e a versão.
   const GROUPS = [
-    ['automacao', 'Automação e demandas', /Automação|Demandas/i],
-    ['geral', 'Aparência e fluxo', /Aparência|Fluxo de Troca|Notificaç|Experiência/i],
-    ['integracoes', 'Integrações', /Integraç|API|chave|Equipe|Conta|login/i],
-    ['takes', 'Takes e áudio', /Margem|Tratamento de áudio|Limpar o início|Transcrição e cortes/i],
-    ['pastas', 'Pastas e armazenamento', /Pasta|Mover um projeto|Armazenamento|Limpeza/i],
+    ['essencial', 'Essencial', /Automação|Demandas|Integraç|API|AssemblyAI|^Equipe|Conta|login|Pasta principal/i],
+    ['avancado', 'Avançado', /Aparência|Fluxo de Troca|Notificaç|Experiência|Margem|Tratamento de áudio|Limpar o início|Transcrição|Pasta|Mover um projeto|Armazenamento|Limpeza|placa de vídeo/i],
     ['versao', 'Versão e atualizações', /Versão|Atualiza/i],
   ];
   const css = document.createElement('style');
@@ -17,9 +15,10 @@
   #view[data-aj] > [data-aj-group]:not([data-aj-group=""]):not(.aj-on){display:none!important}`;
   document.head.append(css);
   const key = 'rm.ajustes.aba';
-  let active = (() => { try { return sessionStorage.getItem(key) || 'automacao'; } catch (e) { return 'geral'; } })();
+  const known = id => GROUPS.some(g => g[0] === id) ? id : 'essencial';
+  let active = (() => { try { return known(sessionStorage.getItem(key)); } catch (e) { return 'essencial'; } })();
   let observer = null;
-  const group = card => { const title = (card.querySelector('h1,h2,h3,summary')?.textContent || '').trim(); return (GROUPS.find(g => g[2].test(title)) || ['geral'])[0]; };
+  const group = card => { const title = (card.querySelector('h1,h2,h3,summary')?.textContent || '').trim(); return (GROUPS.find(g => g[2].test(title)) || ['avancado'])[0]; };
   function apply(view) {
     if (!view.querySelector(':scope > .aj-tabs')) {
       const tabs = document.createElement('div'); tabs.className = 'aj-tabs'; tabs.setAttribute('role', 'tablist');

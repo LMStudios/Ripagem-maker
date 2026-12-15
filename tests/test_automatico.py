@@ -123,6 +123,41 @@ class AutomaticFlowTests(unittest.TestCase):
         generate.assert_called()
         self.assertNotIn('x', A.load(self.out).get('falhas_voz') or {})
 
+    def test_passing_failure_is_retried_by_the_app_not_by_a_button(self):
+        def down(job, out, options, key):
+            raise ConnectionError('Connection reset by peer')
+        scheduled = []
+        with patch.object(V, 'validate', return_value='TEST_ONLY'), patch.object(V, 'generate', side_effect=down), \
+             patch.object(A, 'later', side_effect=lambda delay, fn: scheduled.append(delay)):
+            for _ in A.RETRY_DELAYS_S:
+                A.run(self.job(), self.out)
+                saved = A.load(self.out)
+                self.assertTrue(saved['falha_passageira'])
+                self.assertIn('tenta de novo sozinho', saved['mensagem'])
+            # Depois da última tentativa, a VSL para e mostra o erro ao editor.
+            A.run(self.job(), self.out)
+        self.assertEqual(len(scheduled), len(A.RETRY_DELAYS_S))
+        saved = A.load(self.out)
+        self.assertFalse(saved['falha_passageira'])
+        self.assertIsNone(saved['nova_tentativa_em'])
+
+    def test_retry_fires_only_when_due_and_not_after_manual_pause(self):
+        state = A.load(self.out)
+        T.write(A.path(self.out), dict(state, estado='pausado', falha_passageira=True, nova_tentativa_em=1000))
+        with patch.object(A, 'submit') as submit:
+            self.assertFalse(A.retry_due(self.out, now=999))
+            self.assertTrue(A.retry_due(self.out, now=1001))
+            T.write(A.path(self.out), dict(A.load(self.out), pausa_manual=True))
+            self.assertFalse(A.retry_due(self.out, now=1001))
+        submit.assert_called_once()
+
+    def test_transient_classification(self):
+        self.assertTrue(A.transient(TimeoutError('read timed out')))
+        self.assertTrue(A.transient(V.Transient('Serviço de voz instável (HTTP 503).')))
+        self.assertTrue(A.transient(RuntimeError('Serviço de voz instável (HTTP 502).')))
+        self.assertFalse(A.transient(ValueError('A chave do serviço de voz é inválida. (HTTP 401)')))
+        self.assertFalse(A.transient(ValueError('Há menções com grafia aproximada.')))
+
     def test_ambiguous_usage_pauses_before_voices_and_keeps_manual_edit(self):
         plan = T.load(self.out)
         row = plan['itens'][0]

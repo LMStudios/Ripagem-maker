@@ -509,6 +509,29 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(result['status'], 'revisao')
         self.assertEqual(result['acao']['rotulo'], 'Preparar nova entrega')
 
+    def test_what_the_app_can_repeat_shows_no_button(self):
+        out = self.root / 'projeto'
+        T.write(T.plan_path(out), {'produto': 'Olacept', 'produto_novo': 'Novo', 'speakers': ['A'], 'itens': []})
+        base = dict(fase='vozes', textos=False, config={}, estado='pausado')
+        # Falha passageira com nova tentativa marcada: "continuando", sem "Tentar novamente".
+        T.write(A.path(out), dict(base, mensagem='Serviço de voz instável (HTTP 503). O app tenta de novo sozinho em 30 s.',
+                                  falha_passageira=True, nova_tentativa_em=4102444800))
+        with patch.object(A, 'submit') as submit:
+            result = E.project_state(out)
+        submit.assert_not_called()
+        self.assertEqual(result['status'], 'processando')
+        self.assertIsNone(result['acao'])
+        # App fechado no meio: continua sozinho uma vez, sem botão.
+        E._AUTO_RESUMED.discard(str(out))
+        T.write(A.path(out), dict(base, estado='executando', mensagem='Gerando vozes'))
+        with patch.object(A, 'submit') as submit:
+            result = E.project_state(out)
+            self.assertEqual(result['status'], 'processando')
+            submit.assert_called_once()
+            # Parou de novo na mesma abertura: volta a oferecer "Continuar".
+            self.assertEqual(E.project_state(out)['acao']['rotulo'], 'Continuar')
+        E._AUTO_RESUMED.discard(str(out))
+
     def test_voice_key_refusal_points_to_settings_and_resumes_after_new_key(self):
         from plataforma import projetos as PROJ
         out = self.root / 'projeto'

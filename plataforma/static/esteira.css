@@ -226,6 +226,7 @@ html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--ac
 /* Ajustes → Automação: blocos com título, pastas com Escolher…, vozes em linhas e chaves liga/desliga. */
 .rm-auto-block{border:0;border-top:1px solid var(--line);margin:18px 0 0;padding:16px 0 4px}
 .rm-auto-block legend{font-size:13px;font-weight:650;color:var(--ink);padding:0 10px 0 0}
+.rm-auto-more>summary{font-size:13px;font-weight:650;color:var(--ink);cursor:pointer;margin-bottom:10px}
 .rm-auto-settings .f>span:first-child{font-weight:600;font-size:13px}
 .rm-auto-pick,.rm-auto-unit{display:flex;gap:6px;align-items:center}
 .rm-auto-pick input{flex:1;min-width:0}

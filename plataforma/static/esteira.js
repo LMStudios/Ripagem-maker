@@ -639,7 +639,6 @@
   if (item.tipo === 'demanda') tools.push(['Dados da demanda', 'Confira ou corrija o que foi lido da task.', {run: 'dados-demanda'}]);
   if (deliveryLinks(item)) tools.push(['Arquivos da entrega', 'XML, legenda e relatório separados.', {run: 'arquivos'}]);
   tools.push([item.arquivada ? 'Voltar para a lista' : 'Arquivar', item.arquivada ? 'Mostra de novo em VSL / Demandas.' : 'Tira da lista principal. Continua no histórico.', {run: 'arquivar'}]);
-  tools.push(['Ferramentas avulsas', 'Transcrição, áudio, takes, legendas e XML fora da esteira.', {href: '#/ferramentas'}]);
   return tools;
  }
 
@@ -1046,14 +1045,14 @@
      <label class="f" data-ajuda="Opcional. Um endereço que devolve a lista de demandas em JSON. Funciona como a pasta do squad."><span>Endereço das demandas <em class="mute">(opcional)</em></span><input name="feed_url" value="${esc(prefs.feed_url)}" placeholder="https://… (lista em JSON)"></label>
     </div>
    </fieldset>
-   <fieldset class="rm-auto-block"><legend>Transcrição</legend>
+   <details class="rm-auto-block rm-auto-more"><summary>Idioma e limites de transcrição</summary>
     <div class="rm-auto-grid">
      <label class="f" data-ajuda="O idioma falado nas VSLs. Em Detectar, o app descobre sozinho."><span>Idioma</span><select name="idioma">${[['auto', 'Detectar'], ['en', 'Inglês'], ['pt', 'Português'], ['es', 'Espanhol'], ['fr', 'Francês'], ['de', 'Alemão'], ['it', 'Italiano']].map(([v, l]) => `<option value="${v}" ${prefs.idioma === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
      <label class="f" data-ajuda="O total de minutos que a esteira pode transcrever por mês. Passou disso, a VSL para e avisa."><span>Limite por mês</span><span class="rm-auto-unit"><input name="limite_minutos_mes" type="number" min="0" step="1" value="${prefs.limite_minutos_mes}"><i>min</i></span><small class="mute">0 = sem limite</small></label>
      <label class="f" data-ajuda="A duração máxima de uma VSL para transcrever sem perguntar."><span>Limite por vídeo</span><span class="rm-auto-unit"><input name="limite_minutos_video" type="number" min="0" step="1" value="${prefs.limite_minutos_video}"><i>min</i></span><small class="mute">0 = sem limite</small></label>
     </div>
     <p class="rm-auto-usage"><b>${Math.round(prefs.consumo_mes || 0)} min</b> transcritos pela esteira neste mês${prefs.limite_minutos_mes ? ` de ${prefs.limite_minutos_mes}` : ''}.</p>
-   </fieldset>
+   </details>
    <fieldset class="rm-auto-block"><legend>Vozes padrão</legend>
     <p class="small mute">Uma voz para cada speaker. Com isso o app gera as falas sem perguntar. O serviço de voz e as chaves ficam em Integrações.</p>
     <div class="rm-voice-list">${(voiceRows.length ? voiceRows : [['A', '']]).map(([k, v]) => voiceRow(k, v)).join('')}</div>
@@ -1076,10 +1075,13 @@
   });
   const links = document.createElement('section');
   links.className = 'card rm-auto-links';
-  links.innerHTML = `<h2>Experiência e equipe</h2><p class="small mute">Estimativa de tempo, guia de uso e, para administradores, a gestão da equipe.</p><div class="row"><a class="btn" href="#/studio">Experiência Studio</a><a class="btn" href="#/equipe" id="rm-auto-team" hidden>Equipe</a></div>`;
+  links.innerHTML = `<h2>Experiência e equipe</h2><p class="small mute">Estimativa de tempo, guia de uso, ferramentas fora da esteira e, para administradores, a gestão da equipe.</p><div class="row"><a class="btn" href="#/studio">Experiência Studio</a><a class="btn" href="#/ferramentas" data-ajuda="Transcrição, áudio, takes, legendas e XML fora de uma demanda.">Ferramentas avulsas</a><a class="btn" href="#/equipe" id="rm-auto-team" hidden>Equipe</a></div><label class="row small"><input type="checkbox" id="rm-tools-side"> Mostrar Ferramentas avulsas na barra lateral</label>`;
   const head = view.querySelector(':scope > .page-h');
   (head || view.firstElementChild)?.after(section);
   view.append(links);
+  const side = links.querySelector('#rm-tools-side');
+  try { side.checked = localStorage.getItem('rm.ferramentas') === '1'; } catch (e) { }
+  side.onchange = () => { try { localStorage.setItem('rm.ferramentas', side.checked ? '1' : '0'); } catch (e) { } window.dispatchEvent(new Event('rm-ferramentas')); };
   fetch('/api/equipe/sessao').then(r => r.ok ? r.json() : {}).then(d => { if (d?.perfil?.funcao === 'administrador') $('#rm-auto-team').hidden = false; }).catch(() => {});
   $('#rm-auto-save', section).onclick = async e => {
    const data = {};

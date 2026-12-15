@@ -46,7 +46,7 @@ DEFAULTS = {
     'idioma': 'auto',
     'vozes': {},                   # speaker -> ID da voz padrão
     'renderizar_video': False,
-    'mostrar_ferramentas': True,
+    'mostrar_ferramentas': False,    # a barra lateral só mostra as ferramentas avulsas quando usadas
 }
 AUTO_STARTS_PER_SYNC = 1           # demandas novas iniciadas sozinhas a cada leitura das fontes
 MAX_RUNNING_STARTS = 3             # não inicia outra se já houver estas em download ou transcrição
@@ -1362,6 +1362,31 @@ def _final_check(out):
     return {}
 
 
+_AUTO_RESUMED = set()
+
+
+def _auto_retry(out, raw, auto, message):
+    """O que o app pode repetir sozinho não vira botão: falha passageira com nova tentativa marcada
+    e execução interrompida porque o app fechou. A tela mostra só que está continuando."""
+    from . import automatico as AUTO
+    if auto.get('estado') != 'pausado' or raw.get('pausa_manual'):
+        return None
+    if raw.get('falha_passageira') and raw.get('nova_tentativa_em'):
+        started = AUTO.retry_due(out)
+        return {'status': 'processando', 'mensagem': 'Continuando sozinho.' if started else message,
+                'acao': None, 'secundaria': None, 'revisao': None}
+    interrupted = message.startswith('A execução foi interrompida')
+    if interrupted and str(out) not in _AUTO_RESUMED:
+        # Uma vez por abertura do app: se parar de novo, a tela volta a oferecer "Continuar".
+        _AUTO_RESUMED.add(str(out))
+        try:
+            AUTO.submit(out)
+        except ValueError:
+            return None
+        return {'status': 'processando', 'mensagem': 'Continuando de onde parou.', 'acao': None, 'secundaria': None, 'revisao': None}
+    return None
+
+
 def project_state(out, detailed=False):
     """Estado de um projeto (com ou sem demanda): andamento real e a única próxima ação."""
     from . import automatico as AUTO
@@ -1395,6 +1420,9 @@ def project_state(out, detailed=False):
                                                      'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
             return done | _final_check(out)
         message = auto.get('mensagem') or ''
+        waiting = _auto_retry(out, raw, auto, message)
+        if waiting:
+            return result | waiting
         # Pausa antiga em que todas as falas falharam pela conta do serviço de voz (ex.: HTTP 401):
         # é um ajuste só, em Ajustes → Integrações, e não uma gravação por trecho.
         if message.startswith('Não foi possível gerar esta fala'):
