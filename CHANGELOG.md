@@ -1,5 +1,14 @@
 # Notas de versão
 
+## 3.31.0
+- Antes de começar uma VSL pela tela inicial (Começar, Iniciar edição das tasks do Squad, Colar demanda ou início automático), o app pergunta se o produto novo tem outra forma ou outro modo de uso. Com "Sim", o editor escolhe a forma original e a nova e, se tiver, o modo de uso novo. A adaptação e a conferência do modo de uso passam a acontecer nesses caminhos também. Se a task já diz a troca ("cápsulas para gotas") ou que não muda ("sem troca"), a pergunta não aparece.
+- Tasks de ripagem e otimização do Squad: a previsão é enviada depois da transcrição, com as menções já contadas. Em Iniciar edição, o app abre a tela da VSL, baixa e transcreve. A task continua "A iniciar" no Squad até a previsão ser enviada pelo card "Envie a previsão ao Squad". A resposta sobre o modo de uso vem marcada. Antes, pela tela inicial, a previsão nunca era enviada.
+- Mesma VSL de novo (outra demanda, Recomeçar do zero ou outro download do mesmo vídeo): o app reconhece o vídeo pelo conteúdo e pergunta se reaproveita a transcrição e a leitura da imagem do projeto anterior. Reaproveitar não envia nada ao serviço de transcrição nem conta minutos. Textos, vozes, takes e XML são feitos de novo.
+- A retomada de uma transcrição já paga (app fechado no meio, por exemplo) voltou a funcionar: o app procurava o vídeo no lugar de onde ele já tinha saído.
+- Takes, congelamentos e imagens dos takes são gravados pela placa NVIDIA (NVENC) quando ela grava de fato. Se a placa falhar, o app volta para o processador sozinho.
+- A leitura da imagem do piloto automático e da pasta de exportações roda com prioridade baixa e deixa um núcleo livre, para o computador não travar.
+- Windows: o motor passa a ler a imagem pela placa de vídeo (DirectML, em placas NVIDIA, AMD ou Intel). O app testa a placa sozinho uma vez e só liga se a leitura sair igual e mais rápida. Ajustes → "Leitura da imagem com a placa de vídeo" mostra o resultado. Requer o instalador novo do Windows.
+
 ## 3.30.7
 - Na tela da VSL, Mais ferramentas → Relatar problema copia um resumo para mandar ao suporte, no lugar do print: versão, etapa, mensagem, ação pedida, falhas de voz agrupadas e as últimas tarefas com o erro de cada uma. Não leva chaves, e-mails, caminhos de pasta nem o texto da transcrição. O texto aparece na tela antes de ir.
 - No relatório de uso da equipe, a seção "O que se repete, por versão" mostra a mesma mensagem em várias VSLs na mesma versão. Isso costuma ser defeito do app, mesmo quando aparece como parada para o editor. O atalho fica em Equipe → Relatórios.

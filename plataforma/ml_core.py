@@ -10,6 +10,7 @@ Fila              : 1 transcrição e 1 render por vez, com progresso, cancelame
 """
 import json
 import math
+import os
 import queue
 import re
 import shutil
@@ -329,6 +330,46 @@ def aac_args(target="x.m4a", bitrate="192k"):
         except (OSError, subprocess.SubprocessError):
             _AAC = "aac"
     return ["-c:a", _AAC, "-b:a", bitrate]
+
+
+# ----------------------------------------------------------------------- vídeo pela placa NVIDIA (NVENC)
+_NVENC = {}
+
+
+def nvenc_available(binary=None):
+    """A placa NVIDIA grava H.264 de fato (testado uma vez com um vídeo de 0,2 s). Listar o codificador não basta:
+    o FFmpeg do Windows traz o NVENC mesmo em computadores sem placa NVIDIA."""
+    binary = binary or FFMPEG
+    if os.environ.get("RIPAGEM_SEM_NVENC") == "1" or sys.platform == "darwin":
+        return False
+    if binary not in _NVENC:
+        try:
+            r = subprocess.run([binary, "-hide_banner", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:r=25:d=0.2",
+                                "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-f", "null", "-"],
+                               capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            _NVENC[binary] = r.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _NVENC[binary] = False
+    return _NVENC[binary]
+
+
+def h264_args(crf=18, preset="veryfast", gpu=None):
+    """Codificador de vídeo dos takes e congelamentos: NVENC quando a placa grava, libx264 senão (mesma qualidade visual)."""
+    if nvenc_available() if gpu is None else gpu:
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(int(crf) + 1), "-b:v", "0"]
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
+
+
+def encode(job, build, crf=18, preset="veryfast"):
+    """Grava com a placa e, se ela recusar no meio (sessões esgotadas, driver), refaz na CPU sem o editor perceber."""
+    if nvenc_available():
+        try:
+            return run_proc(job, build(h264_args(crf, preset, gpu=True)))
+        except RuntimeError as error:
+            # Até o app reabrir, grava na CPU: repetir a tentativa a cada take dobraria o tempo.
+            _NVENC[FFMPEG] = False
+            print(f"Aviso: NVENC falhou ({str(error)[:160]}); gravando na CPU.", flush=True)
+    return run_proc(job, build(h264_args(crf, preset, gpu=False)))
 
 
 def _telemetria_onde(e):

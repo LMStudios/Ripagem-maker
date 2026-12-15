@@ -67,6 +67,20 @@ jobs:
       - name: Testes Python
         run: python -m pytest -q -p no:cacheprovider tests
 
+      # O motor do Windows leva o onnxruntime-directml (leitura da imagem pela placa de vídeo) no lugar do da CPU.
+      # Confere que essa combinação abre, lê e devolve o resultado da verificação (o runner não tem placa de vídeo).
+      - name: Leitura da imagem com DirectML (motor do Windows)
+        if: runner.os == 'Windows'
+        run: |
+          version=$(python -c "import re;print(re.search(r\"ONNXRUNTIME_DIRECTML='([^']+)'\", open('electron/scripts/prepare_windows_engine.py').read())[1])")
+          python -m venv "$RUNNER_TEMP/dml"
+          py="$RUNNER_TEMP/dml/Scripts/python.exe"
+          "$py" -m pip install -q --disable-pip-version-check rapidocr opencv-python-headless numpy -c electron/windows-runtime-constraints.txt
+          "$py" -m pip uninstall -y -q onnxruntime
+          "$py" -m pip install -q --disable-pip-version-check --no-deps "onnxruntime-directml==$version"
+          "$py" -c "import onnxruntime as o; p = o.get_available_providers(); print(o.__version__, p); assert 'DmlExecutionProvider' in p"
+          "$py" plataforma/ocr_worker.py verificar-acelerador --acelerador dml --threads 2 | tail -1
+
       - name: Testes da interface
         run: node --test tests/*.cjs
 

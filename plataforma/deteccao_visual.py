@@ -271,8 +271,13 @@ def frame_size(info):
     return width, max(2, round(width * info['height'] / info['width'] / 2) * 2)
 
 
+# Tarefas que o editor não está esperando na tela (piloto automático, conferência da pasta de exportações): a leitura roda
+# com prioridade baixa e deixa um núcleo livre, para o computador não travar enquanto o app trabalha sozinho.
+BACKGROUND_KINDS = ('ripagem_automatica',)
+
+
 def background_job(job):
-    return bool(getattr(job, 'params', {}).get('automatico', False))
+    return bool(getattr(job, 'params', {}).get('automatico', False)) or getattr(job, 'kind', '') in BACKGROUND_KINDS
 
 
 def run_workers(job, out, pending, info, directory=None, extra=(), label='Lendo o nome nos quadros', phase='Leitura dos quadros',

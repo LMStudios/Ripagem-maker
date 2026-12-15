@@ -5,6 +5,7 @@ import hashlib,importlib.util,json,re,shutil,struct,subprocess,sys,zipfile
 from pathlib import Path
 import requests
 HERE=Path(__file__).resolve().parents[1];ROOT=HERE.parent;DEST=HERE/'engine-windows';CACHE=HERE/'.windows-downloads'
+ONNXRUNTIME_DIRECTML='1.24.4'  # última versão do onnxruntime com DirectML (o da CPU segue na 1.30 das restrições)
 
 def fetch(url,name):
     target=CACHE/name
@@ -45,6 +46,11 @@ def main():
     if wheels.exists():shutil.rmtree(wheels)
     wheels.mkdir()
     subprocess.run([sys.executable,'-m','pip','download','--disable-pip-version-check','--only-binary=:all:','--platform','win_amd64','--implementation','cp','--python-version','313','--abi','cp313','--dest',str(wheels),'-r',str(ROOT/'distribuicao/requirements.txt'),'-c',str(HERE/'windows-runtime-constraints.txt'),'pywin32-ctypes','colorama'],check=True)
+    # Leitura da imagem pela placa de vídeo (DirectML: NVIDIA, AMD ou Intel). O onnxruntime-directml ocupa o mesmo pacote
+    # "onnxruntime" que o RapidOCR e o faster-whisper pedem: troca o da CPU por ele (a CPU continua funcionando igual).
+    for cpu_only in wheels.glob('onnxruntime-*.whl'):cpu_only.unlink()
+    subprocess.run([sys.executable,'-m','pip','download','--disable-pip-version-check','--only-binary=:all:','--no-deps','--platform','win_amd64','--implementation','cp','--python-version','313','--abi','cp313','--dest',str(wheels),'onnxruntime-directml=='+ONNXRUNTIME_DIRECTML],check=True)
+    if len(list(wheels.glob('onnxruntime*.whl')))!=1:raise RuntimeError('O motor do Windows precisa de exatamente um onnxruntime (o DirectML).')
     wheel_records=[]
     for whl in sorted(wheels.glob('*.whl')):
         if not any(tag in whl.name for tag in ('win_amd64','none-any')):raise ValueError('Wheel fora da plataforma alvo: '+whl.name)

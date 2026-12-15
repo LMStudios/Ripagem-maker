@@ -109,12 +109,13 @@ def _ocr(job, out, path, info, aliases, prices):
     width, height = D.frame_size(info)
     if pending:
         from . import acelerador_ocr as AC, recursos_leitura as RL
-        count, threads = RL.budget(len(pending))
+        background = D.background_job(job)
+        count, threads = RL.budget(len(pending), background)
         commands = [[M.PY, str(M.BASE / 'ocr_worker.py'), str(path), str(directory), '--ffmpeg', M.FFMPEG,
                      '--unidades', ','.join(f'{u:.3f}' for u in g), '--duracao', str(D.UNIT_S),
                      '--largura', str(width), '--altura', str(height), '--threads', str(threads), *AC.args()] for g in RL.spread(pending, count)]
         RL.run_many(job, commands, len(pending), 'UNIDADE ', 'Lendo a imagem do vídeo final', 'Leitura da imagem', (.55, .35),
-                    unit=' minuto(s)', poll=.5, kind='conferencia_final')
+                    background, unit=' minuto(s)', poll=.5, kind='conferencia_final')
     samples, changes = D.read_samples(directory, units, start, end)
     wanted = [D.norm(n) for n in aliases if D.norm(n)]
     hits = []
@@ -143,7 +144,7 @@ def _frame(path, seconds, target):
     return target if target.is_file() else None
 
 
-def check_job(job, out, caminho):
+def check_job(job, out, caminho, automatico=False):
     """Tarefa: confere o vídeo exportado e gera o relatório de entrega."""
     out = Path(out)
     path = check_path(caminho)
