@@ -507,12 +507,41 @@ def add(text, origem='colada', chave=None):
 def squad_inbox():
     from . import squad as S
     assigned = S.demands()['tasks']
+    _track_reviews(assigned)
     imported = set(load())
     return {'demandas': [{'id': row['id'], 'titulo': row.get('name'), 'tipo': row.get('tipo_nome'),
                           'prazo': row.get('deadline')}
                          for row in assigned if row.get('task_type') in ('ripagem', 'otimizacao', 'ml')
                          and row.get('status') in ('a_iniciar', 'em_edicao', 'em_ajustes')
                          and 'squad-' + row['id'] not in imported]}
+
+
+def quality():
+    """Indicadores do ciclo com a revisão nos projetos deste computador."""
+    from . import automatico as AUTO, ciclo_revisao as CR, projetos as PROJ
+
+    def delivered(out):
+        return AUTO.load(out).get('estado') == 'concluido' or bool((_plan(out).get('entrega') or {}).get('xml'))
+    return CR.summary(PROJ.all_projects(), delivered)
+
+
+def _track_reviews(tasks):
+    """Em segundo plano: guarda o status do Squad na demanda e registra cada pedido de alteração no projeto."""
+    from . import ciclo_revisao as CR
+    demands = load()
+    for task in tasks:
+        did = 'squad-' + str(task.get('id') or '')
+        demand = demands.get(did)
+        if not demand:
+            continue
+        try:
+            if demand.get('squad_status') != task.get('status'):
+                update(did, squad_status=task.get('status'))
+            out = project_dir(demand)
+            if out:
+                CR.record_return(out, task)
+        except (OSError, ValueError):
+            continue
 
 
 def start_squad(task_id, profile=None):
@@ -1282,7 +1311,13 @@ def view(did, demand=None, *, detailed=False):
     info['pasta_existe'] = bool(out)
     block = demand.get('bloqueio')
     if out:
-        return info | project_state(out, detailed=detailed)
+        state = info | project_state(out, detailed=detailed)
+        if demand.get('squad_status') == 'em_ajustes':
+            from . import ciclo_revisao as CR
+            back = CR.last_return(out)
+            if back:
+                state['retorno_revisao'] = {k: back[k] for k in ('nota', 'rotulos', 'alteracoes')}
+        return state
     job = _transcription(demand)
     if job and job.get('status') == 'running':
         rows = _base_stages(True)
@@ -1717,6 +1752,16 @@ def _audio_alert(alert):
 
 def apply_review(out, action, body):
     """Grava a revisão feita na tela da VSL com as mesmas regras do estúdio e retoma o modo automático."""
+    result = _apply_review(out, action, body)
+    from . import ciclo_revisao as CR
+    try:
+        CR.record_decision(out, action)
+    except OSError:
+        pass
+    return result
+
+
+def _apply_review(out, action, body):
     from . import automatico as AUTO, trocas as T
     if action in ('pular-fala', 'pular-falhas'):
         with T.LOCK:

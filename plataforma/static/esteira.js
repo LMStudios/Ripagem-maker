@@ -671,6 +671,7 @@
      ${running && item.mensagem ? `<p class="rm-vsl-step" role="status">${esc(item.mensagem)}</p>` : ''}
      <div class="rm-vsl-progress big"><div class="bar ${running && !item.progresso ? 'ind' : ''}"><i style="width:${item.progresso || 0}%"></i></div><span>${item.progresso || 0}%</span></div>
      ${item.aviso ? `<p class="rm-vsl-aviso">${esc(item.aviso)}</p>` : ''}
+     ${item.retorno_revisao ? `<p class="rm-vsl-aviso" data-ajuda="O que a revisão do Squad pediu nesta VSL. Os comentários completos ficam no Frame.io."><b>A revisão pediu ajustes${item.retorno_revisao.rotulos?.length ? ' · ' + esc(item.retorno_revisao.rotulos.join(', ')) : ''}.</b>${item.retorno_revisao.nota ? ' ' + esc(item.retorno_revisao.nota) : ''}</p>` : ''}
      ${item.entrega?.audios_pulados ? `<p class="warn-text">XML com ${item.entrega.audios_pulados} pendência(s) de áudio marcada(s) no Premiere.</p>` : ''}
      ${estimateHTML(item)}
      ${item.ml_entrega?.[0]?.aviso_pitch || item.ml_entrega?.[0]?.erro_validacao ? `<p class="small warn-text">${esc(item.ml_entrega[0].aviso_pitch || item.ml_entrega[0].erro_validacao)}</p>` : ''}
@@ -1079,6 +1080,15 @@
   const head = view.querySelector(':scope > .page-h');
   (head || view.firstElementChild)?.after(section);
   view.append(links);
+  api('/api/esteira/qualidade').then(q => {
+   if (!q?.vsls || !routeIs('/ajustes')) return;
+   const card = document.createElement('section');
+   card.className = 'card rm-quality';
+   card.innerHTML = `<h2>Qualidade das entregas</h2><p class="small mute">Medido sozinho nas VSLs feitas pela esteira neste computador.</p>
+    <dl class="rm-vsl-facts"><div><dt>VSLs</dt><dd>${q.vsls}</dd></div><div><dt>Alterações da revisão por VSL</dt><dd>${q.alteracoes_por_vsl}</dd></div><div><dt>Decisões por VSL</dt><dd>${q.decisoes_por_vsl}</dd></div><div><dt>Entregues sem parada</dt><dd>${q.sem_parada_pct}%</dd></div></dl>
+    ${q.motivos?.length ? `<p class="small">Motivos de retorno mais comuns: ${q.motivos.map(m => `${esc(m.rotulo)} (${m.vezes})`).join(', ')}.</p>` : ''}`;
+   view.append(card);
+  }).catch(() => {});
   const side = links.querySelector('#rm-tools-side');
   try { side.checked = localStorage.getItem('rm.ferramentas') === '1'; } catch (e) { }
   side.onchange = () => { try { localStorage.setItem('rm.ferramentas', side.checked ? '1' : '0'); } catch (e) { } window.dispatchEvent(new Event('rm-ferramentas')); };

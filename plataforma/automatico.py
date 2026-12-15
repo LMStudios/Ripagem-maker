@@ -534,6 +534,11 @@ def run(job, out):
         phase('entrega', 'Exportando XML, relatório e legenda')
         result = F.deliver(job, out, sem_previa=True, automatic_job=job)
         checkpoint('entrega', 'Entrega automática pronta.', 'concluido', entrega=result, novas_tentativas={})
+        from . import ciclo_revisao as CR
+        try:
+            CR.touch(out)
+        except OSError:
+            pass
         return result
     except M.Cancelled:
         checkpoint(state['fase'], 'Execução interrompida. Os materiais salvos podem ser reutilizados.', 'pausado', pausa_manual=True)
@@ -555,4 +560,9 @@ def run(job, out):
             later(delay + 1, lambda: retry_due(out))
             return {'pendencia': message, 'fase': state['fase'], 'nova_tentativa_em': due}
         checkpoint(state['fase'], message, 'pausado', nova_tentativa_em=None, falha_passageira=False)
+        from . import ciclo_revisao as CR
+        try:
+            CR.record_stop(out, state['fase'], message)
+        except OSError:
+            pass
         return {'pendencia': message, 'fase': state['fase']}

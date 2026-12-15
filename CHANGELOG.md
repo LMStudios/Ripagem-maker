@@ -1,5 +1,14 @@
 # Notas de versão
 
+## 3.31.0
+- O app confere sozinho o que mais volta da revisão. "Suprimento de 90 dias" conta como kit de 3. Preços são falados por extenso. A voz nova sai no mesmo volume da fala original. As grafias do produto que você já aprovou passam a ser reconhecidas nas próximas VSLs, também nas legendas e na conferência final.
+- Cada fala gerada é ouvida pelo app. Se o número, a moeda ou o nome do produto não bater com o texto, ela é gerada de novo uma vez. Só a que continuar diferente aparece para você ouvir, com a opção Gerar de novo.
+- Exporte o vídeo do Premiere na pasta "Exportações do Premiere" do projeto. O app confere sozinho o áudio, a imagem e a legenda e avisa quando está tudo certo. Se achar algum ponto, o botão Ver pontos mostra onde. Kits e preços antigos, moeda de outro país e a forma antiga do produto também entram nessa conferência.
+- Quando a VSL mostra a forma antiga do produto na imagem, o XML traz um marcador "FORMA ANTIGA NA IMAGEM?" no trecho. A quantidade de speakers da task do Squad já entra na transcrição.
+- Internet caiu ou o serviço ficou instável? O app tenta de novo sozinho depois de 30 s, 2 min e 5 min, sem botão. Se o app fechar no meio, a VSL continua sozinha ao abrir de novo.
+- Ajustes agora tem só três abas: Essencial, Avançado e Versão. Idioma e limites da transcrição ficam recolhidos. As Ferramentas avulsas saíram da barra lateral e ficam em Ajustes → Avançado, com a opção de mostrar na barra.
+- Quando a revisão do Squad pede ajustes, a VSL mostra o que foi pedido e o motivo (produto antigo, kits e preços, áudio, imagem, legenda, modo de uso ou speaker). Em Ajustes → Avançado, Qualidade das entregas mostra alterações e decisões por VSL, quantas saíram sem nenhuma parada e os motivos de retorno mais comuns.
+
 ## 3.30.6
 - Quando a transcrição escreve o nome do produto de outro jeito, os takes não param mais em "Não localizei a primeira menção". A primeira menção vem da primeira troca do produto aprovada ou da grafia mais parecida. Trocas só de preço não contam.
 - Chave de voz inválida ou sem créditos pausa a VSL com o aviso para atualizar a chave em Ajustes → Integrações, em vez de marcar cada fala como falha. Ao salvar a chave nova, as VSLs paradas por isso continuam sozinhas.

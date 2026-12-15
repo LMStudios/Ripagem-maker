@@ -59,6 +59,8 @@ def handle(handler, method, path):
             if waiting:
                 _auto_start_in_background(waiting, handler)
             _send(handler, 200, E.board())
+        elif method == 'GET' and path == '/api/esteira/qualidade':
+            _send(handler, 200, E.quality())
         elif method == 'GET' and path == '/api/esteira/squad':
             from .squad import SquadError
             try:
