@@ -144,7 +144,7 @@
   /* ------------------------------------------------------------ revisão lado a lado */
   const side = document.createElement('dialog'); side.className = 'ov-dialog'; side.id = 'ov-side';
   side.innerHTML = `<div class="ov-body"><div class="ov-banner"><b id="ov-side-title"></b><span class="ov-keys">← Anterior · → Próximo · A Aprovar · D Descartar · Espaço reproduz · Esc fecha</span></div>
-   <div class="op-chips" id="ov-side-chips"></div><p class="meta" id="ov-side-meta"></p>
+   <div class="op-chips" id="ov-side-chips"></div><p class="meta" id="ov-side-meta"></p><div class="links" id="ov-side-boundaries"></div><p class="meta" id="ov-side-frame" role="status"></p>
    <div class="ov-pair"><div><b>Trecho original</b><video id="ov-side-original" preload="metadata" controls playsinline></video></div><div><b>Take escolhido</b> <select id="ov-side-take" hidden></select><video id="ov-side-take-video" preload="metadata" controls playsinline muted></video><p class="meta" id="ov-side-take-info"></p></div></div>
    <div class="links"><button class="ghost" id="ov-side-prev">← Anterior</button><button id="ov-side-approve">Aprovar</button><button class="ghost" id="ov-side-discard">Descartar</button><button class="ghost" id="ov-side-play">Reproduzir juntos</button><button class="ghost" id="ov-side-swap">Trocar take</button><button class="ghost" id="ov-side-ref">Usar este quadro como referência</button><button class="ghost" id="ov-side-next">Próximo →</button><button class="ghost" id="ov-side-close">Fechar</button></div>
    <p class="err" id="ov-side-error" role="alert"></p></div>`;
@@ -159,6 +159,8 @@
     $('ov-side-title').textContent = `#${n} · ${clock(current.inicio_ms)} – ${clock(current.fim_ms)} · ${position + 1} de ${order.length}`;
     $('ov-side-chips').innerHTML = (current.motivos || []).map(m => `<span class="op-chip">${esc(m)}</span>`).join('') + `<span class="op-chip">${esc({sugerido: 'para revisar', aprovado: 'aprovada', descartado: 'descartada'}[current.status])}</span>`;
     $('ov-side-approve').disabled = current.status === 'aprovado'; $('ov-side-discard').disabled = current.status === 'descartado';
+    $('ov-side-boundaries').replaceChildren();
+    $('ov-side-frame').textContent='';
     const original = $('ov-side-original');
     const from = (current.cobertura_inicio_ms ?? current.inicio_ms) / 1000, to = (current.cobertura_fim_ms ?? current.fim_ms) / 1000;
     original.src = source() + `#t=${from.toFixed(2)},${to.toFixed(2)}`;
@@ -166,19 +168,40 @@
     try { takes = await call('visual-aparicao-takes', {id}); } catch (e) { $('ov-side-take-info').textContent = e.message; return; }
     if (order[position] !== id) return;
     $('ov-side-meta').textContent = `Aparição ${clock(takes.inicio_ms)} – ${clock(takes.fim_ms)} · cobertura ${clock(takes.cobertura_inicio_ms)} – ${clock(takes.cobertura_fim_ms)} no original` + (takes.frestas.length ? ` · ${takes.frestas.length} fresta(s) sem take` : '');
+    if(takes.preparado)for(const point of takes.pontos||[]){
+      const button=document.createElement('button');button.type='button';button.className='ghost';
+      button.textContent=point.rotulo;
+      button.onclick=()=>showBoundary(point);
+      $('ov-side-boundaries').append(button);
+    }
     if (!takes.takes.length) { $('ov-side-take-info').textContent = takes.preparado ? 'Nenhum take cobre esta aparição. Aprove-a e prepare os takes, ou resolva a fresta em Conferir cobertura.' : 'Prepare os takes para comparar com o take escolhido.'; $('ov-side-swap').disabled = true; return; }
     const select = $('ov-side-take');
     select.innerHTML = takes.takes.map((t, i) => `<option value="${i}">${esc(t.nome || 'Take')} · ${premiere(t.cobre_de_s)}–${premiere(t.cobre_ate_s)}</option>`).join('');
     select.hidden = takes.takes.length < 2; select.value = '0'; loadTake(0);
   }
-  function loadTake(i) {
+  function showBoundary(point){
+    const original=$('ov-side-original'),replacement=$('ov-side-take-video');
+    original.pause();replacement.pause();
+    original.currentTime=point.original_s;
+    const i=takes.takes.findIndex(t=>t.indice===point.take_indice);
+    if(i>=0){
+      $('ov-side-take').value=String(i);
+      loadTake(i,point.timeline_s-takes.takes[i].inicio_s);
+    }else{
+      replacement.removeAttribute('src');replacement.load();
+      $('ov-side-swap').disabled=true;
+      $('ov-side-take-info').textContent='Sem take neste quadro. A montagem usa a imagem original.';
+    }
+    $('ov-side-frame').textContent=point.rotulo+' · original '+clock(point.original_s*1000)+' · sequência '+premiere(point.timeline_s);
+  }
+  function loadTake(i, seconds) {
     const t = takes.takes[i], video = $('ov-side-take-video');
-    video.src = t.url; video.dataset.offset = String(Math.max(0, t.cobre_de_s - t.inicio_s));
+    video.src = t.url; video.dataset.offset = String(Math.max(0, seconds ?? (t.cobre_de_s - t.inicio_s)));
     video.addEventListener('loadedmetadata', () => { video.currentTime = Number(video.dataset.offset || 0); }, {once: true});
     $('ov-side-take-info').textContent = `${t.nome || 'Take'}${t.kit ? ' · kit ' + t.kit : ''} · ${premiere(t.inicio_s)}–${premiere(t.fim_s)} no Premiere`;
     $('ov-side-swap').disabled = !window.VisualUX;
   }
-  $('ov-side-take').onchange = e => loadTake(Number(e.target.value));
+  $('ov-side-take').onchange = e => { $('ov-side-frame').textContent=''; loadTake(Number(e.target.value)); };
   function openSide(id) {
     order = [...document.querySelectorAll('#op-list [data-op]')].map(b => b.dataset.op);
     if (!order.includes(id)) order = (D.state?.intervalos || []).map(i => i.id);

@@ -60,16 +60,27 @@ def probe(path,require_audio=True):
     if abs(rotation)%180==90:width,height=height,width
     return {'duration':float(d['format']['duration']),'fps':fps,'width':width,'height':height,'video':bool(video),'has_audio':has_audio,'sample_rate':int(audio.get('sample_rate',48000)),'channels':int(audio.get('channels',1))}
 
-def premiere_file_uri(path_uri):
-    # Premiere for Windows can read an empty host as a network path when relinking a drive letter.
-    return 'file://localhost' + path_uri[len('file://'):] if re.match(r'^file:///[A-Za-z]:/', path_uri) else path_uri
+from .xmeml import premiere_file_uri  # noqa: E402,F401  (mantido para quem importa daqui)
+from . import xmeml as X  # noqa: E402
 
 
 def plan_path(out):return Path(out)/'trocas'/'plano.json'
 
-def form_ready(row,text):
-    return (not row.get('forma_pendente') or row.get('forma_ia_aplicada')
+def form_residue(row,text,config):
+    """Sinais do modo de uso antigo no texto final; vazio quando a frase está limpa ou foi justificada."""
+    from . import formas
+    if not config or not config.get('ativo') or not (row.get('forma_detectada') or row.get('forma_pendente')):return []
+    if row.get('forma_justificativa') and row.get('forma_justificativa_texto')==text.strip():return []
+    return formas.residue(text,config)
+
+def form_ready(row,text,config=None):
+    # Texto do Gemini não dispensa a conferência: ele também passa pela checagem de resíduos.
+    # Uma justificativa registrada para este texto exato libera falsos alarmes, mesmo sem edição.
+    justified=bool(row.get('forma_justificativa') and row.get('forma_justificativa_texto')==text.strip())
+    reviewed=row.get('forma_revisada_texto')==text.strip()
+    edited=(justified or reviewed or not row.get('forma_pendente') or row.get('forma_ia_aplicada')
             or text.strip()!=row.get('base_novo',row['original']).strip())
+    return edited and not form_residue(row,text,config)
 
 def load(out):
     path=plan_path(out)
@@ -77,7 +88,8 @@ def load(out):
     plan=json.loads(path.read_text())
     if plan.get('forma',{}).get('ativo'):
         for row in plan['itens']:
-            if row.get('forma_confirmada') and not form_ready(row,row['novo']):
+            row['forma_residuos']=form_residue(row,row['novo'],plan['forma'])
+            if row.get('forma_confirmada') and not form_ready(row,row['novo'],plan['forma']):
                 row['forma_confirmada']=False
     return plan
 
@@ -94,18 +106,24 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
         meta=max(candidates,key=lambda x:x[0])[1]
         price_file=Path(out)/'precos_TROCA.json'
         prices=json.loads(price_file.read_text()).get('frases',[]) if include_prices and price_file.exists() else []
+        price_start=OT.price_start(out) if only_prices else None
         if only_prices:
             # Exclusive scope: never merge product substitutions or usage-form adaptations.
-            phrases=[dict(p,origem='preco_kit') for p in prices if p.get('novo') and p['novo']!=p['text']]
+            phrases=[dict(p,origem='preco_kit') for p in prices if p.get('novo') and p['novo']!=p['text']
+                     and (price_start is None or p['start']>=price_start)]
         else:
             phrases=[dict(p,origem='produto') for p in meta['frases']]
             for p in prices:
                 same=next((r for r in phrases if r['start']==p['start'] and r['end']==p['end'] and r['text']==p['text']),None)
+                changed=p.get('novo') or p['text']
+                if meta.get('produto_novo'):
+                    changed=re.sub(r'(?<!\w)'+re.escape(product)+r'(?!\w)',lambda _:meta['produto_novo'],changed,flags=re.I)
                 if same:
-                    changed=p.get('novo') or p['text']
-                    if meta.get('produto_novo'):changed=re.sub(re.escape(product),lambda _:meta['produto_novo'],changed,flags=re.I)
                     same.update(novo=changed,origem='produto_e_preco')
-                else:phrases.append(dict(p,origem='preco_kit'))
+                    for key in ('ofertas_incluidas', 'kits_inseridos', 'revisar'):
+                        if key in p:
+                            same[key] = p[key]
+                else:phrases.append(dict(p,novo=changed,origem='preco_kit'))
         raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
         from . import editorial as E
         from .mencoes import transcript_words
@@ -130,23 +148,38 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
             key=digest([p['start'],p['end'],p['text'],p['origem']]);prior=old.get(key,{})
             speaker,pending_speaker,speaker_notice=E.speaker_info(p,raw)
             row={'id':key,'inicio_ms':p['start'],'fim_ms':p['end'],'original':p['text'],'novo':p.get('novo') or p['text'],'speaker':speaker,'speaker_pendente':pending_speaker,'speaker_aviso':speaker_notice,'origem':p['origem'],'aprovado':False}
-            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','mencao_descartada') if k in prior})
+            if prior.get('base_novo')==(p.get('novo') or p['text']):row.update({k:prior[k] for k in ('novo','speaker','aprovado','audio','speaker_confirmado','historico_audio','forma_confirmada','forma_revisada_texto','forma_descartada','forma_justificativa','forma_justificativa_texto','mencao_descartada','sobreposicao_resolvida','oferta_original_mantida','falha_voz_aceita') if k in prior})
             if p.get('mencoes_revisar'):
                 row['mencoes_revisar']=p['mencoes_revisar']
                 if p.get('novo_sem_sugestoes') and p.get('novo')==p.get('novo_com_sugestoes'):
                     row['novo_sem_sugestoes']=p['novo_sem_sugestoes']
             if row.get('speaker_confirmado'):row['speaker_pendente']=False;row['speaker_aviso']=''
             if prior.get('audio') and prior.get('base_novo')!=(p.get('novo') or p['text']):row['historico_audio']=prior.get('historico_audio',[])+[copy.deepcopy(prior['audio'])]
+            if not prior and p.get('forma_intervalo_anterior'):
+                previous_interval=old.get(digest(p['forma_intervalo_anterior']),{})
+                history=previous_interval.get('historico_audio',[])
+                previous_audio=previous_interval.get('audio')
+                if history or previous_audio:
+                    row['historico_audio']=copy.deepcopy(history+([previous_audio] if previous_audio else []))
             row['base_novo']=p.get('novo') or p['text'];row['duracao_s']=(p['end']-p['start'])/1000
             row['original_audio']=prior.get('original_audio') or p.get('file')
             if p.get('forma_detectada'):
                 row.update(forma_detectada=True,forma_avisos=p.get('forma_avisos',[]),forma_pendente=p.get('forma_pendente',False))
-                if previous.get('forma')!=form:row['forma_confirmada']=False
+                if p.get('forma_sem_adaptacao'):row['forma_sem_adaptacao']=p['forma_sem_adaptacao']
+                if previous.get('forma')!=form:
+                    row['forma_confirmada']=False
+                    for key in ('forma_revisada_texto','forma_descartada','forma_justificativa','forma_justificativa_texto'):row.pop(key,None)
                 elif prior.get('forma_ia_aplicada') and prior.get('base_novo')==row['base_novo']:
                     row.update(forma_ia_aplicada=True,forma_pendente=True,forma_avisos=prior.get('forma_avisos',[]))
+            if p.get('forma_oferta'):row['forma_oferta']=True
+            if p.get('forma_bloco'):row['forma_bloco']=p['forma_bloco']
             if 'ofertas_incluidas' in p:row['ofertas_incluidas']=p['ofertas_incluidas']
+            if form.get('ativo'):row['forma_residuos']=form_residue(row,row['novo'],form)
+            if p.get('kits_inseridos'):row['kits_inseridos']=p['kits_inseridos']
             rows.append(row)
         plan={'somente_valores':only_prices,'produto':product,'produto_aliases':meta.get('produto_aliases',''),'produto_novo':product if only_prices else meta.get('produto_novo') or '', 'incluir_precos':include_prices,'speakers':sorted(set(speakers)|{r['speaker'] for r in rows}),'itens':rows,'fps':info['fps'],'duracao_s':info['duration'],'revisao':None,'samples':previous.get('samples',{}),'modo_duracao':previous.get('modo_duracao','fixo' if previous else 'expandir'),'forma':form,'editorial':previous.get('editorial',{}),'trilha':previous.get('trilha',{}),'voz_teste':previous.get('voz_teste'),'recuperadas_visuais':recovered}
+        if price_start is not None:
+            plan['inicio_precos_ms']=price_start
         from . import identidade_entrega as ID
         plan['nomenclatura']=previous.get('nomenclatura',ID.read(out))
         for key in ('preferencias_voz','pitch_transcricao'): 
@@ -159,15 +192,24 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
         if VIS.path(out).exists():VIS.current_state(out)
         if previous.get('produto')!=product and DV.path(out).exists():
             visual=DV.load(out)
-            if visual.get('nome')==previous.get('produto'):
+            if not visual.get('nome') or visual.get('nome')==previous.get('produto'):
                 visual['nome']=product
                 visual['aliases']=', '.join(a for a in [plan.get('produto_aliases',''),plan.get('editorial',{}).get('aliases','')] if a)
                 DV.write(out,visual)
         return plan
 
+def form_original_text(plan,row):
+    from .mencoes import names
+    product=plan.get('produto_novo')
+    old=sorted(names(plan.get('produto'),plan.get('produto_aliases')),key=len,reverse=True)
+    if not product or not old:return row['original']
+    pattern=r'(?<!\w)(?:'+ '|'.join(map(re.escape,old)) +r')(?!\w)'
+    return re.sub(pattern,lambda _:product,row['original'],flags=re.I)
+
+
 def save(out,updates):
     with LOCK:
-        plan=load(out);before=digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']]);byid={r['id']:r for r in plan['itens']}
+        plan=load(out);before=digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']]);byid={r['id']:r for r in plan['itens']};learned=[]
         for change in updates:
             if change.get('id') not in byid:raise ValueError('Trecho desconhecido; atualize a lista.')
             row=byid[change['id']]
@@ -188,20 +230,81 @@ def save(out,updates):
                 row['mencao_descartada']=False
             if not new or len(new)>8000:raise ValueError('Cada frase nova precisa ter entre 1 e 8000 caracteres.')
             if speaker not in plan['speakers']:raise ValueError('Speaker não identificado nesta transcrição.')
-            if new!=row['novo']:row['forma_confirmada']=False
+            form_change = change.get('forma_descartada')
+            if isinstance(form_change,bool) and (row.get('forma_detectada') or row.get('forma_pendente')):
+                if form_change:
+                    new = row.get('forma_sem_adaptacao') or form_original_text(plan,row)
+                    reason = str(change.get('forma_justificativa') or '').strip()
+                    if form_residue(dict(row,forma_detectada=True),new,plan.get('forma')):
+                        if not 10<=len(reason)<=500:raise ValueError('Explique em 10 a 500 caracteres por que a forma original pode ser mantida.')
+                        row.update(forma_justificativa=reason,forma_justificativa_texto=new.strip())
+                    row.update(forma_descartada=True,forma_revisada_texto=new,forma_confirmada=True)
+                elif row.get('forma_descartada'):
+                    row.pop('forma_descartada',None)
+                    row.update(forma_confirmada=False,forma_pendente=True)
+                    row.pop('forma_revisada_texto',None)
+                    new=row.get('base_novo') or new
+            if new!=row['novo'] and form_change is not True:
+                row['forma_confirmada']=False
+                row.pop('forma_revisada_texto',None)
+                row.pop('forma_descartada',None)
+            if new.strip()!=row.get('forma_justificativa_texto'):row.pop('forma_justificativa',None);row.pop('forma_justificativa_texto',None)
             if change.get('forma_confirmada') is True:
-                if not form_ready(row,new):
-                    raise ValueError('Ainda há modo de uso original na fala. Adapte o texto antes de aprovar.')
+                explicit_review='forma_texto_esperado' not in change
+                reason=str(change.get('forma_justificativa') or '').strip()
+                if reason:
+                    if not explicit_review or not 10<=len(reason)<=500:
+                        raise ValueError('Justifique a confirmação individual em 10 a 500 caracteres.')
+                    row.update(forma_justificativa=reason,forma_justificativa_texto=new.strip())
+                from . import formas
+                config=plan.get('forma') or {}
+                if not (reason or row.get('forma_descartada')) and config.get('ativo'):
+                    if not formas.kept(new,config):
+                        issue=formas.rewrite_issue(row['original'],new,config,current=row.get('base_novo'),
+                                                  offer_context=row.get('forma_oferta',False))
+                        issue=issue or formas.study_issue(new,config,row.get('forma_bloco'))
+                        if issue and not form_residue(row,new,config):raise ValueError(issue)
+                if explicit_review:row['forma_revisada_texto']=new
+                if not form_ready(row,new,plan.get('forma')):
+                    leftovers=form_residue(row,new,plan.get('forma'))
+                    raise ValueError(('Ainda há sinais do modo de uso antigo: '+' '.join(leftovers)+' Reescreva a frase ou justifique para confirmar.') if leftovers else 'Ainda há modo de uso original na fala. Adapte o texto antes de aprovar.')
                 row['forma_confirmada']=True
+            if plan.get('forma',{}).get('ativo'):row['forma_residuos']=form_residue(row,new,plan['forma'])
             if (new,speaker)!=(row['novo'],row['speaker']) and row.get('audio'):row.setdefault('historico_audio',[]).append(copy.deepcopy(row.pop('audio')))
-            if speaker!=row['speaker'] and speaker!='A_CONFIRMAR':row.update(speaker_pendente=False,speaker_confirmado=True,speaker_aviso='')
+            # Trocar de speaker, ou manter o atual diante de um aviso de voz, confirma a pessoa.
+            if speaker!='A_CONFIRMAR' and (speaker!=row['speaker'] or (change.get('confirmar_speaker') is True and row.get('speaker_sugerido'))):
+                row.update(speaker_pendente=False,speaker_confirmado=True,speaker_aviso='');row.pop('speaker_sugerido',None)
+            if (accepted and not row['aprovado']) or change.get('forma_confirmada') is True:learned.append(row)
+            if change.get('aprovado') is True:
+                row.pop('sobreposicao_resolvida', None)
+                row.pop('oferta_original_mantida', None)
+                row.pop('falha_voz_aceita', None)
             row.update(novo=new,speaker=speaker,aprovado=accepted)
         if digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']])!=before:plan['revisao']=None;plan.pop('previa',None)
-        write(plan_path(out),plan);return plan
+        write(plan_path(out),plan)
+        from . import aprendizado as A
+        for row in {id(r):r for r in learned}.values():
+            if row.get('forma_detectada') and plan.get('forma',{}).get('ativo'):A.form_row(out,row,plan['forma'])
+            elif row.get('origem') in ('preco_kit','produto_e_preco'):A.offer_row(out,row)
+        return plan
 
 def approved(plan,with_audio=False):
     rows=[r for r in plan['itens'] if r['aprovado']]
-    if not rows:raise ValueError('Aprove pelo menos uma frase.')
+    if not rows and not any(r.get('falha_voz_aceita') for r in plan['itens']):raise ValueError('Aprove pelo menos uma frase.')
+    price_start=plan.get('inicio_precos_ms')
+    if price_start is not None and any(r['inicio_ms']<price_start for r in rows):
+        raise ValueError('Há uma fala anterior à metade da VSL. Refaça a busca de preços em Falas.')
+    from . import formas
+    config=plan.get('forma') or {}
+    if config.get('ativo'):
+        for row in rows:
+            if not row.get('forma_detectada') and not formas.match(row['novo'],config):
+                continue
+            issue=formas.rewrite_issue(row.get('original',''),row['novo'],config,current=row.get('base_novo'),
+                                      offer_context=row.get('forma_oferta',False))
+            issue=issue or formas.study_issue(row['novo'],config,row.get('forma_bloco'))
+            if issue and not (row.get('forma_confirmada') and row.get('forma_justificativa') and row.get('forma_justificativa_texto')==row['novo']) and not formas.kept(row['novo'],config):
+                raise ValueError(issue)
     if any(r.get('forma_pendente') and not r.get('forma_confirmada') for r in rows):raise ValueError('Há adaptações de modo de uso pendentes. Informe a instrução real ou reescreva e confirme as frases na etapa Falas.')
     if any(r['speaker']=='A_CONFIRMAR' or r.get('speaker_pendente') for r in rows):raise ValueError('Há speaker a confirmar. Ouça o original e confirme a pessoa na etapa Falas.')
     for a,b in zip(rows,rows[1:]):
@@ -213,9 +316,57 @@ def approved(plan,with_audio=False):
             if audio.get('texto_hash')!=digest([row['novo'],row['speaker']]):raise ValueError('Há áudio desatualizado. Gere novamente a frase alterada.')
     return rows
 
+VOICE_NOTICE='A voz deste trecho parece ser do speaker {}, não do {}. Ouça o original e confirme a pessoa.'
+
+def voice_check(job,out,plan,profiles,src):
+    """Marca para conferência as falas cuja voz está mais perto de outro speaker.
+    Só avisa: a pessoa confirma ou troca o speaker na etapa Falas."""
+    from . import perfil_voz as PV
+    flagged={}
+    if not profiles.ok:return flagged
+    for row in plan['itens']:
+        speaker=row['speaker']
+        if job.cancel:raise M.Cancelled()
+        if speaker=='A_CONFIRMAR' or row.get('speaker_confirmado') or row.get('speaker_pendente') or row.get('voz_conferida')==speaker:continue
+        length=(row['fim_ms']-row['inicio_ms'])/1000
+        vector=PV.features(PV.decode(M.FFMPEG,src,row['inicio_ms']/1000,min(length,20))) if length>=1.2 else None
+        suggestion=profiles.suggest(vector,speaker)
+        flagged[row['id']]=(speaker,suggestion,profiles.ambiguous(vector,speaker))
+    if not flagged:return flagged
+    with LOCK:
+        current=load(out)
+        for row in current['itens']:
+            checked=flagged.get(row['id'])
+            if not checked or checked[0]!=row['speaker'] or row.get('speaker_confirmado'):continue
+            row['voz_conferida']=row['speaker']
+            if checked[1] or checked[2]:
+                message=VOICE_NOTICE.format(checked[1],row['speaker']) if checked[1] else 'Há vozes parecidas neste trecho. Ouça a fala e a amostra antes de confirmar.'
+                row.update(speaker_pendente=True,speaker_sugerido=checked[1] or row['speaker'],speaker_aviso=message)
+                current['revisao']=None
+        write(plan_path(out),current)
+    return {k:v[1] or v[0] for k,v in flagged.items() if v[1] or v[2]}
+
+def check_generation_voices(job,out,rows):
+    from . import perfil_voz as PV
+    unchecked=[row for row in rows if not row.get('speaker_confirmado') and row.get('voz_conferida')!=row['speaker']]
+    if not unchecked:return
+    raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
+    utterances=raw.get('utterances') or []
+    if len({str(u.get('speaker')) for u in utterances if u.get('speaker') is not None})<2:return
+    src=source(out)
+    job.step='Conferindo as vozes antes de gerar'
+    profiles,_=PV.build(M.FFMPEG,src,utterances,cancel=lambda:job.cancel)
+    if voice_check(job,out,{'itens':unchecked},profiles,src):
+        raise ValueError('Há vozes parecidas ou atribuídas a outro speaker. Confira os avisos na etapa Falas e retome a geração.')
+
 def sample_job(job,out):
+    from . import perfil_voz as PV
     plan=load(out);raw=json.loads((Path(out)/'transcricao_bruta.json').read_text());src=source(out);samples={}
     utterances=raw.get('utterances') or []
+    job.step='Conferindo as vozes dos speakers'
+    profiles,vectors=PV.build(M.FFMPEG,src,utterances,cancel=lambda:job.cancel)
+    suspicious=voice_check(job,out,plan,profiles,src)
+    plan=load(out)
     for speaker in plan['speakers']:
         if speaker=='A_CONFIRMAR':continue
         existing=plan.get('samples',{}).get(speaker,{})
@@ -224,9 +375,14 @@ def sample_job(job,out):
         for u in sorted(utterances,key=lambda u:u['end']-u['start'],reverse=True):
             if str(u.get('speaker') or 'A_CONFIRMAR')!=speaker:continue
             if any(str(v.get('speaker') or 'A_CONFIRMAR')!=speaker and v['start']<u['end'] and v['end']>u['start'] for v in utterances):continue
-            length=min((u['end']-u['start'])/1000,60-total)
-            if length<.5:continue
-            intervals.append((u['start']/1000,length));total+=length
+            # Bordas pelas palavras: sem respiro ou fim de frase de outra pessoa.
+            start,length=PV.utterance_bounds(u);length=min(length,60-total)
+            if length<1:continue
+            # Fala que a diarização atribuiu a este speaker mas soa como outra pessoa estraga o clone.
+            if profiles.ok and speaker in profiles.center:
+                vector=vectors[id(u)] if id(u) in vectors else PV.features(PV.decode(M.FFMPEG,src,start,min(length,20)))
+                if not profiles.coherent(vector,speaker):continue
+            intervals.append((start,length));total+=length
             if total>=60:break
         if not intervals:
             for row in plan['itens']:
@@ -239,14 +395,19 @@ def sample_job(job,out):
         target=folder/(digest(speaker)+'.mp3');cmd=[M.FFMPEG,'-y','-v','error']
         for start,length in intervals:cmd+=['-ss',str(start),'-t',str(length),'-i',str(src)]
         filters=[]
-        for i in range(len(intervals)):filters.append(f'[{i}:a:0]asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=mono[a{i}]')
-        filters.append(''.join(f'[a{i}]' for i in range(len(intervals)))+f'concat=n={len(intervals)}:v=0:a=1[a]')
+        # Emendas suaves e volume uniforme: cortes secos e saltos de volume viram ruído no clone.
+        for i,(start,length) in enumerate(intervals):
+            fade=min(.04,length/4)
+            filters.append(f'[{i}:a:0]asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=mono,highpass=f=70,afade=t=in:d={fade:.3f},afade=t=out:st={max(0,length-fade):.3f}:d={fade:.3f},apad=pad_dur=0.15[a{i}]')
+        filters.append(''.join(f'[a{i}]' for i in range(len(intervals)))+f'concat=n={len(intervals)}:v=0:a=1,loudnorm=I=-18:TP=-2:LRA=11,aresample=44100[a]')
         cmd+=['-filter_complex',';'.join(filters),'-map','[a]','-c:a','libmp3lame','-b:a','128k',str(target)]
         job.step='Preparando amostra do speaker '+speaker;M.run_proc(job,cmd)
         samples[speaker]={'arquivo':str(target.relative_to(out)),'duracao_s':probe(target)['duration']}
     with LOCK:
         plan=load(out);plan['samples']=samples;write(plan_path(out),plan)
-    job.step='Amostras prontas para ouvir';return {'samples':samples}
+    job.step='Amostras prontas para ouvir'
+    if suspicious:job.step+=f' · {len(suspicious)} fala(s) com voz a conferir na etapa Falas'
+    return {'samples':samples,'vozes_a_conferir':suspicious}
 
 def replace_sample_job(job, out, speaker, uploaded, name):
     """Confere e converte outra amostra antes de trocar a referência do speaker."""
@@ -317,21 +478,32 @@ def name_existing_audio(out):
         return changed
 
 
-def fit(job,out,row,raw,autofit=True,allow_short=False):
-    info=probe(raw);original=(row['fim_ms']-row['inicio_ms'])/1000;fps=load(out)['fps']
+def fit(job,out,row,raw,autofit=True,allow_short=False,*,trim_edges=False,mode=None):
+    info=probe(raw);plan=load(out);fps=plan['fps']
     start=round(row['inicio_ms']/1000*fps);end=round(row['fim_ms']/1000*fps);target=max(1,end-start)/fps
-    expand=load(out).get('modo_duracao','fixo')=='expandir'
+    expand=(mode if mode is not None else plan.get('modo_duracao','fixo'))=='expandir'
+    trim=''
+    removed={}
+    if trim_edges:
+        from . import tratamento_audio as TA
+        edges=TA.analyze(raw)
+        a,b=TA.plan_edges(edges,TA.normalize({}))
+        if a or b<edges['duracao_s']:
+            trim=f'atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-STARTPTS,'
+            removed={'silencio_bordas_ms':round((edges['duracao_s']-(b-a))*1000)}
+            info=dict(info,duration=b-a)
+            allow_short=allow_short or info['duration']+removed['silencio_bordas_ms']/1000>=target*.75
     if expand:
         frames=max(end-start,math.ceil(info['duration']*fps-1e-3));target=frames/fps
-        dst=audio_path(out,row,'PRONTO','.wav');M.run_proc(job,[M.FFMPEG,'-y','-v','error','-i',str(raw),'-vn','-af',f'aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={target:.9f},asetpts=PTS-STARTPTS','-c:a','pcm_s16le',str(dst)])
-        return {'raw':str(Path(raw).relative_to(out)),'duracao_s':round(info['duration'],3),'alvo_s':round((end-start)/fps,3),'diferenca_ms':round((target-(end-start)/fps)*1000),'texto_hash':digest([row['novo'],row['speaker']]),'aprovado':False,'fit':str(dst.relative_to(out)),'status':'espaco_ampliado' if frames>end-start else 'silencio_adicionado' if info['duration']<target-.1 else 'encaixa','timeline_frames':frames,'modo_duracao':'expandir'}
+        dst=audio_path(out,row,'PRONTO','.wav');M.run_proc(job,[M.FFMPEG,'-y','-v','error','-i',str(raw),'-vn','-af',f'{trim}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={target:.9f},asetpts=PTS-STARTPTS','-c:a','pcm_s16le',str(dst)])
+        return {'raw':str(Path(raw).relative_to(out)),'duracao_s':round(info['duration'],3),'alvo_s':round((end-start)/fps,3),'diferenca_ms':round((target-(end-start)/fps)*1000),'texto_hash':digest([row['novo'],row['speaker']]),'aprovado':False,'fit':str(dst.relative_to(out)),'status':'espaco_ampliado' if frames>end-start else 'silencio_adicionado' if info['duration']<target-.1 else 'encaixa','timeline_frames':frames,'modo_duracao':'expandir',**removed}
     ratio=info['duration']/target
-    result={'raw':str(Path(raw).relative_to(out)),'duracao_s':round(info['duration'],3),'alvo_s':round(target,3),'diferenca_ms':round((info['duration']-target)*1000),'texto_hash':digest([row['novo'],row['speaker']]),'aprovado':False,'fit':None}
+    result={'raw':str(Path(raw).relative_to(out)),'duracao_s':round(info['duration'],3),'alvo_s':round(target,3),'diferenca_ms':round((info['duration']-target)*1000),'texto_hash':digest([row['novo'],row['speaker']]),'aprovado':False,'fit':None,**removed}
     # allow_short: áudio encurtado de propósito (silêncio das bordas removido) é completado com silêncio, não descartado.
     if ratio>1.1 or (ratio<.75 and not allow_short) or (ratio>1.005 and not autofit):
         result['status']='regenerar_longo' if ratio>1 else 'regenerar_curto';return result
     dst=audio_path(out,row,'PRONTO','.wav')
-    af='aresample=48000,aformat=channel_layouts=stereo'
+    af=trim+'aresample=48000,aformat=channel_layouts=stereo'
     if ratio>1.005:af+=f',atempo={ratio:.8f}';result['status']='velocidade_ajustada'
     elif target-info['duration']>.1:result['status']='silencio_adicionado'
     else:result['status']='encaixa'
@@ -339,11 +511,15 @@ def fit(job,out,row,raw,autofit=True,allow_short=False):
     M.run_proc(job,[M.FFMPEG,'-y','-v','error','-i',str(raw),'-vn','-af',af,'-c:a','pcm_s16le',str(dst)])
     result['fit']=str(dst.relative_to(out));return result
 
-def record_audio(out,rowid,audio):
+def record_audio(out,rowid,audio,*,preserve_ready=False):
     with LOCK:
         plan=load(out);row=next((r for r in plan['itens'] if r['id']==rowid),None)
         if not row or audio['texto_hash']!=digest([row['novo'],row['speaker']]):raise ValueError('O texto/speaker mudou durante a geração; o áudio foi salvo mas precisa ser gerado novamente.')
-        if row.get('audio') and row['audio'].get('fit')!=audio.get('fit'):row.setdefault('historico_audio',[]).append(copy.deepcopy(row['audio']))
+        if preserve_ready and (row.get('audio') or {}).get('fit') and not audio.get('fit'):
+            raise ValueError('O áudio novo não cabe nesta frase. A gravação anterior foi mantida.')
+        if row.get('audio') and row['audio'].get('fit')!=audio.get('fit'):
+            row.setdefault('historico_audio',[]).append(copy.deepcopy(row['audio']))
+            audio['substituiu_audio']=row['audio'].get('fit') or row['audio'].get('raw')
         row['audio']=audio;plan['revisao']=None;plan.pop('previa',None);write(plan_path(out),plan)
 
 def approve_audio(out,rowid,expected_hash):
@@ -427,6 +603,58 @@ def _review_audio(out, plan, fps):
     return rows, selected, coverage
 
 
+def organize_premiere_project(root, sequence, project_name):
+    """Cria bins e vincula os cortes da sequência aos clipes mestres."""
+    from copy import deepcopy
+
+    def value(parent, tag, text):
+        ET.SubElement(parent, tag).text = text
+
+    categories = (
+        ('01 · Vídeo original', ('original-',)),
+        ('02 · Takes do produto', ('visual-',)),
+        ('03 · Falas novas', ('novo-',)),
+        ('04 · B-roll', ('broll-',)),
+        ('05 · Trilha', ('trilha-',)),
+    )
+    root.remove(sequence)
+    project = ET.SubElement(root, 'project')
+    value(project, 'name', project_name)
+    children = ET.SubElement(project, 'children')
+    files = {}
+    for occurrence in sequence.findall('media/*/track/clipitem'):
+        media_file = occurrence.find('file')
+        if media_file is None:
+            continue
+        file_id = media_file.attrib['id']
+        files.setdefault(file_id, []).append((occurrence, media_file))
+
+    for label, prefixes in categories:
+        entries = [group for group in files.values() if group[0][0].attrib['id'].startswith(prefixes)]
+        if not entries:
+            continue
+        folder = ET.SubElement(children, 'bin')
+        value(folder, 'name', label)
+        folder_children = ET.SubElement(folder, 'children')
+        for group in sorted(entries, key=lambda g: (g[0][1].findtext('name').casefold(), g[0][1].findtext('pathurl'))):
+            media_file = group[0][1]
+            master_id = 'master-' + media_file.attrib['id']
+            master = ET.SubElement(folder_children, 'clip', id=master_id)
+            value(master, 'masterclipid', master_id)
+            value(master, 'ismasterclip', 'TRUE')
+            for tag in ('name', 'duration', 'rate'):
+                master.append(deepcopy(media_file.find(tag)))
+            master_media = ET.SubElement(master, 'media')
+            for kind in ('video', 'audio'):
+                if media_file.find('media/' + kind) is None:
+                    continue
+                track = ET.SubElement(ET.SubElement(master_media, kind), 'track')
+                X.master_clipitem(track, master_id, kind, media_file)
+            for occurrence, _ in group:
+                value(occurrence, 'masterclipid', master_id)
+    children.append(sequence)
+
+
 def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     from . import visuais as VIS
     from . import conferencia_mencoes as CM
@@ -436,6 +664,11 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     if not revisao_pendencias:
         rows=[] if visual_only else approved(plan,True)
         coverage={} if visual_only else CM.require(out,plan,job=job)
+        if not visual_only:
+            from . import conferencia_uso as CU
+            CU.require(out,plan,job=job)
+            from . import coerencia as CO
+            CO.require(out,plan)
     if revisao_pendencias:
         visual_state = VIS.load(out)
         if not (visual_state.get('sem_takes') or visual_state.get('incluir')):
@@ -455,38 +688,21 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         key=str(path)
         if key not in cache:cache[key]=probe(path,False)
         return cache[key]
-    seq=ET.SubElement(root,'sequence',id='dr-trocas-'+uuid.uuid4().hex[:8])
-    def val(p,k,v):ET.SubElement(p,k).text=str(v)
-    def rate(p,value=None):
-        f=fps if value is None else value;n=round(f)
-        r=ET.SubElement(p,'rate');val(r,'timebase',n);val(r,'ntsc','TRUE' if abs(f-n)>.01 else 'FALSE')
-    def file(parent,path,fileid,video=False,*,video_only=False):
-        f=ET.SubElement(parent,'file',id=fileid);val(f,'name',path.name);val(f,'pathurl',premiere_file_uri(path.resolve().as_uri()));meta=metadata(path);rate(f,meta['fps'] if video else fps)
-        val(f,'duration',round(meta['duration']*(meta['fps'] if video else fps)));media=ET.SubElement(f,'media')
-        if video:
-            sc=ET.SubElement(ET.SubElement(media,'video'),'samplecharacteristics');rate(sc,meta['fps']);val(sc,'width',meta['width']);val(sc,'height',meta['height']);val(sc,'pixelaspectratio','square')
-        if not video_only and meta.get('has_audio',True):
-            am=ET.SubElement(media,'audio');val(am,'channelcount',meta['channels'])
-            if meta['channels'] in (1,2):
-                layout_name='mono' if meta['channels']==1 else 'stereo'
-                val(am,'channeldescription',layout_name)
-                val(am,'layout',layout_name)
-            sc=ET.SubElement(am,'samplecharacteristics');val(sc,'depth',16);val(sc,'samplerate',meta['sample_rate'])
     def clip(track,path,start,end,ins,kind,cid,enabled=True,*,video_only=False):
-        c=ET.SubElement(track,'clipitem',id=cid);meta=metadata(path);sourcefps=meta['fps'] if kind=='video' else fps;sourcein=round(ins*sourcefps/fps);sourceout=round((ins+end-start)*sourcefps/fps)
-        for k,v in [('name',path.name),('enabled','TRUE' if enabled else 'FALSE'),('duration',round(meta['duration']*sourcefps)),('start',start),('end',end),('in',sourcein),('out',sourceout)]:val(c,k,v)
-        rate(c,sourcefps);file_id='file-'+digest(str(path))+('-video-only' if video_only else '')
-        file(c,path,file_id,kind=='video',video_only=video_only);st=ET.SubElement(c,'sourcetrack');val(st,'mediatype',kind);val(st,'trackindex',1)
-        if kind=='video' and (meta['width'],meta['height'])!=(info['width'],info['height']):
-            effect=ET.SubElement(ET.SubElement(c,'filter'),'effect')
-            for k,v in [('name','Basic Motion'),('effectid','basic'),('effectcategory','motion'),('effecttype','motion'),('mediatype','video')]:val(effect,k,v)
-            parameter=ET.SubElement(effect,'parameter');val(parameter,'parameterid','scale');val(parameter,'name','Scale');val(parameter,'valuemin',0);val(parameter,'valuemax',10000);val(parameter,'value',100*max(info['width']/meta['width'],info['height']/meta['height']))
+        meta=metadata(path);sourcefps=meta['fps'] if kind=='video' else fps;sourcein=round(ins*sourcefps/fps);sourceout=round((ins+end-start)*sourcefps/fps)
+        c=X.clipitem(track,cid,name=path.name,start=start,end=end,ins=sourcein,outs=sourceout,duration=round(meta['duration']*sourcefps),fps=sourcefps,enabled=enabled)
+        video=kind=='video';filefps=meta['fps'] if video else fps
+        X.media_file(c,'file-'+digest(str(path))+('-video-only' if video_only else ''),path,fps=filefps,duration=round(meta['duration']*filefps),
+                     video={'fps':meta['fps'],'width':meta['width'],'height':meta['height']} if video else None,
+                     audio={'channels':meta['channels'],'sample_rate':meta['sample_rate']} if not video_only and meta.get('has_audio',True) else None)
+        X.source_track(c,kind)
+        if video and (meta['width'],meta['height'])!=(info['width'],info['height']):
+            X.motion_scale(c,100*max(info['width']/meta['width'],info['height']/meta['height']))
         return c
-    val(seq,'name',('DR Visuais · ' if visual_only else 'DR Trocas aprovadas · ')+plan['produto_novo']);val(seq,'duration',frames);rate(seq)
+    seq=X.sequence(root,'dr-trocas-'+uuid.uuid4().hex[:8],fps,('DR Visuais · ' if visual_only else 'DR Trocas aprovadas · ')+plan['produto_novo'],frames)
     media=ET.SubElement(seq,'media')
     if info['video']:
-        video=ET.SubElement(media,'video');sc=ET.SubElement(ET.SubElement(video,'format'),'samplecharacteristics');rate(sc)
-        for k,v in [('width',info['width']),('height',info['height']),('pixelaspectratio','square'),('fielddominance','none')]:val(sc,k,v)
+        video=X.video_format(media,fps,info['width'],info['height'])
         v1=ET.SubElement(video,'track')
         for i,piece in enumerate(layout['video']):clip(v1,piece['path'],piece['start'],piece['end'],piece['in'],'video','original-video-'+str(i))
         if visuals or brolls:
@@ -498,6 +714,10 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             for i,b in enumerate(brolls):
                 a=MT.shift(round(b['inicio_ms']/1000*fps),layout['changes']);e=MT.shift(round(b['fim_ms']/1000*fps),layout['changes'])
                 e=min(e,a+max(1,math.floor(metadata(b['path'])['duration']*fps)));clip(v3,b['path'],a,max(a+1,e),0,'video','broll-'+str(i),video_only=True)
+        if layout.get('avatares'):
+            # Trilha de cima: avatar HeyGen aprovado, sem áudio, sobre a fala nova de A3 (criada depois de V2/V3).
+            top=ET.SubElement(video,'track')
+            for i,take in enumerate(layout['avatares']):clip(top,take['path'],take['start'],take['end'],0,'video','avatar-'+str(i),video_only=True)
     audio=ET.SubElement(media,'audio');original=ET.SubElement(audio,'track');cuts=ET.SubElement(audio,'track');replacement=ET.SubElement(audio,'track')
     review_intervals = {}
     if revisao_pendencias:
@@ -506,7 +726,7 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             b = min(source_frames, max(a + 1, round(item['revisao_fim_ms'] * fps / 1000)))
             review_intervals.setdefault((a, b), []).append(item)
 
-    windows=[];previous=0
+    windows=[];previous=MT.price_start_frame(plan,fps)
     for r in rows:
         a=round(r['inicio_ms']/1000*fps);b=round(r['fim_ms']/1000*fps)
         left=MT.mute_start(a,previous,fps)
@@ -521,11 +741,13 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     for i,e in enumerate(layout['changes']):
         a,b,row=e['start'],e['end'],e['row']
         clip(replacement,Path(out)/row['audio']['fit'],a,b,0,'audio','novo-'+str(i))
-        marker=ET.SubElement(seq,'marker');val(marker,'name','TROCA '+str(i+1)+' · Speaker '+row['speaker']);val(marker,'comment',row['original']+' → '+row['novo']);val(marker,'in',a);val(marker,'out',b)
+        X.marker(seq,'TROCA '+str(i+1)+' · Speaker '+row['speaker'],a,b,row['original']+' → '+row['novo'])
+    for take in layout.get('avatares',[]):
+        X.marker(seq,'AVATAR HEYGEN · Speaker '+take['row']['speaker'],take['start'],take['end'],'Take com lip-sync aprovado: '+take['row']['novo'])
     if VIS.path(out).exists():
         visual_state=VIS.load(out)
         for i,row in enumerate(visual_state.get('coverage_markers',[])+visual_state.get('manual_markers',[])):
-            marker=ET.SubElement(seq,'marker');val(marker,'name','AJUSTAR TAKE MANUALMENTE · autorizado' if row.get('manual') else 'ADAPTAR MODO DE USO · sem potes');val(marker,'comment',row['text']+' · '+row['motivo']);val(marker,'in',MT.shift(round(row['start']/1000*fps),layout['changes']));val(marker,'out',MT.shift(round(row['end']/1000*fps),layout['changes']))
+            X.marker(seq,'AJUSTAR TAKE MANUALMENTE · autorizado' if row.get('manual') else 'ADAPTAR MODO DE USO · sem potes',MT.shift(round(row['start']/1000*fps),layout['changes']),MT.shift(round(row['end']/1000*fps),layout['changes']),row['text']+' · '+row['motivo'])
     from . import deteccao_visual as DV
     old_product=DV.approved_markers(out)
     visual_pending=[]
@@ -535,22 +757,34 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     for row in visual_pending:
         # Fresta que o editor escolheu resolver no Premiere: takes e falas aprovadas ficam como estão.
         a,b=MT.shift(round(row['start']/1000*fps),layout['changes']),MT.shift(round(row['end']/1000*fps),layout['changes'])
-        marker=ET.SubElement(seq,'marker');val(marker,'name','PENDÊNCIA VISUAL · produto antigo');val(marker,'comment',f'Produto antigo visível sem take em V2 ({row["start"]/1000:.2f}–{row["end"]/1000:.2f} s do original). Cubra este trecho no Premiere.');val(marker,'in',a);val(marker,'out',max(a+1,b))
+        X.marker(seq,'PENDÊNCIA VISUAL · produto antigo',a,max(a+1,b),f'Produto antigo visível sem take em V2 ({row["start"]/1000:.2f}–{row["end"]/1000:.2f} s do original). Cubra este trecho no Premiere.')
     for row in old_product:
         # Só marcação nesta etapa: a imagem e o áudio originais continuam intactos.
-        marker=ET.SubElement(seq,'marker');val(marker,'name','PRODUTO ANTIGO NA IMAGEM'+(' · só marcar (antes da 1ª menção)' if row.get('antes_da_mencao') else ''));val(marker,'comment',row['motivo']);val(marker,'in',MT.shift(round(row['inicio_ms']/1000*fps),layout['changes']));val(marker,'out',MT.shift(round(row['fim_ms']/1000*fps),layout['changes']))
+        X.marker(seq,'PRODUTO ANTIGO NA IMAGEM'+(' · só marcar (antes da 1ª menção)' if row.get('antes_da_mencao') else ''),MT.shift(round(row['inicio_ms']/1000*fps),layout['changes']),MT.shift(round(row['fim_ms']/1000*fps),layout['changes']),row['motivo'])
+    review_scenes=DV.review_markers(out,plan) if info['video'] else []
+    for scene in review_scenes:
+        a=MT.shift(round(scene['inicio_ms']/1000*fps),layout['changes'])
+        b=MT.shift(round(scene['fim_ms']/1000*fps),layout['changes'])
+        X.marker(seq,scene['tipo'],a,max(a+1,b),scene['motivo'])
     music=plan.get('trilha',{})
     if music.get('modo')=='separada':
         music_path=Path(out)/music['arquivo'];length=max(1,math.floor(metadata(music_path)['duration']*fps));track=ET.SubElement(audio,'track');position=0;index=0
         while position<frames:
             stop=min(frames,position+length);c=clip(track,music_path,position,stop,0,'audio','trilha-'+str(index))
-            filt=ET.SubElement(c,'filter');effect=ET.SubElement(filt,'effect')
-            for k,v in [('name','Audio Levels'),('effectid','audiolevels'),('effectcategory','audio'),('effecttype','audio'),('mediatype','audio')]:val(effect,k,v)
-            param=ET.SubElement(effect,'parameter')
-            for k,v in [('parameterid','level'),('name','Level'),('valuemin',0),('valuemax',4),('value',10**(music.get('ganho_db',-18)/20))]:val(param,k,v)
+            X.audio_level(c,10**(music.get('ganho_db',-18)/20))
             position=stop;index+=1
             if not music.get('repetir'):break
     from . import fechamento as FC
+    skipped = []
+    if not visual_only:
+        for row in plan['itens']:
+            if row.get('falha_voz_aceita') and not row.get('aprovado'):
+                a, b = (round(row[key] * fps / 1000) for key in ('inicio_ms', 'fim_ms'))
+                start, end = MT.shift(a, layout['changes']), MT.shift(b, layout['changes'])
+                X.marker(seq, 'PENDÊNCIA DE ÁUDIO · tratar no Premiere', start, max(start + 1, end),
+                         'Áudio original preservado. ' + row['novo'])
+                skipped.append({'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
+                                'texto': row['novo'], 'motivo': row['falha_voz_aceita']})
     closures=FC.windows(layout['changes'],fps)
     if revisao_pendencias:
         changes = layout['changes']
@@ -569,13 +803,9 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             for item in items:
                 item.update(inicio_timeline_frame=mapped_start, fim_timeline_frame=mapped_end,
                             timecode_timeline=clock(mapped_start / fps))
-            marker = ET.SubElement(seq, 'marker')
-            val(marker, 'name', 'PENDÊNCIA DE ÁUDIO · tratar no Premiere')
             reasons = ' '.join(dict.fromkeys(item['motivo'] for item in items))
             phrases = ' '.join(dict.fromkeys(item['texto'] for item in items))
-            val(marker, 'comment', f'{reasons} Áudio original preservado. {phrases}')
-            val(marker, 'in', start)
-            val(marker, 'out', end)
+            X.marker(seq, 'PENDÊNCIA DE ÁUDIO · tratar no Premiere', start, end, f'{reasons} Áudio original preservado. {phrases}')
     FC.xml(seq,closures,fps);closed_frames=sum(b-a for a,b in closures)
     if info['video'] and any(v.get('timeline_fechada') for v in visuals):
         track=seq.findall('media/video/track')[1]
@@ -593,13 +823,27 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         identity['nome_sequencia'] = 'REVISÃO DE ÁUDIO - ' + identity['nome_sequencia']
         review_info = {'revisao_pendencias': True, 'completa': False, 'pendencias': coverage['pendencias'],
                        'total_pendencias': len(coverage['pendencias'])}
+    organize_premiere_project(root, seq, identity['nome_sequencia'])
     dst=write_xml(root,Path(out)/'trocas',label,'Takes visuais' if visual_only else 'Troca de potes',sequence_name=identity['nome_sequencia'])
-    manifest=dst.with_suffix('.json');write(manifest,{'nomenclatura':identity,'produto':plan['produto'],'produto_novo':plan['produto_novo'],'itens':rows,'visuais_v2':visuals,'broll_v3':[{k:b.get(k) for k in ('frase','arquivo','inicio_ms','fim_ms','texto','status','candidato')} for b in brolls],'ajustes_manuais_autorizados':VIS.load(out).get('manual_markers',[]) if VIS.path(out).exists() else [],'produto_antigo_na_imagem':[{k:r.get(k) for k in ('inicio_ms','fim_ms','motivo','antes_da_mencao','motivos','origem')} for r in old_product],'pendencias_visuais':[{'inicio_ms':m['start'],'fim_ms':m['end'],'premiere_inicio_s':m.get('premiere_inicio_s'),'premiere_fim_s':m.get('premiere_fim_s'),'aparicoes':m.get('aparicoes',[]),'marcador':'PENDÊNCIA VISUAL · produto antigo'} for m in visual_pending],'modo_duracao':plan.get('modo_duracao','fixo'),'margem_fala_ms':MT.margin_ms(),'trilha':music,'expansao_frames':layout['extra_frames'],'margens_removidas_frames':closed_frames,'deslocamentos':[{'inicio_original':e['a'],'fim_original':e['b'],'inicio_final':FC.position(e['start'],closures),'fim_final':FC.position(e['end'],closures),'acrescimo_frames':e['extra']} for e in layout['changes']],'referencia':'VSL preservada; quando a fala é maior, o restante é deslocado e a última imagem é mantida durante o espaço extra. A1 mantém o restante original; A2 contém os trechos originais substituídos, desativados; A3 contém as novas falas correspondentes.','arquivo':str(dst.relative_to(out))})
+    manifest=dst.with_suffix('.json');write(manifest,{'nomenclatura':identity,'produto':plan['produto'],'produto_novo':plan['produto_novo'],'itens':rows,'visuais_v2':visuals,'broll_v3':[{k:b.get(k) for k in ('frase','arquivo','inicio_ms','fim_ms','texto','status','candidato')} for b in brolls],'avatar_heygen':[{'fala':t['row']['id'],'speaker':t['row']['speaker'],'arquivo':Path(t['path']).relative_to(out).as_posix() if Path(t['path']).is_relative_to(out) else str(t['path']),'inicio_frame':t['start'],'fim_frame':t['end'],'inicio_final':FC.position(t['start'],closures),'fim_final':FC.position(t['end'],closures),'video_id':t.get('video_id'),'motor':t.get('motor'),'sincronia_ms':t.get('sincronia_ms'),'marcador':'AVATAR HEYGEN · Speaker '+t['row']['speaker']} for t in layout.get('avatares',[])],'ajustes_manuais_autorizados':VIS.load(out).get('manual_markers',[]) if VIS.path(out).exists() else [],'produto_antigo_na_imagem':[{k:r.get(k) for k in ('inicio_ms','fim_ms','motivo','antes_da_mencao','motivos','origem')} for r in old_product],'pendencias_visuais':[{'inicio_ms':m['start'],'fim_ms':m['end'],'premiere_inicio_s':m.get('premiere_inicio_s'),'premiere_fim_s':m.get('premiere_fim_s'),'aparicoes':m.get('aparicoes',[]),'marcador':'PENDÊNCIA VISUAL · produto antigo'} for m in visual_pending],'modo_duracao':plan.get('modo_duracao','fixo'),'margem_fala_ms':MT.margin_ms(),'trilha':music,'expansao_frames':layout['extra_frames'],'margens_removidas_frames':closed_frames,'deslocamentos':[{'inicio_original':e['a'],'fim_original':e['b'],'inicio_final':FC.position(e['start'],closures),'fim_final':FC.position(e['end'],closures),'acrescimo_frames':e['extra']} for e in layout['changes']],'referencia':'VSL preservada; quando a fala é maior, o restante é deslocado e a última imagem é mantida durante o espaço extra. A1 mantém o restante original; A2 contém os trechos originais substituídos, desativados; A3 contém as novas falas correspondentes.','arquivo':str(dst.relative_to(out))})
+    data=json.loads(manifest.read_text())
+    data['cenas_para_conferir']=review_scenes
     if not visual_only:
-        data=json.loads(manifest.read_text());data.update(conferencia_mencoes=coverage,**review_info);write(manifest,data)
+        from . import relatorio_ripagem as report
+        data['decisoes_revisao'] = report.review_decisions(out)
+        data['falhas_geracao_voz'] = report.voice_failures(out)
+        data.update(conferencia_mencoes=coverage, pendencias_audio_aceitas=skipped, **review_info)
+        data['audios_substituidos']=[{'id':r['id'],'inicio_ms':r['inicio_ms'],'speaker':r['speaker'],
+            'anterior':r['audio']['substituiu_audio'],'atual':r['audio']['fit'],'origem':r['audio'].get('provider')}
+            for r in rows if r['audio'].get('substituiu_audio')]
+        if plan.get('forma',{}).get('ativo'):
+            # O relatório do modo de uso acompanha cada XML gerado.
+            from . import conferencia_uso as CU
+            data['modo_de_uso']=CU.summary(out,plan);data['modo_de_uso']['relatorio']=CU.report(out)['arquivo']
+    write(manifest,data)
     if not dst.is_file() or not dst.stat().st_size:raise ValueError('Não foi possível confirmar o XML no disco.')
     ET.parse(dst)
-    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'visuais':len(visuals),'broll':len(brolls),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
+    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'audios_pulados':len(skipped),'visuais':len(visuals),'broll':len(brolls),'avatares':len(layout.get('avatares',[])),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
 
 def rename_delivery(out):
     """Reemite só XML/relatório quando a mídia da entrega atual continua igual."""
@@ -664,7 +908,15 @@ def preview_signature(out):
     from .armazenamento import visual_margin_ms
     raw=Path(out)/'transcricao_bruta.json';decisions=Path(out)/'trocas/mencoes_descartadas.json'
     audit=['cobertura-mencoes-1',plan.get('produto'),plan.get('produto_aliases'),plan.get('editorial',{}).get('aliases'),*[source_identity(p) if p.exists() else None for p in (raw,decisions)]]
-    return digest(['fechar-margens-1',audit,MT.margin_ms(),visual_margin_ms() if s.get('incluir') else None,plan.get('modo_duracao','fixo'),core,plan.get('trilha',{}),path_text(src),src.stat().st_size,src.stat().st_mtime_ns,s.get('incluir'),s.get('prepared',{}).get('signature') if s.get('incluir') and s.get('prepared') else None])
+    parts=['fechar-margens-1',audit,MT.margin_ms(),visual_margin_ms() if s.get('incluir') else None,plan.get('modo_duracao','fixo'),core,plan.get('trilha',{}),path_text(src),src.stat().st_size,src.stat().st_mtime_ns,s.get('incluir'),s.get('prepared',{}).get('signature') if s.get('incluir') and s.get('prepared') else None]
+    from . import avatares as AV
+    skipped = [(r['id'], r['falha_voz_aceita']) for r in plan['itens'] if r.get('falha_voz_aceita')]
+    if skipped:
+        parts.append(skipped)
+    avatars=AV.signature(out)
+    # Só entra com avatar aprovado: prévias e entregas sem avatar continuam válidas.
+    if avatars:parts.append(['avatares',avatars])
+    return digest(parts)
 
 def export_reviewed(out,expected,*,persist=True):
     with LOCK:
@@ -703,6 +955,8 @@ def preview_job(job,out):
         return MT.preview(job,out,plan,ready,visuals,info)
     dest=out/'trocas'/('previa_'+uuid.uuid4().hex[:8]);dest.mkdir(parents=True)
     clips=[]
+    # Avatar HeyGen aprovado por cima, como no XML (duração fixa: começa no quadro da fala original).
+    avatars=[(e['path'],e['start'],e['end']) for e in MT.parts(job,out,ready,[],info)['avatares']] if info['video'] else []
     for n,row in enumerate(ready,1):
         if job.cancel:raise M.Cancelled()
         start=max(0,row['inicio_ms']/1000-2);end=min(info['duration'],row['fim_ms']/1000+2);duration=end-start
@@ -711,10 +965,11 @@ def preview_job(job,out):
         fc=[f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0:enable='between(t,{a:.6f},{b:.6f})'[base]",f"[1:a]aresample=48000,aformat=channel_layouts=stereo,adelay={round(a*1000)}:all=1[new]",'[base][new]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[aout]']
         video='0:v:0'
         if info['video']:
-            active=[v for v in visuals if v['end_frame']/info['fps']>start and v['start_frame']/info['fps']<end]
-            for i,v in enumerate(active,2):
-                va=v['start_frame']/info['fps'];vb=v['end_frame']/info['fps'];offset=max(0,start-va)
-                cmd+=['-ss',str(offset),'-i',str(out/v['file'])]
+            layers=[(out/v['file'],v['start_frame'],v['end_frame']) for v in visuals]+avatars
+            active=[v for v in layers if v[2]/info['fps']>start and v[1]/info['fps']<end]
+            for i,(file,first,last) in enumerate(active,2):
+                va=first/info['fps'];vb=last/info['fps'];offset=max(0,start-va)
+                cmd+=['-ss',str(offset),'-i',str(file)]
                 fc.append(f'[{i}:v]setpts=PTS-STARTPTS+{max(0,va-start):.6f}/TB[ov{i}]')
                 base='[0:v]' if i==2 else f'[v{i-1}]'
                 fc.append(f"{base}[ov{i}]overlay=eof_action=pass:enable='between(t,{max(0,va-start):.6f},{vb-start:.6f})'[v{i}]")
@@ -737,36 +992,65 @@ def preview_job(job,out):
 
 def duration_job(job,out,mode):
     if mode not in {'fixo','expandir'}:raise ValueError('Escolha manter a duração ou abrir espaço na timeline.')
+    from .tratamento_audio import FIT_KEYS
+    out=Path(out)
     with LOCK:
-        plan=load(out);saved_rows=copy.deepcopy(plan['itens']);old_mode=plan.get('modo_duracao','fixo')
-        def needs(row):
-            audio=row.get('audio',{})
-            return bool(audio.get('raw')) and (old_mode!=mode or audio.get('modo_duracao','fixo')!=mode or not audio.get('fit') or not (Path(out)/audio['fit']).is_file() or audio.get('texto_hash')!=digest([row['novo'],row['speaker']]))
-        rows=[r for r in saved_rows if needs(r)];reused=sum(bool(r.get('audio',{}).get('fit')) and not needs(r) for r in saved_rows)
-        if not rows and old_mode==mode:
-            job.step='Os áudios já estavam preparados — aprovações mantidas';job.pct=1
-            return {'resultados':[],'modo_duracao':mode,'local':True,'reutilizados':reused}
-        plan['modo_duracao']=mode;plan['revisao']=None
-        pending={r['id'] for r in rows}
-        for row in plan['itens']:
-            if row['id'] in pending:row['audio'].update(fit_anterior=row['audio'].get('fit'),fit=None,aprovado=False,status='preparando_duracao')
-        plan.pop('previa',None);plan.pop('entrega',None);write(plan_path(out),plan)
-    results=[]
-    for i,row in enumerate(rows):
-        if job.cancel:raise M.Cancelled()
-        job.step=f'Preparando duração localmente · {i+1} de {len(rows)}';job.pct=i/max(1,len(rows))
-        old=row['audio'];fresh=fit(job,out,row,Path(out)/old.get('fonte_preparo',old['raw']),True)
-        fresh.update({k:old[k] for k in ('assinatura','provider','model','voice_id','raw','fonte_preparo','recorte_inicio_ms','recorte_fim_ms','duracao_bruta_s','texto_enviado','contexto_usado') if k in old})
-        if old.get('aprovado') and old.get('fit') and fresh.get('fit'):
-            prior=Path(out)/old['fit'];new=Path(out)/fresh['fit']
-            def checksum(p):
-                h=hashlib.sha256()
-                with p.open('rb') as f:
-                    while chunk:=f.read(1024**2):h.update(chunk)
-                return h.digest()
-            if prior.exists() and prior.stat().st_size==new.stat().st_size and checksum(prior)==checksum(new):fresh['aprovado']=True
-        record_audio(out,row['id'],fresh);results.append({'id':row['id'],'status':fresh['status']})
+        plan=load(out)
+    rows=[];reused=0
+    for row in plan['itens']:
+        audio=row.get('audio') or {}
+        ready=bool(audio.get('fit') and (out/audio['fit']).is_file() and
+                   audio.get('texto_hash')==digest([row['novo'],row['speaker']]))
+        if ready and audio.get('modo_duracao','fixo')==mode:
+            reused+=1
+        elif audio.get('raw'):
+            rows.append(row)
+    if not rows and plan.get('modo_duracao','fixo')==mode:
+        job.step='Os áudios já estavam preparados — aprovações mantidas';job.pct=1
+        return {'resultados':[],'modo_duracao':mode,'local':True,'reutilizados':reused}
+
+    prepared={};created=[];results=[]
+    try:
+        for i,row in enumerate(rows):
+            if job.cancel:raise M.Cancelled()
+            job.step=f'Preparando duração localmente · {i+1} de {len(rows)}';job.pct=i/len(rows)
+            old=row['audio'];source_audio=old.get('fonte_preparo') or old['raw']
+            fresh=fit(job,out,row,out/source_audio,mode=mode,
+                      allow_short=bool(old.get('fonte_preparo')),
+                      trim_edges=source_audio==old['raw'] and 'silencio_bordas_ms' in old)
+            if fresh.get('fit'):
+                new=out/fresh['fit'];created.append(new)
+                prior=out/old['fit'] if old.get('fit') else None
+                if prior and prior!=new and prior.is_file() and _same_audio_bytes(prior,new):
+                    new.unlink();created.pop()
+                    fresh.update(fit=old['fit'],aprovado=bool(old.get('aprovado') and old.get('texto_hash')==fresh['texto_hash']))
+            kept={k:v for k,v in old.items() if k not in FIT_KEYS and k not in {'fit_anterior','silencio_bordas_ms'}}
+            prepared[row['id']]=kept|fresh|{'raw':old['raw']}
+            results.append({'id':row['id'],'status':fresh['status']})
+        with LOCK:
+            if job.cancel:raise M.Cancelled()
+            latest=load(out)
+            if latest['itens']!=plan['itens'] or latest.get('modo_duracao')!=plan.get('modo_duracao'):
+                raise ValueError('As falas ou a duração mudaram durante o preparo. Confira e tente novamente.')
+            for row in latest['itens']:
+                fresh=prepared.get(row['id'])
+                if fresh is None:continue
+                old=row['audio']
+                if old.get('fit') and old['fit']!=fresh.get('fit'):
+                    row.setdefault('historico_audio',[]).append(old)
+                row['audio']=fresh
+            latest.update(modo_duracao=mode,revisao=None)
+            latest.pop('previa',None);latest.pop('entrega',None);write(plan_path(out),latest)
+    except BaseException:
+        for path in created:path.unlink(missing_ok=True)
+        raise
     job.step='Áudios preparados sem novos créditos — ouça e aprove';job.pct=1;return {'resultados':results,'modo_duracao':mode,'local':True,'reutilizados':reused}
+
+def _same_audio_bytes(first, second):
+    if first.stat().st_size != second.stat().st_size:
+        return False
+    with first.open('rb') as previous, second.open('rb') as prepared:
+        return all(chunk == prepared.read(len(chunk)) for chunk in iter(lambda: previous.read(1024**2), b''))
 
 def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=True,revisao_pendencias=False):
     """Autorização explícita em lote, sem visualização e sem chamar serviços de voz."""
@@ -802,6 +1086,10 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
     require_takes(out)
     from . import conferencia_mencoes as CM
     CM.require(out,job=job)
+    from . import conferencia_uso as CU
+    CU.require(out,job=job)
+    from . import coerencia as CO
+    CO.require(out)
     plan=load(out);rows=approved(plan,True);mode=plan.get('modo_duracao','fixo')
     if any(not r.get('audio',{}).get('raw') or not (Path(out)/r['audio']['raw']).is_file() for r in rows):raise ValueError('Há falas selecionadas sem áudio gerado. Gere ou importe os áudios antes da entrega rápida.')
     if any(not r['audio'].get('fit') or r['audio'].get('modo_duracao','fixo')!=mode for r in rows):
@@ -809,7 +1097,7 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
     if any(not r['audio'].get('fit') for r in rows):raise ValueError('Há áudios sem preparo. Use Abrir espaço para falas maiores ou importe outros áudios.')
     state=VIS.load(out)
     if not state.get('sem_takes'):
-        job.step='Preparando takes para a entrega rápida';needs=True
+        job.step='Preparando takes para a entrega';needs=True
         if state.get('incluir') and state.get('cobrir_falas'):
             try:needs=not bool(VIS.valid_prepared(out))
             except ValueError:pass
@@ -838,4 +1126,4 @@ def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=T
         if persist:
             plan['entrega'] = result | {'assinatura': expected, 'autorizacao': 'Lote autorizado sem assistir à prévia'}
             write(plan_path(out), plan)
-    job.pct=1;job.step='Entrega rápida pronta — XML com falas e takes autorizados';return result
+    job.pct=1;job.step='XML pronto — falas e takes aprovados';return result

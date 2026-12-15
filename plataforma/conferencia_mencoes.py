@@ -57,18 +57,19 @@ def scan(out,plan=None):
     for i,size,score in timed_spans(lexical_words,known,field='text',time='start',end='end',max_pause=850):
         a,b=int(words[i]['start']),int(words[i+size-1]['end']);group=lookup[id(words[i])];label=' '.join(w['text'] for w in words[i:i+size]);rid=T.digest([a,b,label])
         containing=[r for r in plan['itens'] if r['inicio_ms']<=a and r['fim_ms']>=b];selected=[r for r in containing if r.get('aprovado')]
-        row=next(iter(selected or containing),None);status='sem_fala'
+        row=next(iter(selected or [r for r in containing if r.get('falha_voz_aceita')] or containing),None);status='sem_fala'
         if rid in ignored or row and row.get('mencao_descartada'):status='descartada'
         elif row:
             audio=row.get('audio',{})
-            if spans([lexical(t) for t in row['novo'].split()],known,approximate=False):status='texto_antigo'
+            if row.get('falha_voz_aceita') and not row.get('aprovado'):status='audio_pulado'
+            elif spans([lexical(t) for t in row['novo'].split()],known,approximate=False):status='texto_antigo'
             elif not row.get('aprovado'):status='fora_da_selecao'
             elif not audio.get('fit') or not (out/audio['fit']).is_file():status='sem_audio'
             elif audio.get('texto_hash')!=T.digest([row['novo'],row['speaker']]) or audio.get('modo_duracao','fixo')!=plan.get('modo_duracao','fixo'):status='audio_desatualizado'
             elif not audio.get('aprovado'):status='audio_nao_aprovado'
             else:status='coberta'
         rows.append({'id':rid,'inicio_ms':a,'fim_ms':b,'termo':label,'frase_inicio_ms':group[0]['start'],'frase_fim_ms':group[-1]['end'],'texto':' '.join(w['text'] for w in group),'status':status,'id_fala':row['id'] if row else None,'palavras':group})
-    return {'base':key,'itens':rows,'pendencias':[r for r in rows if r['status'] not in ('coberta','descartada')],'aliases':known,'transcricao_parcial':bool(raw.get('recorte_transcricao')),'limite':'Conferência da transcrição disponível e dos arquivos de substituição. Não comprova a pronúncia dos áudios gerados nem analisa trechos não transcritos.'}
+    return {'base':key,'itens':rows,'pendencias':[r for r in rows if r['status'] not in ('coberta','descartada','audio_pulado')],'aliases':known,'transcricao_parcial':bool(raw.get('recorte_transcricao')),'limite':'Conferência da transcrição disponível e dos arquivos de substituição. Não comprova a pronúncia dos áudios gerados nem analisa trechos não transcritos.'}
 
 
 def dismiss(out,start,end,reason):
@@ -105,7 +106,7 @@ def verify_xml(sequence,report,fps):
     clips=[] if track is None else [c for c in track.findall('clipitem') if c.findtext('enabled','TRUE')=='TRUE']
     left=[];checked=0
     for row in report.get('itens',[]):
-        if row['status']=='descartada':continue
+        if row['status'] in ('descartada', 'audio_pulado'):continue
         checked+=1;a=round(row['inicio_ms']/1000*fps);b=max(a+1,round(row['fim_ms']/1000*fps))
         if any(min(int(c.findtext('out')),b)>max(int(c.findtext('in')),a) for c in clips):left.append(row)
     if left:raise ValueError(f"A conferência do XML encontrou {len(left)} menção(ões) ainda no áudio original ativo. A entrega foi interrompida antes de salvar o XML.")

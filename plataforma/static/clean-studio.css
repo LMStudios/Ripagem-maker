@@ -24,8 +24,8 @@ body button:not(.ghost), body .btn:not(.pri), .studio button:not(.ghost) {
 body button.ghost, .studio button.ghost { background: transparent; border-color: var(--line); color: var(--ink); box-shadow: none; }
 body .btn.pri, .studio #go, .studio #flow-quick,
 .studio #flow-approve-texts, .studio #swap-generate, .studio #swap-approve-all-audio,
-.studio #practical-generate-xml, .studio #final-prepare,
-.studio .guide-entry-actions [data-entry="new"] {
+.studio #practical-generate-xml,
+.studio .guide-entry-actions [data-entry="new"]{
   background: var(--gradient);
   color: #fff;
   border: 1px solid #9c96f866;
@@ -136,6 +136,7 @@ body [hidden] { display: none !important; }
 .studio .guide-back { padding: 4px 0; min-height: 32px; border: 0; color: var(--mute); }
 .studio .guide-back:hover { color: var(--ink); }
 .studio #guided-fatiador[data-entry="new"] .guide-work-back,
+.studio #guided-fatiador[data-entry="optimize"] .guide-work-back,
 .studio #guided-fatiador[data-entry="resume"] .guide-work-back { display: none; }
 .studio .guide-naming .delivery-identity { border: 0; padding: 16px 0 0; margin: 0; }
 .studio .studio-summary { padding: 20px; }

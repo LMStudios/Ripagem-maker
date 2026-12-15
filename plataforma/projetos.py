@@ -78,7 +78,16 @@ def read_meta(out):
 
 def write_meta(out, **changes):
     with LOCK:
-        data = read_meta(out) | changes
+        path = Path(out) / META
+        data = read_meta(out)
+        if not data and path.exists():
+            # Leitura falhou (arquivo bloqueado, disco desconectado): gravar agora apagaria nome, produto e squad.
+            try:
+                data = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                raise ValueError('Não foi possível ler os dados deste projeto agora. Confira se a pasta está acessível e tente de novo.') from None
+            data = data if isinstance(data, dict) else {}
+        data = data | changes
         _write_json(Path(out) / META, data)
         return data
 
@@ -143,6 +152,21 @@ def size_of(path):
     return total
 
 
+def plan_stage(plan):
+    """Etapa exibida a partir do plano salvo (sem plano válido, o projeto ainda está na transcrição)."""
+    if not isinstance(plan, dict):
+        return 'Transcrição'
+    delivery = plan.get('entrega')
+    items = plan.get('itens')
+    if isinstance(delivery, dict) and delivery.get('xml'):
+        return 'Entregue'
+    if isinstance(items, list) and all(isinstance(row, dict) for row in items):
+        chosen = [row for row in items if row.get('aprovado')]
+        approved = chosen and all(isinstance(row.get('audio'), dict) and row['audio'].get('aprovado') for row in chosen)
+        return 'Takes / entrega' if approved else 'Falas'
+    return 'Transcrição'
+
+
 def summary(out, with_size=False, *, active=None):
     from . import trocas as T
     out = Path(out)
@@ -160,14 +184,7 @@ def summary(out, with_size=False, *, active=None):
         product = plan.get('produto_novo') or plan.get('produto') or product
         original = plan.get('produto') or original
         new_product = plan.get('produto_novo') or new_product
-        delivery = plan.get('entrega')
-        items = plan.get('itens')
-        if isinstance(delivery, dict) and delivery.get('xml'):
-            stage = 'Entregue'
-        elif isinstance(items, list) and all(isinstance(row, dict) for row in items):
-            chosen = [row for row in items if row.get('aprovado')]
-            approved = chosen and all(isinstance(row.get('audio'), dict) and row['audio'].get('aprovado') for row in chosen)
-            stage = 'Takes / entrega' if approved else 'Falas'
+        stage = plan_stage(plan)
     times = []
     for name in ('trocas/plano.json', 'transcricao_bruta.json', META):
         try:
@@ -175,12 +192,19 @@ def summary(out, with_size=False, *, active=None):
         except OSError:
             continue
     modified = max(times, default=folder_stat.st_mtime)
-    row = {'pasta': out.name, 'caminho': str(resolved), 'nome': display_name(original, new_product, meta.get('nome') or out.name), 'produto': product,
+    squad = meta.get('squad') if isinstance(meta.get('squad'), dict) else {}
+    # Projeto de uma demanda do Squad leva o nome da demanda.
+    name = squad.get('nome') or display_name(original, new_product, meta.get('nome') or out.name)
+    if meta.get('tipo') == 'otimizacao' and not squad.get('nome') and meta.get('nome'):
+        name = meta['nome']
+    row = {'tipo': meta.get('tipo', 'ripagem'), 'pasta': out.name, 'caminho': str(resolved), 'nome': name, 'produto': product,
            'produto_original': original, 'produto_novo': new_product,
            'criado': meta.get('criado') or datetime.fromtimestamp(folder_stat.st_ctime).isoformat(timespec='seconds'),
            'atualizado': modified, 'etapa': stage, 'favorito': bool(meta.get('favorito')),
            'em_uso': key(resolved) in (active_folders() if active is None else active)}
     row['materiais_removidos'] = (out / 'materiais_removidos.json').is_file()
+    if squad.get('task_id'):
+        row['squad'] = {'task_id': squad['task_id'], 'tipo': squad.get('tipo_nome') or ''}
     if with_size:
         row['bytes'] = size_of(out)
     return row
@@ -248,7 +272,8 @@ def references(out):
     """Arquivos que o projeto usa: os citados no plano e os citados nos XMLs exportados."""
     out = Path(out)
     used = set()
-    for json_file in [out / 'trocas/plano.json', out / 'trocas/visuais/plano.json', out / 'trocas/legendas/estado.json']:
+    for json_file in [out / 'trocas/plano.json', out / 'trocas/visuais/plano.json', out / 'trocas/legendas/estado.json',
+                      out / 'trocas/avatares/estado.json']:
         try:
             text = json_file.read_text(encoding='utf-8')
         except OSError:

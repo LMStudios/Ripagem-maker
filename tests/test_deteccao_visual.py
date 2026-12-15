@@ -26,10 +26,53 @@ def label(path, text, color):
 
 
 class PureTests(unittest.TestCase):
-    def test_windows_uses_one_visual_worker(self):
+    def test_unconfirmed_name_does_not_start_visual_search(self):
+        with tempfile.TemporaryDirectory() as out:
+            D.write(out, D.load(out) | {'nome': 'watch', 'nome_confirmado': False})
+            self.assertEqual(D.automatic(out), {'situacao': 'aguardando_nome'})
+
+    def test_correcting_product_cancels_previous_job_and_hides_old_intervals(self):
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as out:
+            state = D.load(out) | {
+                'nome': 'watch', 'analise': {'nomes': ['watch']}, 'auto_tentativa': 'previous',
+                'intervalos': [{'id': 'ocr'}, {'id': 'editor', 'origem': 'manual'}],
+            }
+            D.write(out, state)
+            job = Mock(id='previous-job')
+            with patch.object(D, 'active_scans', return_value=[job]), patch.object(M, 'cancel_job') as cancel:
+                D.confirm_product(out, 'Paperflex Protect', '')
+                cancel.assert_called_once_with('previous-job')
+            updated = D.load(out)
+            self.assertTrue(updated['nome_confirmado'])
+            self.assertEqual(updated['nome'], 'Paperflex Protect')
+            self.assertNotIn('auto_tentativa', updated)
+            self.assertEqual([item['id'] for item in D.current_intervals(updated)], ['editor'])
+
+    def test_windows_processes_follow_free_memory(self):
         from unittest.mock import patch
-        with patch.object(D.sys, 'platform', 'win32'), patch.object(D.os, 'cpu_count', return_value=32):
-            self.assertEqual(D.workers(), 1)
+        from plataforma import recursos_leitura as RL
+        from plataforma import acelerador_ocr as AC
+        with patch.object(RL.sys, 'platform', 'win32'), patch.object(RL.os, 'cpu_count', return_value=32), patch.object(AC, 'active', return_value=None):
+            with patch.object(RL, 'available_mb', return_value=3000):
+                self.assertEqual(D.workers(), 1)
+            with patch.object(RL, 'available_mb', return_value=16000):
+                self.assertEqual(RL.budget(60), (2, 8))
+            with patch.object(RL, 'available_mb', return_value=None):
+                self.assertEqual(D.workers(), 2)
+
+    def test_budget_uses_threads_and_keeps_a_core_in_background(self):
+        from unittest.mock import patch
+        from plataforma import recursos_leitura as RL
+        from plataforma import acelerador_ocr as AC
+        with patch.object(RL.sys, 'platform', 'linux'), patch.object(RL, 'available_mb', return_value=None), patch.object(AC, 'active', return_value=None):
+            with patch.object(RL.os, 'cpu_count', return_value=4):
+                self.assertEqual(RL.budget(10), (2, 2))
+                self.assertEqual(RL.budget(10, background=True), (1, 3))
+                self.assertEqual(RL.budget(1), (1, 4))
+            with patch.object(RL.os, 'cpu_count', return_value=1):
+                self.assertEqual(RL.budget(10, background=True), (1, 1))
+        self.assertEqual(RL.spread([1, 2, 3, 4, 5], 2), [[1, 3, 5], [2, 4]])
 
     def test_match_tolerates_split_boxes_and_misreads(self):
         score, text, _ = D.match([['GOLDEN', .9, .3, .2], ['NERVES', .9, .4, .2]], ['golden nerves'])
@@ -214,13 +257,16 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(a['end_frame'], b['start_frame'])
             self.assertNotEqual(a['asset'], b['asset'])
 
-    def test_subtitle_first_mention_allows_earlier_coverage(self):
+    def test_subtitle_does_not_advance_product_reveal(self):
         self.detections([(300, 900, 'aprovado')])
         self.assertEqual(self.rows()[0], (1000, 3000, False))
         state = D.load(self.out)
         state['primeira_mencao_efetiva_ms'] = 500
         D.write(self.out, state)
-        self.assertEqual(self.rows()[0], (500, 1000, True))  # fresta de 0,1 s até a fala fechada
+        self.assertEqual(self.rows()[0], (1000, 3000, False))
+        state['apresentacao_ms']=1500
+        D.write(self.out,state)
+        self.assertEqual(self.rows()[0][0],1500)
 
     def test_changing_approvals_invalidates_prepared_takes(self):
         self.detections([(3200, 4950, 'aprovado')])

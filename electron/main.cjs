@@ -1,8 +1,9 @@
 'use strict';
 const {app,BrowserWindow,dialog,ipcMain,shell,Menu}=require('electron');
-const fs=require('node:fs');const fsp=fs.promises;const path=require('node:path');const {spawn}=require('node:child_process');const {pipeline}=require('node:stream/promises');const {Readable}=require('node:stream');
+const fs=require('node:fs');const fsp=fs.promises;const path=require('node:path');const {spawn}=require('node:child_process');const {pipeline}=require('node:stream/promises');
 const {localURL,fileRelative,safeExternal}=require('./policy.cjs');
 const {bundledEngine}=require('./engine-runtime.cjs');
+const {request,readJSON}=require('./local-http.cjs');
 const {upgradeCode}=require('./update-code.cjs');
 const coleta=require('./coleta.cjs');
 let win,child,origin,root,logFile,quitting=false,starting=false;
@@ -26,7 +27,7 @@ function localSender(event,allowStartup=false){
  if(event.sender!==win?.webContents||frame!==event.sender.mainFrame||!(localURL(address,origin)||(allowStartup&&address.startsWith(require('node:url').pathToFileURL(startup).href))))throw Error('Ação disponível somente na janela local do aplicativo.');
 }
 function wrap(channel,fn,allowStartup=false){ipcMain.handle(channel,async(event,...args)=>{try{localSender(event,allowStartup);return await fn(...args);}catch(error){return {ok:false,erro:error.message};}});}
-async function online(){try{const r=await fetch(origin+'/api/recursos',{signal:AbortSignal.timeout(1000)});return r.ok&&(await r.json()).forma_produto;}catch{return false;}}
+async function online(){try{return (await readJSON(origin+'/api/recursos',{timeout:1000})).forma_produto;}catch{return false;}}
 async function resolveRoot(){
  const config=path.join(app.getPath('userData'),'engine-root.json');
  if(process.env.RIPAGEM_ENGINE_ROOT)return path.resolve(process.env.RIPAGEM_ENGINE_ROOT);
@@ -90,36 +91,43 @@ function nativeBridge(){
  wrap('files:choose',async()=>{const d=await dialog.showOpenDialog(win,{title:'Escolher pasta de materiais',properties:['openDirectory','createDirectory']});return {ok:true,cancelado:d.canceled,pasta:d.filePaths[0]||''};});
  wrap('files:save',async address=>{
   const u=new URL(address);if(u.pathname.startsWith('/files/'))fileRelative(address,origin);else if(!localURL(address,origin)||!u.pathname.startsWith('/media/out/'))throw Error('Arquivo fora do aplicativo.');
-  const response=await fetch(address,{signal:AbortSignal.timeout(1800000)});if(!response.ok){await response.body?.cancel();throw Error('Arquivo não encontrado. Gere a entrega novamente.');}
-  const disposition=response.headers.get('content-disposition')||'';
-  const encoded=disposition.match(/filename\*=UTF-8''([^;]+)/i);const basic=disposition.match(/filename="([^"]+)"/i);
-  let name=encoded?decodeURIComponent(encoded[1]):basic?basic[1]:decodeURIComponent(u.pathname.split('/').pop());name=path.basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');
+  const name=path.basename(decodeURIComponent(u.pathname.split('/').pop())).replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');
   const d=await dialog.showSaveDialog(win,{title:'Salvar uma cópia',defaultPath:path.join(app.getPath('downloads'),name)});
-  if(d.canceled){await response.body?.cancel();return {ok:true,cancelado:true,origem:address};}
+  if(d.canceled)return {ok:true,cancelado:true,origem:address};
+  const response=await request(u,{timeout:1800000});
+  if(response.statusCode!==200){response.destroy();throw Error('Arquivo não encontrado. Gere a entrega novamente.');}
   const temporary=d.filePath+'.'+require('node:crypto').randomUUID()+'.tmp';
-  try{await pipeline(Readable.fromWeb(response.body),fs.createWriteStream(temporary,{flags:'wx'}));const size=(await fsp.stat(temporary)).size;const expected=response.headers.get('content-length');if(expected!==null&&size!==Number(expected))throw Error('Cópia incompleta. Tente novamente.');await fsp.rename(temporary,d.filePath);return {ok:true,arquivo:d.filePath,bytes:size};}finally{await fsp.rm(temporary,{force:true});}
+  try{
+   await pipeline(response,fs.createWriteStream(temporary,{flags:'wx'}));
+   const size=(await fsp.stat(temporary)).size,expected=response.headers['content-length'];
+   if(expected!==undefined&&size!==Number(expected))throw Error('Cópia incompleta. Tente novamente.');
+   try{await fsp.rename(temporary,d.filePath);}
+   catch(error){
+    if(process.platform!=='win32'||!['EPERM','EXDEV','EBUSY','EACCES','EEXIST'].includes(error.code))throw error;
+    await fsp.copyFile(temporary,d.filePath);
+   }
+   return {ok:true,arquivo:d.filePath,bytes:size};
+  }finally{await fsp.rm(temporary,{force:true});}
  });
  wrap('files:open',async(file,reveal)=>{if(!path.isAbsolute(file))throw Error('Informe um caminho completo.');const info=await fsp.stat(file);if(!info.isDirectory()&&!info.isFile())throw Error('Caminho não é um arquivo ou pasta.');if(reveal)shell.showItemInFolder(file);else{const error=await shell.openPath(info.isDirectory()?file:path.dirname(file));if(error)throw Error(error);}return {ok:true,arquivo:file};});
  // Só o cache HTTP do navegador interno: sessão, cookies e dados salvos ficam.
  wrap('app:clear-cache',async()=>{const ses=win&&!win.isDestroyed()?win.webContents.session:require('electron').session.defaultSession;const before=await ses.getCacheSize();await ses.clearCache();return {ok:true,liberado_bytes:before};});
  wrap('app:logs',async()=>{const error=await shell.openPath(path.dirname(logFile));if(error)throw Error(error);return {ok:true};},true);
  wrap('app:restart-after-update',async()=>{
-  const response=await fetch(origin+'/api/desktop/status',{signal:AbortSignal.timeout(2500)});
-  if(!response.ok)throw Error('Não foi possível conferir o estado da atualização.');
-  const state=await response.json();
+  const state=await readJSON(origin+'/api/desktop/status');
   if(!state.atualizacao_pendente||state.ativas!==0)throw Error('A atualização ainda não está pronta para reiniciar.');
   setImmediate(()=>{quitting=true;stopChild();app.relaunch();app.quit();});
   return {ok:true};
  });
  wrap('app:retry',async()=>{setImmediate(boot);return {ok:true};},true);
 }
-async function activeJobs(){const r=await fetch(origin+'/api/desktop/status',{signal:AbortSignal.timeout(2500)});if(!r.ok)throw Error('Não foi possível conferir as tarefas.');return (await r.json()).ativas;}
+async function activeJobs(){return (await readJSON(origin+'/api/desktop/status')).ativas;}
 async function requestClose(){
  if(quitting)return;
  let active=0;try{if(child&&await online())active=await activeJobs();}catch{active=-1;}
  if(active!==0){const result=await dialog.showMessageBox(win,{type:'warning',message:active<0?'Não foi possível conferir as tarefas.':`Há ${active} tarefa(s) em andamento.`,detail:'Fechar agora interrompe o processamento desta versão. Os arquivos já salvos permanecem no trabalho.',buttons:['Continuar no app','Encerrar processamento e sair'],cancelId:0,defaultId:0,noLink:true});if(result.response===0)return;}
  quitting=true;
- if(child){try{await fetch(origin+'/api/equipe/fechar',{method:'POST',signal:AbortSignal.timeout(1000)});}catch{}}
+ if(child){try{await readJSON(origin+'/api/equipe/fechar',{method:'POST',timeout:1000});}catch{}}
  stopChild();
  app.quit();
 }
@@ -136,6 +144,8 @@ if(!app.requestSingleInstanceLock())app.quit();else{
   // Handle downloads not covered by download links (e.g. dynamically generated exports).
   win.webContents.session.on('will-download',(_event,item)=>{item.setSaveDialogOptions({title:'Salvar arquivo do Ripagem Maker',defaultPath:path.join(app.getPath('downloads'),path.basename(item.getFilename()))});item.once('done',(_e,state)=>{if(state==='interrupted')dialog.showErrorBox('Download não concluído','Tente novamente. O arquivo original permanece na pasta do trabalho.');});});
   Menu.setApplicationMenu(Menu.buildFromTemplate([...(process.platform==='darwin'?[{label:app.name,submenu:[{role:'about'},{type:'separator'},{label:'Sair',accelerator:'Cmd+Q',click:requestClose}]}]:[]),{label:'Editar',submenu:[{role:'undo'},{role:'redo'},{type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'}]},{label:'Visualizar',submenu:[{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'},{role:'togglefullscreen'}]},{label:'Ajuda',submenu:[{label:'Abrir pasta de diagnóstico',click:()=>shell.openPath(path.dirname(logFile))},{label:'Versões para download',click:()=>shell.openExternal('https://drive.google.com/drive/folders/1aC-d_Bp-PMuG9pxSuzPAT5rZx35O3mUM')}]}]));
+  // O estúdio pede para não sair enquanto salva. O Electron não mostra pergunta nenhuma: só bloqueia, e o app parecia travado.
+  win.webContents.on('will-prevent-unload',event=>{if(quitting){event.preventDefault();return;}const r=dialog.showMessageBoxSync(win,{type:'question',message:'Uma alteração do estúdio ainda está sendo salva.',detail:'Sair agora pode perder só essa última alteração.',buttons:['Sair mesmo assim','Ficar'],defaultId:0,cancelId:1,noLink:true});if(r===0)event.preventDefault();});
   win.on('close',event=>{if(!quitting){event.preventDefault();requestClose();}});
   app.on('before-quit',event=>{if(!quitting){event.preventDefault();requestClose();}});
   await boot();

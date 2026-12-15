@@ -108,30 +108,13 @@ def _ocr(job, out, path, info, aliases, prices):
     pending = [u for u in units if not D.unit_file(directory, u).exists()]
     width, height = D.frame_size(info)
     if pending:
-        count = max(1, min(4, (os.cpu_count() or 2) // 2, len(pending)))
-        groups = [pending[i::count] for i in range(count)]
-        procs = [subprocess.Popen([M.PY, str(M.BASE / 'ocr_worker.py'), str(path), str(directory), '--ffmpeg', M.FFMPEG,
-                                   '--unidades', ','.join(f'{u:.3f}' for u in g), '--duracao', str(D.UNIT_S),
-                                   '--largura', str(width), '--altura', str(height), '--threads', '1'],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NO_WINDOW) for g in groups]
-        try:
-            while any(p.poll() is None for p in procs):
-                if job.cancel:
-                    raise M.Cancelled()
-                done = sum(D.unit_file(directory, u).exists() for u in pending)
-                job.pct = .55 + .35 * done / len(pending)
-                job.step = f'Lendo a imagem do vídeo final · {done} de {len(pending)} minuto(s)'
-                job.progress = {'tipo': 'conferencia_final', 'fase': 'Leitura da imagem', 'processadas': done, 'total': len(pending), 'indeterminado': False}
-                time.sleep(.5)
-            failed = next((p for p in procs if p.returncode), None)
-            if failed:
-                raise RuntimeError(M.process_error(failed.stderr.read().decode('utf-8', 'replace'), failed.returncode))
-        finally:
-            for p in procs:
-                if p.poll() is None:
-                    p.kill(); p.wait()
-                if p.stderr:
-                    p.stderr.close()
+        from . import acelerador_ocr as AC, recursos_leitura as RL
+        count, threads = RL.budget(len(pending))
+        commands = [[M.PY, str(M.BASE / 'ocr_worker.py'), str(path), str(directory), '--ffmpeg', M.FFMPEG,
+                     '--unidades', ','.join(f'{u:.3f}' for u in g), '--duracao', str(D.UNIT_S),
+                     '--largura', str(width), '--altura', str(height), '--threads', str(threads), *AC.args()] for g in RL.spread(pending, count)]
+        RL.run_many(job, commands, len(pending), 'UNIDADE ', 'Lendo a imagem do vídeo final', 'Leitura da imagem', (.55, .35),
+                    unit=' minuto(s)', poll=.5, kind='conferencia_final')
     samples, changes = D.read_samples(directory, units, start, end)
     wanted = [D.norm(n) for n in aliases if D.norm(n)]
     hits = []

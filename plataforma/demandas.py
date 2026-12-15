@@ -113,12 +113,47 @@ def name(data):
     elif kind != 'upsell': raise ValueError('Informe o pitch para gerar a nomenclatura completa.')
     return ' - '.join(parts)
 
+def file_name(value):
+    """Nome de arquivo aceito no Windows e no macOS (o nome do squad usa ':' no pitch e '?' no que falta)."""
+    return re.sub(r'[/\\:*?"<>|\x00-\x1f]', '-', value).strip(' .') or 'Microlead'
+
+def ml_range(item, duration=None):
+    """Trecho da ML na VSL de origem: de `inicio` (vazio = do começo) até `fim`.
+
+    Com `ate_o_fim` (task do squad sem o "até"), o trecho vai até o final do vídeo; antes do download
+    a duração ainda não é conhecida e o fim volta como None.
+    """
+    start = seconds(item['inicio']) if str(item.get('inicio') or '').strip() else 0.0
+    if item.get('ate_o_fim') and not str(item.get('fim') or '').strip():
+        if duration is None: return start, None
+        end = float(duration)
+    else:
+        end = seconds(item.get('fim',''))
+    if end - start < .5: raise ValueError('A microlead precisa ter pelo menos 0,5 segundo (confira o início e o fim do trecho).')
+    return start, end
+
+def body_end(plan, cut):
+    """Fim opcional da VSL de destino (vazio = até o final do vídeo)."""
+    if not str(plan.get('fim_original') or '').strip(): return None
+    end = seconds(plan['fim_original'])
+    if end - cut < .5: raise ValueError('O trecho usado da VSL de destino precisa terminar depois do corte.')
+    return end
+
+def squad_name(plan, pitch):
+    from . import squad_nomes as N
+    info = plan['squad']
+    result = N.final_name_codes(info.get('tarefa') or {}, info.get('copy'), info.get('editor'), pitch)
+    if not result: raise ValueError('A task do squad não tem o funil para montar o nome final.')
+    return result['nome']
+
 def validate(plan):
     if plan.get('entrega','video') not in ('video','xml','ambos'):raise ValueError('Tipo de entrega inválido.')
     if plan.get('entrega')=='xml' and plan.get('validacao',{}).get('ativo'):raise ValueError('A conferência do vídeo final exige entrega em vídeo ou ambos.')
     check_url(plan.get('base_url',''))
     cut = seconds(plan.get('corte_original',''))
-    if cut <= 0: raise ValueError('O corte original precisa ser maior que zero.')
+    # Na task do squad o encaixe pode ser no começo da VSL do fim ("a partir de" vazio).
+    if cut <= 0 and not plan.get('squad'): raise ValueError('O corte original precisa ser maior que zero.')
+    body_end(plan, cut)
     items = plan.get('variacoes',[])
     if not items: raise ValueError('Adicione ao menos uma microlead.')
     auto = plan.get('validacao',{}).get('ativo',False)
@@ -128,13 +163,15 @@ def validate(plan):
     names = []
     for i,item in enumerate(items):
         check_url(item.get('url',''))
-        end = seconds(item.get('fim',''))
-        if end < .5: raise ValueError('A microlead precisa ter pelo menos 0,5 segundo.')
+        start, end = ml_range(item)
         meta = dict(plan.get('nomenclatura',{}))
-        if meta.get('produto'):
+        if plan.get('squad'):
+            if auto and not plan.get('pitch'): names.append(squad_name(plan, None).replace('PITCH ?','PITCH PENDENTE'))
+            else: names.append(squad_name(plan, plan.get('pitch') or None))
+        elif meta.get('produto'):
             meta['ml'] = item.get('ml','')
             if auto: meta['pitch'] = '00:00'
-            elif plan.get('ajustar_pitch'): meta['pitch'] = clock(pitch-cut+end)
+            elif plan.get('ajustar_pitch'): meta['pitch'] = clock(pitch-cut+end-start)
             elif pitch is not None: meta['pitch'] = clock(pitch)
             generated = name(meta)
             names.append(generated.replace('PITCH 00:00','PITCH PENDENTE') if auto else generated)
@@ -150,12 +187,10 @@ def check_url(url):
     if p.scheme not in ('http','https') or not p.hostname or p.username or p.password:
         raise ValueError('Use um link HTTP/HTTPS válido, sem usuário ou senha na URL.')
 
-def download(job, url, label="Vídeo de origem"):
+def fetch_to(job, url, dest, label="Vídeo de origem"):
+    """Baixa um link (Drive compartilhado, HTTP direto ou HLS VOD) para dest. Não registra na biblioteca."""
     check_url(url)
-    vid = uuid.uuid4().hex[:10]
-    directory = M.vdir(vid)
-    directory.mkdir(parents=True)
-    dest = directory/'original.mp4'
+    dest = Path(dest)
     p = urlparse(url)
     if p.hostname in ('drive.google.com','www.drive.google.com'):
         match = re.search(r'/d/([\w-]+)',p.path)
@@ -164,40 +199,49 @@ def download(job, url, label="Vídeo de origem"):
         url = 'https://drive.google.com/uc?export=download&id='+fileid
     phase(job,'download',label)
     job.step = 'Conectando para baixar '+label
-    try:
-        if p.path.lower().endswith('.m3u8'):
-            download_hls(job,url,dest,label)
-            info=M.probe(dest)
-            M.write_meta(vid,id=vid,nome=f'Download {vid}',arquivo=dest.name,criado=M.now(),status='importado',probe=info,confirmado={})
-            return vid
-        with requests.Session() as session:
-            response = session.get(url,stream=True,timeout=(20,60))
-            # Google Drive pede confirmação para arquivos grandes.
+    if p.path.lower().endswith('.m3u8'):
+        download_hls(job,url,dest,label)
+        return dest
+    with requests.Session() as session:
+        response = session.get(url,stream=True,timeout=(20,60))
+        # Google Drive pede confirmação para arquivos grandes.
+        if 'text/html' in response.headers.get('Content-Type',''):
+            page = response.text
+            response.close()
+            action = re.search(r'<form[^>]+action="([^"]+)"',page)
+            fields = dict(re.findall(r'<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"',page))
+            if action and 'drive.google.com' in url and urlparse(html.unescape(action[1])).hostname in ('drive.google.com','drive.usercontent.google.com'):
+                response = session.get(html.unescape(action[1]),params=fields,stream=True,timeout=(20,60))
+            else:
+                raise ValueError('O link retornou uma página HTML. Compartilhe o arquivo do Drive ou use a URL direta do vídeo/CDN.')
+        with response:
+            response.raise_for_status()
             if 'text/html' in response.headers.get('Content-Type',''):
-                page = response.text
-                response.close()
-                action = re.search(r'<form[^>]+action="([^"]+)"',page)
-                fields = dict(re.findall(r'<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"',page))
-                if action and 'drive.google.com' in url and urlparse(html.unescape(action[1])).hostname in ('drive.google.com','drive.usercontent.google.com'):
-                    response = session.get(html.unescape(action[1]),params=fields,stream=True,timeout=(20,60))
-                else:
-                    raise ValueError('O link retornou uma página HTML. Compartilhe o arquivo do Drive ou use a URL direta do vídeo/CDN.')
-            with response:
-                response.raise_for_status()
-                if 'text/html' in response.headers.get('Content-Type',''):
-                    raise ValueError('Download exige acesso. Libere o arquivo no Drive ou informe o link direto.')
-                progress=DownloadProgress(job,label,response.headers)
-                with dest.open('wb') as fp:
-                    for chunk in response.iter_content(64*1024):
-                        if job.cancel: raise M.Cancelled()
-                        fp.write(chunk)
-                        progress.add(len(chunk))
-                progress.update(force=True)
-                if job.cancel: raise M.Cancelled()
+                raise ValueError('Download exige acesso. Libere o arquivo no Drive ou informe o link direto.')
+            progress=DownloadProgress(job,label,response.headers)
+            with dest.open('wb') as fp:
+                for chunk in response.iter_content(64*1024):
+                    if job.cancel: raise M.Cancelled()
+                    fp.write(chunk)
+                    progress.add(len(chunk))
+            progress.update(force=True)
+            if job.cancel: raise M.Cancelled()
+    phase(job,'analise','Análise do arquivo baixado')
+    job.step='Conferindo o download de '+label
+    return dest
+
+def download(job, url, label="Vídeo de origem"):
+    check_url(url)
+    vid = uuid.uuid4().hex[:10]
+    directory = M.vdir(vid)
+    directory.mkdir(parents=True)
+    dest = directory/'original.mp4'
+    try:
+        fetch_to(job, url, dest, label)
         phase(job,'analise','Análise do arquivo baixado')
         job.step='Conferindo o download de '+label
         info = M.probe(dest)
-        M.write_meta(vid,id=vid,nome=f'Download {vid}',arquivo=dest.name,criado=M.now(),status='importado',probe=info,confirmado={})
+        M.write_meta(vid,id=vid,nome=f'Download {vid}',arquivo=dest.name,criado=M.now(),status='importado',probe=info,confirmado={},origem_url=url)
         return vid
     except Exception:
         M.shutil.rmtree(directory,ignore_errors=True)
@@ -245,6 +289,8 @@ def download_hls(job,url,dest,label):
 def execute(job, plan):
     names = validate(plan)
     cache = {}
+    reused = downloaded(plan.get('base_video'), plan['base_url'])
+    if reused: cache[plan['base_url']] = reused
     # Cache pela URL original, inclusive quando o Drive muda o endereço de download.
     def get(url,label):
         if url not in cache: cache[url] = download(job,url,label)
@@ -253,16 +299,18 @@ def execute(job, plan):
     cut = seconds(plan['corte_original'])
     base_duration = M.read_meta(base)['probe']['duracao']
     if cut >= base_duration-.5: raise ValueError('Corte original está fora da duração da VSL.')
+    limit = body_end(plan, cut)
+    if limit is not None and limit > base_duration+.03: raise ValueError('O fim do trecho da VSL de destino ultrapassa a duração do vídeo.')
     results = []
     for i,item in enumerate(plan['variacoes']):
         if job.cancel: raise M.Cancelled()
         job.context=f'Variação {i+1} de {len(names)}'
         lead = get(item['url'],f'ML da variação {i+1} de {len(names)}')
-        end = seconds(item['fim'])
+        start, end = ml_range(item, M.read_meta(lead)['probe']['duracao'])
         if end > M.read_meta(lead)['probe']['duracao']+.03:
             raise ValueError(f'Variação {i+1}: o fim da ML ultrapassa a duração do vídeo.')
-        spec = {'lead':{'video':lead,'inicio':0,'fim':end},'body':{'video':base,'inicio':cut},
-                'opcoes':{'modo':'exato','nome':re.sub(r'[/\\:\x00-\x1f]','-',names[i]),'fade_ms':0,'entrega':plan.get('entrega','video')}}
+        spec = {'lead':{'video':lead,'inicio':start,'fim':end},'body':{'video':base,'inicio':cut,'fim':limit},
+                'opcoes':{'modo':'exato','nome':file_name(names[i]),'fade_ms':0,'entrega':plan.get('entrega','video')}}
         job.step = f'Montando variação {i+1}/{len(names)}'
         result = M.render_job(job,spec)
         entry = result | {'nomenclatura': names[i]}
@@ -281,7 +329,7 @@ def execute(job, plan):
                     if 'PITCH PENDENTE' in names[i]:
                         final_name = names[i].replace('PITCH PENDENTE', 'PITCH '+detected)
                         old = M.OUT_DIR/result['arquivo']
-                        new = M.OUT_DIR/(re.sub(r'[/\\:\x00-\x1f]', '-', final_name)+'_'+job.id+old.suffix)
+                        new = M.OUT_DIR/(file_name(final_name)+'_'+job.id+old.suffix)
                         # O relatório/XML referenciam a fonte; regenera após renomear.
                         old.rename(new)
                         audit = V.export(audit, new, M.probe(new), Path(audit['exports']['json']).stem.removeprefix('validacao_'))
@@ -303,3 +351,39 @@ def execute(job, plan):
 def submit(plan):
     validate(plan)
     return M.submit('demanda','Troca de microleads por demanda',execute,'render',plan=plan)
+
+
+def downloaded(vid, url):
+    """Vídeo da biblioteca baixado desta mesma URL (ex.: na detecção de pitch), se ainda estiver completo."""
+    if not vid or not re.fullmatch(r'[0-9a-f]{10}', str(vid)):
+        return None
+    meta = M.read_meta(vid)
+    if not meta or meta.get('origem_url') != url or not (M.vdir(vid)/meta.get('arquivo','')).is_file():
+        return None
+    return vid
+
+
+def detect_pitch_job(job, base_url, cut, options):
+    """Baixa a VSL base, transcreve localmente e localiza o primeiro preço dos 6 potes depois do corte."""
+    from . import validacao as V
+    vid = downloaded(options.get('base_video'), base_url) or download(job, base_url, 'VSL base')
+    meta = M.read_meta(vid)
+    path = M.vdir(vid)/meta['arquivo']
+    words = V.transcribe(job, path, options)['words']
+    job.step = 'Procurando o preço dos 6 potes'; job.pct = .95
+    report = V.analyze(words, '')
+    after = lambda c: c['tempo'] >= cut
+    candidates = [{'tempo': clock(c['tempo']), 'segundos': round(c['tempo'], 2), 'valor': c['valor'], 'contexto': c.get('contexto', ''),
+                   'com_contexto': c['status'] == 'contexto_6_potes'} for c in report['candidatos_pitch'] if after(c)][:12]
+    pitch = report['pitch'] if report['pitch'] and after(report['pitch']) else None
+    job.step = 'Pitch encontrado: ' + clock(pitch['tempo']) if pitch else 'Pitch pendente: escolha um dos candidatos' if candidates else 'Nenhum preço dos 6 potes encontrado depois do corte'
+    return {'pitch': clock(pitch['tempo']) if pitch else '', 'candidatos': candidates, 'base_video': vid, 'base_url': base_url}
+
+
+def submit_pitch(body):
+    base_url = str(body.get('base_url', '')).strip()
+    check_url(base_url)
+    cut = seconds(body.get('corte_original') or '0') if str(body.get('corte_original') or '').strip() else 0
+    options = {'motor': str(body.get('motor') or 'mlx'), 'idioma': str(body.get('idioma') or 'auto'), 'base_video': body.get('base_video')}
+    return M.submit('pitch_base', 'Detectar pitch na VSL base', detect_pitch_job, 'asr', dedupe_key='pitch:' + base_url,
+                    base_url=base_url, cut=cut, options=options)

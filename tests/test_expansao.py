@@ -81,3 +81,18 @@ class ExpandTests(unittest.TestCase):
   self.audio();p=T.load(self.out);first=p['itens'][0];second=p['itens'][1];(self.out/second['audio']['fit']).unlink();original=first['audio'].copy()
   result=T.duration_job(self.job(),self.out,'expandir');after=T.load(self.out)
   self.assertEqual(result['reutilizados'],1);self.assertEqual(len(result['resultados']),1);self.assertEqual(after['itens'][0]['audio'],original);self.assertTrue((self.out/after['itens'][1]['audio']['fit']).exists())
+ def test_cancelled_duration_change_keeps_existing_audio_and_approvals(self):
+  import shutil
+  from unittest.mock import patch
+  self.audio();job=self.job()
+  plan=T.load(self.out);raw=self.out/'trocas/raw/shorter.mp3';shutil.copyfile(self.tts,raw)
+  plan['itens'][0]['audio']['fonte_preparo']=str(raw.relative_to(self.out));T.write(T.plan_path(self.out),plan)
+  before=T.plan_path(self.out).read_bytes()
+  audio_dir=self.out/'trocas/encaixados';files=set(audio_dir.iterdir())
+  fit=T.fit
+  def cancel_after_prepare(*args,**kwargs):
+   result=fit(*args,**kwargs);self.assertIsNotNone(result['fit']);job.cancel=True;return result
+  with patch.object(T,'fit',side_effect=cancel_after_prepare),self.assertRaises(M.Cancelled):
+   T.duration_job(job,self.out,'fixo')
+  self.assertEqual(T.plan_path(self.out).read_bytes(),before)
+  self.assertEqual(set(audio_dir.iterdir()),files)

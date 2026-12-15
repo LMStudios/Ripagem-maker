@@ -60,5 +60,5 @@
   async function refresh(){if(!folder||scope===folder&&state)return;scope=folder;state=null;running=null;clearTimeout(timer);$('sv-progress').hidden=true;$('sv-error').textContent='';try{state=await post('estado');render();const p=JSON.parse(sessionStorage.getItem('dr.sv.job')||'null');if(p?.folder===scope)start(p);}catch(e){$('sv-error').textContent=e.message;}}
   // Depois de gerar o SRT da montagem, o bloco de vídeo é liberado.
   new MutationObserver(()=>{if(scope&&state)post('estado').then(s=>{if(!running){state=s;render();}}).catch(()=>{});}).observe($('sub-result'),{childList:true});
-  const previous=window.loadSwapPlan;if(previous)window.loadSwapPlan=async(...args)=>{await previous(...args);await refresh();};
+  RM.on('plano:carregado',()=>refresh());
 })();

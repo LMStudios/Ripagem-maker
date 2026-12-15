@@ -49,5 +49,5 @@
   el('visual-include-save').onclick=()=>action(async()=>{await save();render();});
   el('visual-export').onclick=()=>action(async()=>{await save();const r=await post('exportar');el('visual-export-result').innerHTML=`<p>${r.visuais} sobreposição(ões) posicionada(s) em V2.</p><a download href="${file(r.xml)}?dl=1">Salvar XML visual em Downloads</a>`;});
   window.VisualUX={get state(){return state;},get busy(){return !!running||requesting;},get dirty(){return dirty;},save,refresh,render,post,action,start,async automatic(){if(running||requesting)return;await action(async()=>{await save();start(await post('automatico',{root:el('visual-root').value,max_clip_s:Number(el('visual-max').value)}));});},async replace(index,asset){await action(async()=>{await save();state=await post('trocar-take',{index,asset});render();});}};
-  const previous=window.loadSwapPlan;window.loadSwapPlan=async(...args)=>{await previous(...args);await refresh();};
+  RM.on('plano:carregado',()=>refresh());
 })();

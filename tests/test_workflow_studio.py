@@ -122,7 +122,11 @@ class StudioTests(unittest.TestCase):
   self.setup_full();p=T.load(self.out);p['produto_aliases']='Old Brand';T.write(T.plan_path(self.out),p);raw={'words':[{'text':'Old','start':2000,'end':2100},{'text':'Brand','start':2110,'end':2200}]};(self.out/'transcricao_bruta.json').write_text(json.dumps(raw))
   s=V.load(self.out);s.update(cobrir_falas=True,modo_takes='encaixar',basis=V.basis(self.out));V.write(self.out,s);s=V.schedule(self.out,seed=2);self.assertEqual(s['coverage_markers'][0]['end'],2000);self.assertTrue(all(r['start_frame']>=50 for r in s['segments']))
  def test_unknown_product_cannot_be_exported_as_completed_takes(self):
-  self.setup_full();(self.out/'transcricao_bruta.json').write_text(json.dumps({'words':[{'text':'Apply patch.','start':1000,'end':1200}]}));s=V.load(self.out);s.update(cobrir_falas=True,modo_takes='encaixar',mentions=[],basis=V.basis(self.out));V.write(self.out,s);s=V.schedule(self.out)
+  self.setup_full();(self.out/'transcricao_bruta.json').write_text(json.dumps({'words':[{'text':'Apply patch.','start':1000,'end':1200}]}))
+  # Só trocas de preço aprovadas: nada indica onde o produto aparece. Uma troca de produto aprovada marcaria o início.
+  p=T.load(self.out)
+  for r in p['itens']:r['origem']='preco_kit'
+  T.write(T.plan_path(self.out),p);s=V.load(self.out);s.update(cobrir_falas=True,modo_takes='encaixar',mentions=[],basis=V.basis(self.out));V.write(self.out,s);s=V.schedule(self.out)
   self.assertIsNone(s['coverage_policy']['primeira_mencao_ms']);self.assertFalse(s['segments']);self.assertEqual(len(s['coverage_markers']),2);V.prepare(self.job(),self.out)
   with self.assertRaisesRegex(ValueError,'primeira menção'):V.valid_prepared(self.out)
   with self.assertRaisesRegex(ValueError,'primeira menção'):T.export_xml(self.out)

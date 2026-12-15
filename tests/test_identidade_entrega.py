@@ -31,7 +31,7 @@ class IdentityExportTests(unittest.TestCase):
  job=B.FlowTests.job
  def test_xml_sequence_matches_requested_pattern_and_filename_is_windows_safe(self):
   self.add_audio();N.save(self.out,{'numero_vsl':'2','copy':'João & Ana','editor':'EV8','pitch_manual':'00:05'})
-  result=T.export_xml(self.out);xml=self.out/result['xml'];name=ET.parse(xml).findtext('./sequence/name')
+  result=T.export_xml(self.out);xml=self.out/result['xml'];name=ET.parse(xml).findtext('project/children/sequence/name')
   self.assertEqual(name,'FUNIL VSL 02 MOD - NEWBRAND - JOÃO & ANA - EV8 - PITCH 00:05');self.assertNotIn(':',xml.name);self.assertIn('V01',xml.name)
   result2=T.export_xml(self.out);self.assertNotEqual(result['xml'],result2['xml']);self.assertIn('V02',result2['xml'])
  def test_metadata_change_preserves_voice_preview_and_review(self):
@@ -50,7 +50,7 @@ class IdentityExportTests(unittest.TestCase):
   self.add_audio();first=T.export_xml(self.out);p=T.load(self.out);p['entrega']=first|{'assinatura':T.preview_signature(self.out)};T.write(T.plan_path(self.out),p)
   old=self.out/first['xml'];original=old.read_bytes();clips=[ET.tostring(x) for x in ET.parse(old).findall('.//clipitem')];rows=copy.deepcopy(p['itens'])
   N.save(self.out,{'numero_vsl':'5','copy':'C46','editor':'EV8','pitch_manual':'00:05'});result=T.rename_delivery(self.out)
-  self.assertNotEqual(first['xml'],result['xml']);self.assertEqual(old.read_bytes(),original);self.assertEqual(clips,[ET.tostring(x) for x in ET.parse(self.out/result['xml']).findall('.//clipitem')]);self.assertEqual(T.load(self.out)['itens'],rows);self.assertTrue(T.flow_state(self.out)['entrega_atual']);self.assertIn('FUNIL VSL 05 MOD',ET.parse(self.out/result['xml']).findtext('./sequence/name'))
+  self.assertNotEqual(first['xml'],result['xml']);self.assertEqual(old.read_bytes(),original);self.assertEqual(clips,[ET.tostring(x) for x in ET.parse(self.out/result['xml']).findall('.//clipitem')]);self.assertEqual(T.load(self.out)['itens'],rows);self.assertTrue(T.flow_state(self.out)['entrega_atual']);self.assertIn('FUNIL VSL 05 MOD',ET.parse(self.out/result['xml']).findtext('project/children/sequence/name'))
 
  def test_fast_delivery_preserves_detected_pitch_if_approvals_did_not_change(self):
   from unittest.mock import patch

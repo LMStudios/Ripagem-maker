@@ -49,5 +49,5 @@
     try{const updated=await post('estado');if(scope===work&&!running){state=updated;render();}}
     catch(e){if(scope===work)$('sub-error').textContent=e.message;}
   });
-  const previous=window.loadSwapPlan;if(previous)window.loadSwapPlan=async(...args)=>{await previous(...args);await refresh();};
+  RM.on('plano:carregado',()=>refresh());
 })();

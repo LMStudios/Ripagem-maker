@@ -1,0 +1,113 @@
+/* Tema "Squad": o visual do Squad Ripagens (fundo #0a0a0f com brilhos, vidro desfocado,
+   degradê violeta → ciano). Só vale com <html data-tema="squad">; o tema padrão não muda.
+   Os seletores começam por html[data-tema=squad] para vencer o design.css, que é carregado depois. */
+
+html[data-tema="squad"]:root{
+  --bg:#0a0a0f; --side:#0c0c12; --panel:#111117; --card:#111117; --panel-2:#17171f; --panel-3:#1e1e28;
+  --panel2:var(--panel-2); --line:rgba(255,255,255,.08); --line-2:rgba(255,255,255,.12);
+  --ink:#fff; --text:#fff; --mute:rgba(255,255,255,.6); --faint:rgba(255,255,255,.42); --dim:var(--faint);
+  --acc:#a78bfa; --acc-strong:#8b5cf6; --acc-hover:#7c3aed; --acc-ink:#fff;
+  --acc-soft:rgba(139,92,246,.15); --acc-line:rgba(139,92,246,.35);
+  --gradient:linear-gradient(135deg,#8b5cf6,#06b6d4);
+  --ok:#34d399; --ok-soft:rgba(16,185,129,.12); --body:#34d399; --body-soft:rgba(16,185,129,.12); --body-ink:#6ee7b7;
+  --warn:#fbbf24; --warn-soft:rgba(251,191,36,.1);
+  --err:#f87171; --err-soft:rgba(239,68,68,.12);
+  --lead:#c4b5fd; --lead-soft:rgba(139,92,246,.15); --lead-ink:#ddd6fe;
+  --r-sm:8px; --r:12px; --r-lg:16px; --radius:16px;
+  --shadow:0 8px 32px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.05);
+  --shadow-pop:0 24px 64px rgba(0,0,0,.6);
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --sq-glass:rgba(255,255,255,.03);
+  --sq-glass-line:rgba(255,255,255,.08);
+  --sq-glass-shadow:0 8px 32px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.05);
+}
+
+/* fundo: os três brilhos desfocados do layout do Squad */
+html[data-tema="squad"] body{
+  background:
+    radial-gradient(600px 600px at 25% 0%,rgba(139,92,246,.10),transparent 70%),
+    radial-gradient(600px 600px at 75% 100%,rgba(6,182,212,.10),transparent 70%),
+    radial-gradient(800px 800px at 50% 50%,rgba(217,70,239,.05),transparent 70%),
+    #0a0a0f;
+  background-attachment:fixed;color:#fff;letter-spacing:0}
+html[data-tema="squad"] ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.08);border:0;border-radius:5px}
+html[data-tema="squad"] ::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.15)}
+html[data-tema="squad"] h1,html[data-tema="squad"] h2,html[data-tema="squad"] h3{letter-spacing:-.01em;color:#fff}
+
+/* barra lateral */
+html[data-tema="squad"] body .side{background:rgba(0,0,0,.5);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-right:1px solid rgba(255,255,255,.06)}
+html[data-tema="squad"] body .nav a{border-radius:12px;border:1px solid transparent;color:rgba(255,255,255,.6)}
+html[data-tema="squad"] body .nav a:hover{background:rgba(255,255,255,.04);color:#fff}
+html[data-tema="squad"] body .nav a.on{background:linear-gradient(to right,rgba(139,92,246,.2),rgba(6,182,212,.1));border:1px solid rgba(139,92,246,.3);color:#fff}
+html[data-tema="squad"] body .nav a.on::after{display:none}
+html[data-tema="squad"] .nav a.on::before{color:#a78bfa}
+html[data-tema="squad"] body .nav-h{color:rgba(255,255,255,.35)}
+html[data-tema="squad"] body .rm-search-trigger,html[data-tema="squad"] body .rm-collapse{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08);border-radius:10px}
+
+/* cartões de vidro (GlassCard) */
+html[data-tema="squad"] body .card,html[data-tema="squad"] body .studio .card,html[data-tema="squad"] body .studio-summary,
+html[data-tema="squad"] body .clean-tool-shortcut,html[data-tema="squad"] body .rm-catalog-group{
+  background:var(--sq-glass);border:1px solid var(--sq-glass-line);border-radius:16px;box-shadow:var(--sq-glass-shadow);
+  backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+html[data-tema="squad"] body .card .card{background:rgba(255,255,255,.03);border-color:rgba(255,255,255,.08);box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+html[data-tema="squad"] body .clean-home-start{background:linear-gradient(135deg,rgba(139,92,246,.14),rgba(6,182,212,.06)),var(--sq-glass);
+  border-color:rgba(139,92,246,.25)!important;box-shadow:0 8px 32px rgba(139,92,246,.12),inset 0 1px 0 rgba(255,255,255,.05)}
+html[data-tema="squad"] body .clean-tool-shortcut:hover{border-color:rgba(139,92,246,.35);background:rgba(255,255,255,.05)}
+html[data-tema="squad"] body .clean-eyebrow,html[data-tema="squad"] .rm-catalog-kicker{color:#a78bfa}
+
+/* botões: principal em degradê com brilho, como o ActionButton do Squad */
+html[data-tema="squad"] body button,html[data-tema="squad"] body .btn{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:10px;color:#fff}
+html[data-tema="squad"] body button:not(:disabled):hover,html[data-tema="squad"] body .btn:not([aria-disabled=true]):hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.18)}
+html[data-tema="squad"] body button.ghost,html[data-tema="squad"] body .btn.ghost{background:transparent;border-color:transparent;color:rgba(255,255,255,.6)}
+html[data-tema="squad"] body button.ghost:not(:disabled):hover,html[data-tema="squad"] body .btn.ghost:not([aria-disabled=true]):hover{background:rgba(255,255,255,.04);color:#fff}
+html[data-tema="squad"] body .btn.pri,html[data-tema="squad"] body button.pri,
+html[data-tema="squad"] body .studio #go,html[data-tema="squad"] body .studio #flow-quick,html[data-tema="squad"] body .studio #swap-generate,
+html[data-tema="squad"] body .studio #swap-approve-all-audio,html[data-tema="squad"] body .studio #practical-generate-xml,html[data-tema="squad"] body .studio #final-prepare,
+html[data-tema="squad"] body .studio .guide-entry-actions [data-entry="new"],
+html[data-tema="squad"] body .sl-bar button.sl-primary,html[data-tema="squad"] body .sl-bar .sl-primary{
+  background:linear-gradient(135deg,#8b5cf6,#06b6d4)!important;border:0!important;color:#fff!important;
+  box-shadow:0 4px 16px rgba(139,92,246,.4)!important}
+html[data-tema="squad"] body .btn.pri:not([aria-disabled=true]):hover,html[data-tema="squad"] body button.pri:not(:disabled):hover,
+html[data-tema="squad"] body .studio #go:not(:disabled):hover,html[data-tema="squad"] body .studio #flow-quick:not(:disabled):hover,
+html[data-tema="squad"] body .sl-bar .sl-primary:not(:disabled):hover{background:linear-gradient(135deg,#8b5cf6,#06b6d4)!important;filter:brightness(1.12)!important;
+  box-shadow:0 6px 22px rgba(139,92,246,.5)!important}
+
+/* campos */
+html[data-tema="squad"] body input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),
+html[data-tema="squad"] body select,html[data-tema="squad"] body textarea{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:10px;color:#fff}
+html[data-tema="squad"] body select option{background:#111117;color:#fff}
+html[data-tema="squad"] body input:not([type=checkbox]):not([type=radio]):not([type=range]):focus,
+html[data-tema="squad"] body select:focus,html[data-tema="squad"] body textarea:focus{border-color:rgba(139,92,246,.6);box-shadow:0 0 0 3px rgba(139,92,246,.18)}
+html[data-tema="squad"] body input::placeholder,html[data-tema="squad"] body textarea::placeholder{color:rgba(255,255,255,.3)}
+html[data-tema="squad"] body label.f{color:rgba(255,255,255,.7)}
+
+/* chips e avisos nas cores de status do Squad */
+html[data-tema="squad"] body .chip{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:rgba(255,255,255,.7)}
+html[data-tema="squad"] body .chip.ok,html[data-tema="squad"] body .chip.body{background:rgba(16,185,129,.15);border-color:rgba(16,185,129,.35);color:#6ee7b7}
+html[data-tema="squad"] body .chip.run,html[data-tema="squad"] body .chip.lead{background:rgba(139,92,246,.15);border-color:rgba(139,92,246,.35);color:#c4b5fd}
+html[data-tema="squad"] body .chip.warn{background:rgba(245,158,11,.15);border-color:rgba(245,158,11,.35);color:#fcd34d}
+html[data-tema="squad"] body .chip.err{background:rgba(236,72,153,.15);border-color:rgba(236,72,153,.35);color:#f9a8d4}
+html[data-tema="squad"] body .banner.warn{background:rgba(251,146,60,.08);border-color:rgba(251,146,60,.25);color:#fdba74}
+html[data-tema="squad"] body .banner.ok{background:rgba(16,185,129,.08);border-color:rgba(16,185,129,.25);color:#6ee7b7}
+html[data-tema="squad"] body .banner.err{background:rgba(239,68,68,.08);border-color:rgba(239,68,68,.25);color:#fca5a5}
+html[data-tema="squad"] body .banner.info{background:rgba(139,92,246,.08);border-color:rgba(139,92,246,.25);color:#c4b5fd}
+html[data-tema="squad"] body .bar,html[data-tema="squad"] body .job-meter{background:rgba(255,255,255,.06)}
+html[data-tema="squad"] body .empty{border-color:rgba(255,255,255,.1)}
+html[data-tema="squad"] body .drop{background:rgba(255,255,255,.02);border-color:rgba(255,255,255,.12)}
+html[data-tema="squad"] body .drop:hover,html[data-tema="squad"] body .drop.over{border-color:rgba(139,92,246,.5);background:rgba(139,92,246,.08)}
+
+/* diálogos, paleta e avisos flutuantes */
+html[data-tema="squad"] body dialog,html[data-tema="squad"] .rm-cmd-box,html[data-tema="squad"] .sl-drawer{background:rgba(15,15,20,.97);border:1px solid rgba(255,255,255,.1);border-radius:16px}
+html[data-tema="squad"] body dialog::backdrop,html[data-tema="squad"] .rm-cmd{background:rgba(0,0,0,.6);backdrop-filter:blur(8px)}
+html[data-tema="squad"] body .toast{background:rgba(15,15,20,.97);border-color:rgba(255,255,255,.1)}
+
+/* Troca de potes (layout do estúdio) */
+html[data-tema="squad"] .sl-head{background:rgba(10,10,15,.85)!important;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-bottom-color:rgba(255,255,255,.06)!important}
+html[data-tema="squad"] .sl-rail,html[data-tema="squad"] .sl-bar{background:rgba(0,0,0,.5)!important;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-color:rgba(255,255,255,.06)!important}
+html[data-tema="squad"] .sl-rail .wizard-nav button[aria-current="step"]{background:linear-gradient(to right,rgba(139,92,246,.2),rgba(6,182,212,.1))!important;box-shadow:inset 0 0 0 1px rgba(139,92,246,.3)}
+
+/* Demandas do Squad */
+html[data-tema="squad"] .sq-mat{border-color:rgba(255,255,255,.1);background:rgba(255,255,255,.02)}
+html[data-tema="squad"] .sq-obs{background:rgba(255,255,255,.04)}
+html[data-tema="squad"] .sq-confirm{background:rgba(139,92,246,.08);border-color:rgba(139,92,246,.25)}
+html[data-tema="squad"] .squad-fatiador{background:linear-gradient(to right,rgba(139,92,246,.15),rgba(6,182,212,.08));border-color:rgba(139,92,246,.3)}

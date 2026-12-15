@@ -185,10 +185,15 @@ class LimitsApplicationTests(unittest.TestCase):
         directory = D.folder(out) / 'limites'
         directory.mkdir(parents=True)
 
-        def fake(job, command, total, *args):
-            request = json.loads(Path(command[command.index('--limites') + 1]).read_text())
-            for group in request['grupos']:
-                (directory / f'limite_{group["chave"]}.json').write_text(json.dumps(results[int(group['id'])] | {'chave': group['chave']}))
+        def fake(job, commands, total, *args):
+            for command in ([commands] if isinstance(commands[0], str) else commands):
+                request_file = Path(command[command.index('--limites') + 1])
+                request = json.loads(request_file.read_text())
+                groups = []
+                for group in request['grupos']:
+                    groups.append(results[int(group['id'])] | {'id': group['id'], 'chave': group['chave']})
+                    (directory / f'limite_{group["chave"]}.json').write_text(json.dumps(results[int(group['id'])] | {'chave': group['chave']}))
+                (directory / f'resultado_{request_file.stem}.json').write_text(json.dumps({'grupos': groups}))
         with patch.object(D, 'source_key', return_value='k'), patch.object(D.T, 'source', return_value=out / '_fonte.mp4'), \
              patch.object(RV, 'request_items', return_value=[]), patch.object(RV, 'signature', return_value=''), \
              patch.object(D, '_run_tracked', side_effect=fake):

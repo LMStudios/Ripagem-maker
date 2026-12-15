@@ -39,8 +39,8 @@ main{padding:26px 32px 80px;min-width:0}
 .page-h h1{font-size:22px;margin:0;font-weight:650}.page-h p{margin:4px 0 0;color:var(--mute)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:var(--shadow)}
 .card h2{font-size:15px;margin:0 0 12px;font-weight:650;display:flex;align-items:center;gap:8px}
-.grid{display:grid;gap:16px}.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
-@media (max-width:1100px){.g2,.g3{grid-template-columns:1fr}}
+.grid{display:grid;gap:16px}.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:1100px){.g2{grid-template-columns:1fr}}
 @media (max-width:900px){.app{grid-template-columns:1fr}.side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 12px}
   .brand{padding:0 4px 8px}.nav{display:flex;flex-wrap:wrap;gap:4px}.nav-h,.nav a.soon,.side .foot{display:none}main{padding:18px 16px 60px}}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.sp{flex:1}

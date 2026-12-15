@@ -120,13 +120,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func stopServer() {
         guard let p = server, p.isRunning else { return }
+        let pid = p.processIdentifier
         // encerra primeiro os filhos (ffmpeg, transcrição) e depois o servidor
+        signalChildren(pid, "-TERM")
+        p.terminate()
+        // Nunca espera para sempre: um processo preso numa pasta do Drive ou da rede travava o "Sair".
+        if !waitExit(p, seconds: 3) {
+            signalChildren(pid, "-KILL")
+            kill(pid, SIGKILL)
+            _ = waitExit(p, seconds: 1)
+        }
+    }
+
+    func signalChildren(_ pid: Int32, _ sig: String) {
         let k = Process()
         k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        k.arguments = ["-TERM", "-P", String(p.processIdentifier)]
-        try? k.run(); k.waitUntilExit()
-        p.terminate()
-        p.waitUntilExit()
+        k.arguments = [sig, "-P", String(pid)]
+        guard (try? k.run()) != nil else { return }
+        _ = waitExit(k, seconds: 1)
+    }
+
+    func waitExit(_ p: Process, seconds: Double) -> Bool {
+        let limit = Date().addingTimeInterval(seconds)
+        while p.isRunning && Date() < limit { Thread.sleep(forTimeInterval: 0.05) }
+        return !p.isRunning
     }
 
     func logTail() -> String {

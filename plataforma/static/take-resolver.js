@@ -45,10 +45,11 @@
   if(s.manual_markers?.length){const n=document.createElement('p');n.className='meta';n.textContent=s.manual_markers.length+' ponto(s) ficarão marcados para ajuste manual no Premiere. Os demais takes estão preservados.';box.append(n);}
   if(!issues.length){if(s.fallbacks?.length){const note=document.createElement('p');note.className='meta';note.textContent=s.fallbacks.length+' janela(s) usam potes aleatórios autorizados por você. Confira a quantidade mostrada; a detecção original foi mantida.';box.append(note);}return;}
   const heading=document.createElement('h3');heading.textContent='Ajustes para preparar os takes';box.append(heading);
+  const genericIssues=issues.filter(item=>item.kit==null);
   const fallback=document.createElement('div');fallback.className='studio-take-issue';
   const warning=document.createElement('p');warning.className='meta';warning.textContent='Não há takes compatíveis para todas as janelas. Você pode autorizar vídeos aleatórios de Produto, de qualquer kit, somente nas pendências. A quantidade exibida pode ser diferente da fala: confira a detecção antes de entregar. Apoio e depoimentos ficam fora do sorteio. Os takes já resolvidos serão preservados.';fallback.append(warning);
-  const randomButton=document.createElement('button');randomButton.type='button';randomButton.textContent='Preencher pendências com potes aleatórios';randomButton.disabled=V.busy||s.modo_takes==='recortes'||!s.assets.some(a=>a.kind==='video'&&a.uso==='produto');randomButton.onclick=async()=>{if(V.busy)return;await V.action(async()=>{await V.save();V.start(await V.post('preencher-aleatorio',{autorizado:true,mentions:issues.map(i=>i.mention)}));});};fallback.append(randomButton);
-  if(s.modo_takes==='recortes'){const note=document.createElement('p');note.className='meta';note.textContent='Escolha Vídeos originais em Encaixe e compatibilidade para usar este preenchimento.';fallback.append(note);}box.append(fallback);
+  const randomButton=document.createElement('button');randomButton.type='button';randomButton.textContent='Preencher pendências com potes aleatórios';randomButton.disabled=V.busy||s.modo_takes==='recortes'||!s.assets.some(a=>a.kind==='video'&&a.uso==='produto');randomButton.onclick=async()=>{if(V.busy)return;await V.action(async()=>{await V.save();V.start(await V.post('preencher-aleatorio',{autorizado:true,mentions:genericIssues.map(i=>i.mention)}));});};fallback.append(randomButton);
+  if(s.modo_takes==='recortes'){const note=document.createElement('p');note.className='meta';note.textContent='Escolha Vídeos originais em Encaixe e compatibilidade para usar este preenchimento.';fallback.append(note);}if(genericIssues.length)box.append(fallback);
   const groups=new Map();for(const i of issues){const k=code(i);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(i);}
   for(const [type,items] of groups){
    const card=document.createElement('div');card.className='studio-take-issue';const title=document.createElement('strong'),description=document.createElement('p');description.className='meta';card.append(title,description);
@@ -68,7 +69,13 @@
     title.textContent='Conferir materiais de '+items.length+' janela(s)';description.textContent=items[0].error;button('Conferir materiais e kits',()=>{$('visual-assets').querySelector('details')?.setAttribute('open','');document.getElementById('practical-take-config')?.setAttribute('open','');$('visual-assets').scrollIntoView({block:'start'});});
    }
    const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Ver janelas afetadas ('+items.length+')';details.append(summary);
-   items.forEach(i=>{const row=[...(s.mentions||[]),...(s.coverage_mentions||[])].find(r=>r.id===i.mention);const p=document.createElement('p');p.className='meta';p.textContent=time(i.inicio_ms??row?.start)+'–'+time(i.fim_ms??row?.end)+(i.kit?' · Kit '+i.kit:'');details.append(p);});card.append(details);box.append(card);
+   items.forEach(i=>{const row=[...(s.mentions||[]),...(s.coverage_mentions||[])].find(r=>r.id===i.mention);const p=document.createElement('p');p.className='meta';p.textContent=time(i.inicio_ms??row?.start)+'–'+time(i.fim_ms??row?.end)+(i.kit?' · Kit '+i.kit:'');details.append(p);
+    if(row?.text){const evidence=document.createElement('p');evidence.className='meta';evidence.textContent=row.text;details.append(evidence);}
+    if(type==='duracao'){
+     const manual=document.createElement('button');manual.type='button';manual.className='ghost';manual.disabled=V.busy;manual.textContent='Marcar só este ponto no Premiere';
+     manual.onclick=async()=>{await V.action(async()=>{await V.post('marcar-manual',{autorizado:true,mentions:[i.mention]});await V.refresh();});};details.append(manual);
+    }
+   });card.append(details);box.append(card);
   }
  }
  document.addEventListener('visual:render',render);document.addEventListener('visual:state',render);

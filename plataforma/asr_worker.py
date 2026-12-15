@@ -5,13 +5,26 @@ Transcrição LOCAL (sem internet, sem API) — roda como processo separado para
 Uso: asr_worker.py <audio_16k_mono.wav> <saida.json> --engine mlx|fw --lang auto|en|pt|... [--cuts 180.2,361.0]
 Imprime no stdout linhas "PROGRESS <0..1>" e "STEP <texto>" para o processo pai.
 
+Modo serviço: asr_worker.py --serve
+  Mantém o modelo carregado entre transcrições. Lê uma solicitação JSON por linha no stdin
+  ({"wav", "out", "engine", "lang", "cuts"}) e responde com as mesmas linhas PROGRESS/STEP,
+  terminando cada uma com "DONE <n>" ou "ERROR <mensagem>". Encerra quando o stdin fecha.
+
 Motores:
   mlx  -> mlx-whisper (large-v3-turbo) na GPU do Apple Silicon. Padrão: mais rápido e mais preciso aqui.
-  fw   -> faster-whisper (CPU, int8). Alternativa quando o MLX não está disponível.
+  fw   -> faster-whisper. Na CPU (int8) por padrão; na placa NVIDIA (float16) quando o app passa
+          RIPAGEM_ASR_GPU=1. Se a placa falhar, a mesma transcrição continua na CPU.
+
+O processo roda com prioridade abaixo do normal: o computador continua respondendo enquanto transcreve.
+
+Verificação da placa: asr_worker.py --verificar-gpu imprime um JSON com {"disponivel", "segundos", "erro"}.
 """
 import argparse
+import glob
 import json
+import os
 import sys
+import time
 import wave
 
 import numpy as np
@@ -77,16 +90,71 @@ def run_mlx(audio, lang, cuts):
     return clean_words(words), detected or lang
 
 
-def run_fw(audio, lang):
+MODELS = {}  # faster-whisper já carregados neste processo (modo serviço)
+GPU = {"falhou": None}  # depois de uma falha da placa, este processo fica na CPU
+
+
+def lower_priority():
+    """Transcrever não pode travar o computador: os outros programas passam na frente."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            kernel = ctypes.windll.kernel32
+            kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(5)
+    except Exception:  # noqa: BLE001 - sem permissão, segue na prioridade normal
+        pass
+
+
+def cuda_dirs():
+    """No Windows, as DLLs da NVIDIA ficam na pasta baixada pelo app ou num pacote nvidia-* instalado."""
+    found = []
+    folder = os.environ.get("RIPAGEM_CUDA_DIR")
+    if folder and os.path.isdir(folder):
+        found.append(folder)
+    for base in sys.path:
+        found += [d for d in glob.glob(os.path.join(base, "nvidia", "*", "bin")) if os.path.isdir(d)]
+    if sys.platform == "win32":
+        for d in found:
+            try:
+                os.add_dll_directory(d)
+            except OSError:
+                pass
+        os.environ["PATH"] = os.pathsep.join(found + [os.environ.get("PATH", "")])
+    return found
+
+
+def gpu_wanted():
+    return os.environ.get("RIPAGEM_ASR_GPU") == "1" and not GPU["falhou"]
+
+
+def load_gpu(model_name):
+    import ctranslate2
     from faster_whisper import WhisperModel
+    cuda_dirs()
+    if ctranslate2.get_cuda_device_count() < 1:
+        raise RuntimeError("Nenhuma placa NVIDIA disponível para o CTranslate2.")
+    kinds = ctranslate2.get_supported_compute_types("cuda")
+    return WhisperModel(model_name, device="cuda", compute_type="float16" if "float16" in kinds else "auto")
+
+
+def fw_model(model_name, gpu):
+    key = (model_name, gpu)
+    m = MODELS.get(key)
+    if m is None:
+        from faster_whisper import WhisperModel
+        say("STEP", f"Carregando faster-whisper ({model_name}, {'placa de vídeo' if gpu else 'CPU'})")
+        m = MODELS[key] = load_gpu(model_name) if gpu else WhisperModel(model_name, device="cpu", compute_type="int8")
+    return m
+
+
+def fw_pass(m, audio, lang, where):
     total = len(audio) / SR
-    model_name = "small.en" if lang == "en" else "medium"
-    say("STEP", f"Carregando faster-whisper ({model_name}, CPU)")
-    m = WhisperModel(model_name, device="cpu", compute_type="int8")
     segs, info = m.transcribe(audio, word_timestamps=True, language=None if lang == "auto" else lang,
                               vad_filter=True)
     words = []
-    say("STEP", "Transcrevendo localmente (CPU)")
+    say("STEP", f"Transcrevendo localmente ({where})")
     for s in segs:
         for w in s.words or []:
             words.append({"w": w.word, "s": float(w.start), "e": float(w.end), "p": float(w.probability)})
@@ -94,17 +162,35 @@ def run_fw(audio, lang):
     return clean_words(words), info.language
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("wav")
-    ap.add_argument("out")
-    ap.add_argument("--engine", default="mlx")
-    ap.add_argument("--lang", default="auto")
-    ap.add_argument("--cuts", default="")
-    a = ap.parse_args()
-    audio = load_wav(a.wav)
-    cuts = [float(x) for x in a.cuts.split(",") if x.strip()]
-    engine = a.engine
+def run_fw(audio, lang):
+    model_name = "small.en" if lang == "en" else "medium"
+    if gpu_wanted():
+        try:
+            return fw_pass(fw_model(model_name, True), audio, lang, "placa de vídeo")
+        except Exception as e:  # noqa: BLE001 - DLL ausente, driver antigo, memória da placa cheia
+            GPU["falhou"] = str(e).replace("\n", " ")[:300] or type(e).__name__
+            MODELS.pop((model_name, True), None)
+            say("STEP", f"A placa de vídeo falhou ({GPU['falhou']}). Continuando no processador.")
+            say("PROGRESS", 0.0)
+    return fw_pass(fw_model(model_name, False), audio, lang, "CPU")
+
+
+def verify_gpu():
+    """Carrega o modelo na placa e transcreve 2 s de áudio: confirma DLLs, driver e memória de uma vez."""
+    result = {"disponivel": False, "segundos": None, "erro": None, "pastas": len(cuda_dirs())}
+    try:
+        start = time.monotonic()
+        m = load_gpu("medium")
+        segs, _ = m.transcribe(np.zeros(SR * 2, dtype=np.float32), language="pt", vad_filter=False)
+        list(segs)
+        result.update(disponivel=True, segundos=round(time.monotonic() - start, 2))
+    except Exception as e:  # noqa: BLE001
+        result["erro"] = str(e).replace("\n", " ")[:400] or type(e).__name__
+    return result
+
+
+def transcribe(wav, out, engine="mlx", lang="auto", cuts=()):
+    audio = load_wav(wav)
     if engine == "mlx":
         try:
             import mlx_whisper  # noqa: F401
@@ -112,13 +198,47 @@ def main():
             engine = "fw"
             say("STEP", "MLX indisponível — usando faster-whisper (CPU)")
     if engine == "mlx":
-        words, lang = run_mlx(audio, a.lang, cuts)
+        words, detected = run_mlx(audio, lang, list(cuts))
     else:
-        words, lang = run_fw(audio, a.lang)
-    json.dump({"engine": engine, "model": MLX_MODEL if engine == "mlx" else "faster-whisper",
-               "language": lang, "words": words}, open(a.out, "w"), ensure_ascii=False)
+        words, detected = run_fw(audio, lang)
+    with open(out, "w", encoding="utf-8") as fp:
+        json.dump({"engine": engine, "model": MLX_MODEL if engine == "mlx" else "faster-whisper",
+                   "placa_de_video": engine == "mlx" or bool(gpu_wanted()),
+                   "language": detected, "words": words}, fp, ensure_ascii=False)
     say("PROGRESS", 1.0)
     say("DONE", len(words))
+
+
+def serve():
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            request = json.loads(line)
+            transcribe(request["wav"], request["out"], request.get("engine", "mlx"), request.get("lang", "auto"),
+                       [float(c) for c in request.get("cuts", [])])
+        except SystemExit as e:
+            say("ERROR", e.code if isinstance(e.code, str) else "Falha na transcrição.")
+        except Exception as e:  # noqa: BLE001
+            say("ERROR", str(e).replace("\n", " ") or type(e).__name__)
+
+
+def main():
+    lower_priority()
+    if "--verificar-gpu" in sys.argv[1:]:
+        print(json.dumps(verify_gpu(), ensure_ascii=False), flush=True)
+        return
+    if "--serve" in sys.argv[1:]:
+        serve()
+        return
+    ap = argparse.ArgumentParser()
+    ap.add_argument("wav")
+    ap.add_argument("out")
+    ap.add_argument("--engine", default="mlx")
+    ap.add_argument("--lang", default="auto")
+    ap.add_argument("--cuts", default="")
+    a = ap.parse_args()
+    transcribe(a.wav, a.out, a.engine, a.lang, [float(x) for x in a.cuts.split(",") if x.strip()])
 
 
 if __name__ == "__main__":

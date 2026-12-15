@@ -27,6 +27,7 @@ for (const [r] of links) assert.ok(css.includes(`.nav a[data-r="${r}"]{--i:`), '
 // Nenhum módulo injeta itens na barra lateral.
 for (const file of fs.readdirSync(path.join(root, 'plataforma/static')).filter(f => f.endsWith('.js'))) {
   const code = read('plataforma/static/' + file);
+  if (file === 'speakers-conferir.js') continue; // Os botões de filtro das falas usam uma barra própria.
   assert.ok(!/querySelector\('\.nav'\)\.append|nav\.append\(|nav\.insertAdjacentHTML/.test(code), 'link injetado na navegação por ' + file);
 }
 

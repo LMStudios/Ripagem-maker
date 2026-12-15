@@ -14,6 +14,9 @@ manifest={p.relative_to(dest).as_posix():hashlib.sha256(p.read_bytes()).hexdiges
 if args.freeze:
  command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir','--name','ripagem-engine','--distpath',str(HERE/'engine'/'bin'),'--workpath',str(HERE/'build-python'),'--specpath',str(HERE/'build-python'),'--collect-all','requests','--collect-all','numpy','--collect-all','keyring','--collect-all','faster_whisper','--collect-all','ctranslate2','--collect-all','av','--collect-all','tokenizers','--hidden-import','keyring.backends.macOS','--hidden-import','keyring.backends.Windows']
  command+=['--paths',str(ROOT/'plataforma'),'--hidden-import','asr_worker','--hidden-import','ocr_worker','--collect-all','rapidocr','--collect-all','yt_dlp']
+ # app.py e plataforma/ rodam por fora do executável: o PyInstaller não vê os imports deles (caso filecmp, 01/12/2026).
+ spec2=importlib.util.spec_from_file_location('modulos_motor',ROOT/'distribuicao/modulos_motor.py');MM=importlib.util.module_from_spec(spec2);spec2.loader.exec_module(MM)
+ command+=MM.hidden_imports()
  for optional in ('torch','torchvision','torchaudio','tensorflow','transformers','pandas','matplotlib','scipy','IPython','pytest','openpyxl'):
   command+=['--exclude-module',optional]
  for n in ('ffmpeg','ffprobe'):

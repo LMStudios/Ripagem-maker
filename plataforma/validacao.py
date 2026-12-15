@@ -10,6 +10,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from . import ml_core as M
 from .progresso import phase
+from . import xmeml as X
 
 
 def norm(value):
@@ -110,9 +111,10 @@ def transcribe(job,path,options):
         except RuntimeError:
             result=M.subprocess.check_output([M.FFPROBE,'-v','error','-show_entries','format=duration','-of','json',str(path)])
             duration=float(json.loads(result)['format']['duration'])
-        cuts=','.join(str(n) for n in range(240,int(duration)-30,240))
-        M.run_proc(job,[M.PY,str(M.BASE/'asr_worker.py'),str(wav),str(out),'--engine',options.get('motor','mlx'),'--lang',options.get('idioma','auto'),'--cuts',cuts],progress)
-        data=json.loads(out.read_text())
+        cuts=list(range(240,int(duration)-30,240))
+        from . import asr_servico
+        asr_servico.run(job,wav,out,options.get('motor','mlx'),options.get('idioma','auto'),cuts,progress)
+        data=json.loads(out.read_text(encoding='utf-8'))
         if not data.get('words'): raise ValueError('Não foi reconhecida fala. A validação não pôde ser concluída.')
         return data
 
@@ -160,31 +162,24 @@ def export(report,path,info,tag):
     (M.OUT_DIR/(base+'.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2))
     (M.OUT_DIR/(base+'.jsx')).write_text(jsx(rows,Path(path).name,tag))
     # FCP7 XML: sequência nova com o vídeo completo e marcadores, sem alterar projeto existente.
-    root=ET.Element('xmeml',version='4');seq=ET.SubElement(root,'sequence',id='dr-'+tag)
-    fps=float(info['fps'] or 30);nom=round(fps);ntsc=abs(fps-nom)>.01
-    def value(parent,key,text): ET.SubElement(parent,key).text=str(text)
-    def rate(parent):
-        r=ET.SubElement(parent,'rate');value(r,'timebase',nom);value(r,'ntsc','TRUE' if ntsc else 'FALSE')
+    root=ET.Element('xmeml',version='4')
+    fps=float(info['fps'] or 30)
     frames=round(info['duracao']*fps)
-    value(seq,'name','DR Validação · '+Path(path).stem);value(seq,'duration',frames);rate(seq)
-    for row in rows:
-        m=ET.SubElement(seq,'marker');value(m,'name',row['nome']);value(m,'comment',row['comentario']);value(m,'in',round(row['inicio']*fps));value(m,'out',min(frames,max(round(row['fim']*fps),round(row['inicio']*fps)+1)))
+    seq=X.sequence(root,'dr-'+tag,fps,'DR Validação · '+Path(path).stem,frames)
     media=ET.SubElement(seq,'media')
-    video_media=ET.SubElement(media,'video')
-    fmt=ET.SubElement(ET.SubElement(video_media,'format'),'samplecharacteristics')
-    rate(fmt);value(fmt,'width',info['largura']);value(fmt,'height',info['altura']);value(fmt,'pixelaspectratio','square');value(fmt,'fielddominance','none')
+    video_media=X.video_format(media,fps,info['largura'],info['altura'])
     audio_media=ET.SubElement(media,'audio') if info['tem_audio'] else None
     for kind in ['video']+(['audio'] if info['tem_audio'] else []):
-        track=ET.SubElement(video_media if kind=='video' else audio_media,'track');clip=ET.SubElement(track,'clipitem',id='clip-'+kind)
-        for k,v in [('name',Path(path).name),('duration',frames),('start',0),('end',frames),('in',0),('out',frames)]: value(clip,k,v)
-        rate(clip)
-        f=ET.SubElement(clip,'file',id='file-'+tag)
+        track=ET.SubElement(video_media if kind=='video' else audio_media,'track')
+        clip=X.clipitem(track,'clip-'+kind,name=Path(path).name,start=0,end=frames,ins=0,outs=frames,duration=frames,fps=fps)
+        # A mídia é declarada no clipe de vídeo; o de áudio referencia o mesmo arquivo.
         if kind=='video':
-            value(f,'name',Path(path).name);value(f,'pathurl',Path(path).resolve().as_uri());rate(f);value(f,'duration',frames)
-            fm=ET.SubElement(f,'media'); vc=ET.SubElement(ET.SubElement(fm,'video'),'samplecharacteristics');rate(vc)
-            value(vc,'width',info['largura']);value(vc,'height',info['altura']);value(vc,'pixelaspectratio','square')
-            ac=ET.SubElement(ET.SubElement(fm,'audio'),'samplecharacteristics');value(ac,'samplerate',info.get('sample_rate') or 48000);value(ac,'depth',16)
-        st=ET.SubElement(clip,'sourcetrack');value(st,'mediatype',kind);value(st,'trackindex',1)
+            X.media_file(clip,'file-'+tag,path,fps=fps,duration=frames,video={'fps':fps,'width':info['largura'],'height':info['altura']},
+                         audio={'channels':info.get('channels'),'sample_rate':info.get('sample_rate')} if info['tem_audio'] else None)
+        else:X.file_ref(clip,'file-'+tag)
+        X.source_track(clip,kind)
+    for row in rows:
+        X.marker(seq,row['nome'],round(row['inicio']*fps),min(frames,max(round(row['fim']*fps),round(row['inicio']*fps)+1)),row['comentario'])
     ET.indent(root)
     from .nomes_arquivos import write_xml
     label=Path(path).parent.name if Path(path).stem=='_fonte' else Path(path).stem
@@ -220,10 +215,7 @@ def export(report,path,info,tag):
                 for child in list(file): file.remove(child)
             # Vincula cada par áudio/vídeo, para seleção e movimentação conjunta.
             if info['tem_audio']:
-                for linked_kind in ('video','audio'):
-                    link=ET.SubElement(clip,'link')
-                    value(link,'linkclipref',f'dr-{tag}-{linked_kind}-{i}')
-                    value(link,'mediatype',linked_kind);value(link,'trackindex',1);value(link,'clipindex',i+1)
+                for linked_kind in ('video','audio'):X.link(clip,f'dr-{tag}-{linked_kind}-{i}',linked_kind,i+1)
             track.append(clip)
     ET.indent(cutroot)
     cutfile=write_xml(cutroot,M.OUT_DIR,label,'Conferencia - Cortes')

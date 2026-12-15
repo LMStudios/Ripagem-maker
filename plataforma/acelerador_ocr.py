@@ -1,0 +1,94 @@
+"""Leitura de texto com a placa de vídeo (CoreML no Mac, DirectML no Windows), só depois de verificada.
+
+A opção começa desligada. Ao ativar, o app lê os mesmos quadros de teste com a CPU e com a GPU:
+só liga se a GPU estiver de fato em uso, os textos e as caixas forem iguais e a leitura ficar mais
+rápida. Qualquer falha mantém a CPU. Sem a GPU disponível, o RapidOCR também volta para a CPU.
+"""
+import json
+import subprocess
+import sys
+import time
+
+from . import armazenamento as S, ml_core as M, recursos_leitura as RL
+
+KEY = 'acelerador_ocr'
+FASTER = .85      # a GPU precisa ler em até 85% do tempo da CPU para valer a pena
+
+
+def kind():
+    if sys.platform == 'darwin':
+        return 'coreml'
+    if sys.platform == 'win32':
+        return 'dml'
+    return None
+
+
+def settings():
+    return dict(S.read().get(KEY) or {})
+
+
+def active():
+    value = settings()
+    return kind() if value.get('ativo') and value.get('tipo') == kind() else None
+
+
+def args():
+    """Argumentos dos processos de leitura: vazio quando a CPU é usada."""
+    accelerator = active()
+    return ['--acelerador', accelerator] if accelerator else []
+
+
+def status():
+    value = settings()
+    return {'tipo': kind(), 'ativo': bool(active()), 'verificacao': value.get('verificacao')}
+
+
+def _save(value):
+    with S.LOCK:
+        cfg = S.read()
+        cfg[KEY] = value
+        S.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        tmp = S.CONFIG.with_suffix('.tmp')
+        tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+        tmp.replace(S.CONFIG)
+
+
+def check():
+    accelerator = kind()
+    if not accelerator:
+        raise ValueError('A leitura com a placa de vídeo está disponível só no Mac e no Windows.')
+    threads = RL.budget(1)[1]
+    command = [M.PY, str(M.BASE / 'ocr_worker.py'), 'verificar-acelerador', '--acelerador', accelerator, '--threads', str(threads)]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=600,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except subprocess.TimeoutExpired:
+        raise ValueError('A verificação demorou demais. A leitura continua na CPU.') from None
+    if done.returncode:
+        raise ValueError(M.process_error(done.stderr, done.returncode))
+    lines = [line for line in done.stdout.splitlines() if line.startswith('{')]
+    if not lines:
+        raise ValueError('A verificação não devolveu resultado. A leitura continua na CPU.')
+    return json.loads(lines[-1])
+
+
+def verdict(result):
+    """Motivo para não ligar, ou '' quando a GPU pode ser usada."""
+    if not result.get('disponivel'):
+        return 'A placa de vídeo não está disponível para a leitura neste computador.'
+    if not result.get('igual'):
+        return 'A leitura com a placa de vídeo saiu diferente da leitura na CPU (' + ', '.join(result.get('diferencas') or ['?']) + ').'
+    if not result.get('acelerado_s') or result['acelerado_s'] > FASTER * result.get('cpu_s', 0):
+        return 'A placa de vídeo não ficou mais rápida que a CPU neste computador.'
+    return ''
+
+
+def enable(on):
+    if not on:
+        _save(settings() | {'ativo': False})
+        return status()
+    result = check()
+    reason = verdict(result)
+    result.update(motivo=reason, verificado_em=time.strftime('%Y-%m-%d %H:%M'))
+    _save({'ativo': not reason, 'tipo': kind(), 'verificacao': result})
+    return status()

@@ -42,11 +42,26 @@ async function render() {
 window.addEventListener("hashchange", render);
 
 async function loadSys() {
+  // O status diz o que falta e já traz a ação para resolver.
   try {
     S.sys = await api("/api/sistema");
-    const ok = S.sys.motor_padrao;
-    $("#sys").innerHTML = `<span class="dot" style="background:${ok ? "var(--ok)" : "var(--err)"}"></span>${ok ? "Pronto para editar" : "Transcrição local indisponível"}<details class="clean-system-details"><summary>Sobre o processamento</summary><p>Edição local · transcrição e vozes externas opcionais.</p><p>Whisper ${S.sys.motor_padrao === "mlx" ? "MLX (GPU)" : "faster-whisper (CPU)"} · FFmpeg ${esc((S.sys.ffmpeg.match(/version (\S+)/) || [])[1] || "")}</p></details>`;
-  } catch (e) { $("#sys").textContent = "Servidor local fora do ar"; }
+    let keys = {};
+    try { keys = await api("/api/integracoes"); } catch (e) { keys = {}; }
+    const local = !!S.sys.motor_padrao, cloud = !!keys.assemblyai?.configurada;
+    const engine = S.sys.motor_padrao === "mlx" ? "Whisper MLX (GPU)" : S.sys.motor_padrao === "fw" ? "faster-whisper (CPU)" : "Whisper não instalado";
+    const ffmpeg = esc((S.sys.ffmpeg.match(/version (\S+)/) || [])[1] || "");
+    const [color, text, action] = !cloud
+      ? ["var(--err)", "Falta a chave de transcrição", `<a class="sys-action" href="#/ajustes">Configurar</a>`]
+      : !local
+        ? ["var(--warn, #f5a524)", "Pronto · conferência local desligada", ""]
+        : ["var(--ok)", "Pronto para editar", ""];
+    $("#sys").innerHTML = `<span class="dot" style="background:${color}"></span>${text}${action}<details class="clean-system-details"><summary>Sobre o processamento</summary>`
+      + (!cloud ? `<p>A Troca de potes transcreve pelo AssemblyAI. Cole a chave em Ajustes → Integrações e APIs.</p>` : "")
+      + (!local ? `<p>A transcrição neste computador (validação de Microlead's e conferências) precisa do Whisper. Feche o app e abra pelo iniciador “Abrir Ripagem Maker”: ele instala o que falta. Depois verifique de novo.</p><button type="button" class="sys-action" id="sys-retry">Verificar de novo</button>` : "")
+      + `<p>Edição local · ${engine} · FFmpeg ${ffmpeg}</p></details>`;
+    const retry = document.getElementById("sys-retry");
+    if (retry) retry.onclick = () => { retry.disabled = true; retry.textContent = "Verificando…"; loadSys(); };
+  } catch (e) { $("#sys").innerHTML = `<span class="dot" style="background:var(--err)"></span>Servidor local fora do ar <button type="button" class="sys-action" onclick="location.reload()">Recarregar</button>`; }
 }
 
 /* ======================================================================= painel */

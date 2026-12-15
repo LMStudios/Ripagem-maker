@@ -76,8 +76,7 @@
  panel.addEventListener('toggle', () => panel.open && renderTreat());
 
  /* Projeto aberto ou criado: atualiza o cartão de local. */
- const originalShow = window.show;
- if (typeof originalShow === 'function') window.show = function (...args) { const r = originalShow.apply(this, args); setTimeout(refreshLocation, 50); return r; };
+ RM.on('projeto:mostrado', () => { setTimeout(refreshLocation, 50); });
 
  /* ---------------------------------------------------------------- links diretos (?trabalho=…&etapa=…&ferramenta=…) */
  const params = new URLSearchParams(location.search);

@@ -16,7 +16,7 @@ test('erro da entrega atualiza os takes e mantém a mensagem do job',async()=>{
 test('quick XML brings a pending product mention to the exact speech or recovery review',async()=>{
  const source=fs.readFileSync('plataforma/static/fluxo.js','utf8');
  const code=source.slice(source.indexOf(' async function focusMention('),source.indexOf(" $('flow-quick-cancel').onclick"));
- const mention={status:'fora_da_selecao',id_fala:'old-1',inicio_ms:2537000,fim_ms:2537400};
+ const mention={status:'sem_audio',id_fala:'old-1',inicio_ms:2537000,fim_ms:2537400};
  const nodes={},actions=[];
  const c={
   quickJob:'job',current:4,
@@ -38,6 +38,12 @@ test('quick XML brings a pending product mention to the exact speech or recovery
  assert.deepEqual(actions.map(e=>e.type),['mentions:focus-speech']);
  assert.equal(actions[0].detail,mention);
  actions.length=0;
+ c.showQuickError('Fala fora da seleção',{tipo:'revisar_mencao',trecho:{...mention,status:'fora_da_selecao'}});
+ await button.onclick();
+ assert.equal(actions[0],'speech-texts');
+ assert.equal(actions[1].type,'mentions:open-review');
+ assert.equal(actions[1].detail.id_fala,'old-1');
+ actions.length=0;
  c.showQuickError('Fala ausente',{tipo:'revisar_mencao',trecho:{...mention,id_fala:null}});
  await button.onclick();
  assert.equal(actions[0],'speech-texts');
@@ -47,4 +53,19 @@ test('quick XML brings a pending product mention to the exact speech or recovery
  assert.equal(button.hidden,true);
  assert.equal(nodes['flow-quick-review-xml'].hidden,true);
  assert.equal(button.onclick,null);
+});
+
+test('coverage uses the version for the active project scope', () => {
+ const source = fs.readFileSync('plataforma/static/fluxo.js', 'utf8');
+ const code = source.slice(source.indexOf(' function coverageCurrent('), source.indexOf(' function stamp('));
+ const plan = {itens:[{id:'speech', aprovado:true, inicio_ms:500, fim_ms:1000}]};
+ const state = {cobrir_falas:true, margem_visual_atual_ms:1500, audio_windows:[['speech',500,1000]],
+  coverage_policy:{versao:4, margem_visual_ms:1500}};
+ const context = vm.createContext({U:{plan}, V:{state}});
+ vm.runInContext(code, context);
+ assert.equal(context.coverageCurrent(), true);
+ plan.somente_valores = true;
+ assert.equal(context.coverageCurrent(), false);
+ state.coverage_policy.versao = 3;
+ assert.equal(context.coverageCurrent(), true);
 });

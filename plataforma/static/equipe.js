@@ -145,6 +145,22 @@
     });
   }
 
+  const REPORT_LIMIT = 5000;
+  const CUT_NOTICE = 'Há mais de ' + REPORT_LIMIT + ' relatórios: só os ' + REPORT_LIMIT + ' atualizados mais recentemente foram carregados.';
+  const FEATURES = ['automatico', 'clonagem', 'gemini_forma', 'gemini_uso', 'troca_forma'];
+  const STAGES = {transcricao: 'Transcrição', falas: 'Falas', takes: 'Takes', entrega: 'Entrega', entregue: 'Entregue'};
+  const isDelivered = (report) => window.RipagemDashboard ? window.RipagemDashboard.entregue(report)
+    : report.etapa === 'entregue' || !!report.entregue_em || Number.isFinite(report.tempo_ripagem_ms);
+  function productLabel(report) {
+    const before = (report.produto_original || '').trim(), after = (report.produto_novo || '').trim();
+    if (before && after && before !== after) return before + ' → ' + after;
+    return after || before || 'Sem produto informado';
+  }
+  function stageLabel(report) {
+    if (isDelivered(report)) return 'Entregue';
+    return STAGES[report.etapa] ? 'Em andamento · ' + STAGES[report.etapa] : 'Em andamento';
+  }
+
   function registerTeam(ready) {
     if (typeof routes === 'undefined') return;
     routes['/equipe'] = async () => {
@@ -161,7 +177,12 @@
         return;
       }
       section.insertAdjacentHTML('beforeend', `
-        <section class="card">
+        <div class="equipe-abas" role="tablist" aria-label="Seções da equipe">
+          <button type="button" role="tab" id="equipe-aba-acessos" aria-controls="equipe-painel-acessos" data-equipe-aba="acessos">Acessos</button>
+          <button type="button" role="tab" id="equipe-aba-relatorios" aria-controls="equipe-painel-relatorios" data-equipe-aba="relatorios">Relatórios</button>
+          <button type="button" role="tab" id="equipe-aba-dashboard" aria-controls="equipe-painel-dashboard" data-equipe-aba="dashboard">Dashboard</button>
+        </div>
+        <section class="card" role="tabpanel" id="equipe-painel-acessos" aria-labelledby="equipe-aba-acessos" tabindex="0">
           <h2>Editar acessos</h2>
           <form id="equipe-novo-editor" class="row equipe-filtros">
             <label class="f">Nome do editor<input name="nome" maxlength="100" required></label>
@@ -176,8 +197,17 @@
             <tbody data-team-list></tbody>
           </table></div>
         </section>
-        <section class="card">
+        <section class="card" role="tabpanel" id="equipe-painel-relatorios" aria-labelledby="equipe-aba-relatorios" tabindex="0" hidden>
           <h2>Relatórios de ripagem</h2>
+          <div class="equipe-uso-detalhado">
+          <h3>Relatório de uso detalhado</h3>
+          <p class="equipe-detalhe">Cada VSL, os processos mais demorados, os botões mais clicados, o tempo em cada etapa, os erros e os computadores da equipe.</p>
+          <div class="row equipe-filtros">
+            <label class="f">Período<select data-usage-days><option value="7">7 dias</option><option value="30" selected>30 dias</option><option value="90">90 dias</option><option value="365">1 ano</option></select></label>
+            <a class="btn" data-usage-open href="/api/telemetria/relatorio?fonte=equipe&dias=30" >Abrir relatório da equipe</a>
+            <a class="btn" data-usage-local href="/api/telemetria/relatorio?fonte=local&dias=30">Só este computador</a>
+          </div>
+          </div>
           <div class="row equipe-filtros">
             <label class="f">Editor<select data-report-editor><option value="">Todos</option></select></label>
             <label class="f">Versão<select data-report-version><option value="">Todas</option></select></label>
@@ -187,15 +217,50 @@
             <button type="button" class="btn" data-report-export disabled>Exportar CSV</button>
           </div>
           <p class="equipe-detalhe" data-report-status role="status"></p>
+          <div class="pp" data-report-panel></div>
           <div class="equipe-admin-table"><table class="t">
-            <thead><tr><th>Editor</th><th>Data</th><th>Tempo</th><th>Espera</th><th>Retrabalho</th><th>Fora do app</th><th>Falhas e tentativas</th><th>Entrega</th></tr></thead>
+            <thead><tr><th>Editor</th><th>Data</th><th>Produto e etapa</th><th>Tempo</th><th>Espera</th><th>Retrabalho</th><th>Fora do app</th><th>Falhas e tentativas</th><th>Entrega</th></tr></thead>
             <tbody data-report-list></tbody>
           </table></div>
-        </section>`);
+        </section>
+        <div role="tabpanel" id="equipe-painel-dashboard" aria-labelledby="equipe-aba-dashboard" tabindex="0" hidden>
+          <div class="equipe-dash-topo"><p class="equipe-detalhe" data-dash-status role="status"></p>
+            <button type="button" class="btn" data-dash-refresh>Atualizar</button></div>
+          <div data-dash></div>
+        </div>`);
       const find = (selector) => section.querySelector(selector);
       const invite = find('#equipe-novo-editor');
       const teamStatus = find('[data-team-status]'), reportStatus = find('[data-report-status]');
       let profiles = [], reports = [], visibleReports = [], pendingAdmin = false;
+      let reportsLoaded = false, reportsCut = false, loadingReports = null, loadError = '';
+      const dashStatus = find('[data-dash-status]'), dashboard = find('[data-dash]');
+      const tabs = [...section.querySelectorAll('[role="tab"]')];
+      const TAB_KEY = 'rm.equipe.aba';
+
+      function selectTab(name, focus = false) {
+        if (!tabs.some((tab) => tab.dataset.equipeAba === name)) name = 'acessos';
+        for (const tab of tabs) {
+          const on = tab.dataset.equipeAba === name;
+          tab.setAttribute('aria-selected', String(on));
+          tab.tabIndex = on ? 0 : -1;
+          tab.classList.toggle('on', on);
+          find('#' + tab.getAttribute('aria-controls')).hidden = !on;
+          if (on && focus) tab.focus();
+        }
+        try { sessionStorage.setItem(TAB_KEY, name); } catch {}
+        if (name === 'dashboard') renderDashboard();
+      }
+      tabs.forEach((tab, index) => {
+        tab.addEventListener('click', () => selectTab(tab.dataset.equipeAba));
+        tab.addEventListener('keydown', (event) => {
+          const moves = {ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1};
+          if (!(event.key in moves)) return;
+          event.preventDefault();
+          selectTab(tabs[(moves[event.key] + tabs.length) % tabs.length].dataset.equipeAba, true);
+        });
+      });
+      let savedTab = 'acessos';
+      try { savedTab = sessionStorage.getItem(TAB_KEY) || 'acessos'; } catch {}
 
       function status(node, message, error = false) {
         node.textContent = message;
@@ -294,6 +359,7 @@
         profiles = result.perfis || [];
         renderTeam();
         renderReports();
+        if (reportsLoaded) renderDashboard();
       }
       function renderReports() {
         const editor = find('[data-report-editor]').value;
@@ -310,7 +376,7 @@
         find('[data-report-list]').replaceChildren(...visibleReports.map((report) => {
           const row = document.createElement('tr');
           const timing = duration(report.tempo_ripagem_ms);
-          const timeCell = element('td', timing + (report.medicao_completa ? '' : ' · parcial'));
+          const timeCell = element('td', timing + (report.medicao_completa || !Number.isFinite(report.tempo_ripagem_ms) ? '' : ' · parcial'));
           const stages = Object.entries(report.etapas_ms || {});
           if (stages.length) {
             const details = document.createElement('details');
@@ -319,47 +385,117 @@
             for (const [key, value] of stages) details.append(element('p', (labels[key] || key) + ' · ' + duration(value)));
             timeCell.append(details);
           }
-          row.append(element('td', names.get(report.usuario) || 'Editor indisponível'), element('td', time(report.atualizado_em)), timeCell,
+          const product = element('td', productLabel(report));
+          product.append(element('p', stageLabel(report)));
+          product.lastChild.className = 'equipe-detalhe';
+          const finished = isDelivered(report);
+          row.append(element('td', names.get(report.usuario) || 'Editor indisponível'), element('td', time(report.atualizado_em)), product, timeCell,
             element('td', duration(report.espera_ms)), element('td', duration(report.retrabalho_ms)), element('td', duration(report.fora_app_ms)),
             element('td', (report.falhas ?? 0) + ' falha(s) · ' + (report.tentativas ?? 0) + ' tentativa(s)'),
-            element('td', (report.xml_revisao ? 'XML de revisão' : 'XML salvo') +
+            element('td', !finished ? 'Em andamento' : (report.xml_revisao ? 'XML de revisão' : 'XML salvo') +
               (report.pendencias_visuais ? ' · ' + report.pendencias_visuais + ' pendência(s) visual(is)' : '')));
           return row;
         }));
         find('[data-report-export]').disabled = !visibleReports.length;
+        window.RipagemPainel?.render(find('[data-report-panel]'), visibleReports, names);
       }
-      async function loadReports() {
-        status(reportStatus, 'Consultando relatórios…');
-        const result = await api('relatorios');
-        reports = result.relatorios || [];
-        const versions = [...new Set(reports.map((report) => report.versao_app).filter(Boolean))].sort();
-        options(find('[data-report-version]'), versions.map((version) => [version, version]));
-        renderReports();
-        status(reportStatus, reports.length ? reports.length + ' relatório(s) disponível(is).' : 'Nenhuma ripagem sincronizada ainda.');
+      async function fetchAllReports() {
+        const list = [];
+        let offset = 0, cut = false;
+        for (;;) {
+          const result = await api('relatorios?offset=' + offset);
+          const page = Array.isArray(result.relatorios) ? result.relatorios : [];
+          list.push(...page);
+          const next = result.proximo_offset;
+          if (list.length >= REPORT_LIMIT) {
+            cut = list.length > REPORT_LIMIT || Number.isInteger(next);
+            list.length = Math.min(list.length, REPORT_LIMIT);
+            break;
+          }
+          if (!Number.isInteger(next) || next <= offset) break;
+          offset = next;
+        }
+        // criado_em não muda, então a ordem das páginas é estável; um relatório novo inserido no meio da leitura
+        // repete uma linha na página seguinte. Fica a versão mais recente de cada projeto.
+        const unique = new Map();
+        for (const row of list) {
+          const key = row && row.projeto_id;
+          if (!key) continue;
+          const kept = unique.get(key);
+          if (!kept || String(row.atualizado_em || '') > String(kept.atualizado_em || '')) unique.set(key, row);
+        }
+        const rows = [...unique.values()].sort((a, b) => String(b.atualizado_em || '').localeCompare(String(a.atualizado_em || '')));
+        return {list: rows, cut};
       }
-      function exportReports() {
+      function loadReports() {
+        if (loadingReports) return loadingReports;
+        const message = 'Consultando relatórios…';
+        status(reportStatus, message);
+        status(dashStatus, message);
+        renderDashboard(true);
+        loadingReports = (async () => {
+          try {
+            const {list, cut} = await fetchAllReports();
+            reports = list;
+            reportsCut = cut;
+            reportsLoaded = true;
+            loadError = '';
+            const versions = [...new Set(reports.map((report) => report.versao_app).filter(Boolean))].sort();
+            options(find('[data-report-version]'), versions.map((version) => [version, version]));
+            renderReports();
+            const summary = reports.length ? reports.length + ' relatório(s) disponível(is).' : 'Nenhuma ripagem sincronizada ainda.';
+            status(reportStatus, cut ? summary + ' ' + CUT_NOTICE : summary, cut);
+            status(dashStatus, reports.length ? reports.length + ' projeto(s) carregado(s).' : '');
+            renderDashboard();
+          } catch (error) {
+            status(reportStatus, error.message, true);
+            status(dashStatus, error.message, true);
+            loadError = error.message || 'erro desconhecido.';
+            renderDashboard();
+            throw error;
+          } finally { loadingReports = null; }
+        })();
+        return loadingReports;
+      }
+      function renderDashboard(loading = false) {
+        if (find('#equipe-painel-dashboard').hidden) return;
+        if (!window.RipagemDashboard) {
+          dashboard.replaceChildren(element('p', 'O dashboard não foi carregado. Recarregue a página.'));
+          return;
+        }
+        window.RipagemDashboard.render(dashboard, {
+          reports: reportsLoaded ? reports : [], profiles, carregando: loading || (!reportsLoaded && !loadError), erro: loading || reportsLoaded ? '' : loadError,
+          aviso: reportsCut ? CUT_NOTICE : '', exportar: (rows) => exportReports(rows, 'ripagem-maker-dashboard.csv')
+        });
+      }
+      function exportReports(rows = visibleReports, filename = 'ripagem-maker-relatorios.csv') {
         const users = new Map(profiles.map((profile) => [profile.id, profile]));
         const columns = [
           'projeto_id', 'editor', 'codigo', 'versao_app', 'sistema', 'atualizado_em', 'medicao_completa',
           'tempo_ripagem_ms', 'espera_ms', 'retrabalho_ms', 'fora_app_ms', 'xml_revisao', 'pendencias_visuais',
-          'tentativas', 'falhas', 'transcricao_ms', 'voz_ms', 'busca_visual_ms', 'takes_ms', 'exportacao_ms'
+          'tentativas', 'falhas', 'transcricao_ms', 'voz_ms', 'busca_visual_ms', 'takes_ms', 'exportacao_ms',
+          'produto_original', 'produto_novo', 'forma_origem', 'forma_destino', 'etapa', 'entregue', 'criado_em',
+          'iniciado_em', 'entregue_em', 'duracao_video_ms', 'feedback_etapa',
+          ...FEATURES.map((key) => 'recurso_' + key)
         ];
         const csvCell = (value) => {
           const raw = String(value ?? '');
-          const safe = /^[\s]*[=+@-]/.test(raw) ? "'" + raw : raw;
+          const safe = /^[\s]*[=+@\-|]/.test(raw) || /^[\t\r]/.test(raw) ? "'" + raw : raw;
           return '"' + safe.replaceAll('"', '""') + '"';
         };
         const lines = [columns.map(csvCell).join(';')];
-        for (const report of visibleReports) {
+        for (const report of rows) {
           const profile = users.get(report.usuario) || {};
-          const record = {...report, editor: profile.nome, codigo: profile.codigo};
+          const record = {...report, editor: profile.nome, codigo: profile.codigo, entregue: isDelivered(report) ? 'sim' : 'não'};
           for (const [key, value] of Object.entries(report.etapas_ms || {})) record[key + '_ms'] = value;
+          const features = report.recursos && typeof report.recursos === 'object' ? report.recursos : {};
+          for (const key of FEATURES) record['recurso_' + key] = features[key] === 1 ? 1 : 0;
           lines.push(columns.map((key) => csvCell(record[key])).join(';'));
         }
         const resource = URL.createObjectURL(new Blob(['\uFEFF', lines.join('\r\n')], {type: 'text/csv;charset=utf-8'}));
         const link = document.createElement('a');
         link.href = resource;
-        link.download = 'ripagem-maker-relatorios.csv';
+        link.download = filename;
         document.body.append(link);
         link.click();
         link.remove();
@@ -371,11 +507,18 @@
         adminAction({acao: 'convidar', ...fields, convite_manual: fields.convite_manual === 'sim'}, 'Convite enviado.');
       });
       for (const key of ['editor', 'version', 'from', 'until']) find('[data-report-' + key + ']').addEventListener('change', renderReports);
-      find('[data-report-export]').addEventListener('click', exportReports);
-      find('[data-report-refresh]').addEventListener('click', () => loadReports().catch((error) => status(reportStatus, error.message, true)));
+      find('[data-usage-days]').addEventListener('change', (event) => {
+        find('[data-usage-open]').href = '/api/telemetria/relatorio?fonte=equipe&dias=' + event.target.value;
+        find('[data-usage-local]').href = '/api/telemetria/relatorio?fonte=local&dias=' + event.target.value;
+      });
+      find('[data-report-export]').addEventListener('click', () => exportReports());
+      for (const selector of ['[data-report-refresh]', '[data-dash-refresh]']) {
+        find(selector).addEventListener('click', () => loadReports().catch(() => {}));
+      }
+      selectTab(savedTab);
       await Promise.allSettled([
         loadTeam().catch((error) => status(teamStatus, error.message, true)),
-        loadReports().catch((error) => status(reportStatus, error.message, true))
+        loadReports().catch(() => {})
       ]);
     };
   }

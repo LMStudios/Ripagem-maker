@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -53,6 +54,18 @@ def protect_streams():
         sys.stderr = _Redacted(sys.stderr)
 
 
+def _replace_atomic(temporary, target):
+    # No Windows, um leitor externo pode bloquear a substituição por alguns instantes.
+    for delay in (0.05, 0.15, 0.3, 0.5, None):
+        try:
+            temporary.replace(target)
+            return
+        except PermissionError as error:
+            if delay is None or getattr(error, 'winerror', None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+
+
 def atomic_text(path, text, encoding='utf-8'):
     """Grava num temporário e troca de uma vez: um arquivo incompleto nunca substitui a versão válida."""
     path = Path(path)
@@ -63,7 +76,7 @@ def atomic_text(path, text, encoding='utf-8'):
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        tmp.replace(path)
+        _replace_atomic(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

@@ -219,14 +219,19 @@ def handle(h, method):
                 raise
         elif path == "/api/demanda/catalogo" and method == "GET":
             _send(h, 200, {"copy": D.COPY, "editores": D.EDITORES})
+        elif path == "/api/demanda/classificar" and method == "POST":
+            from . import entrada_tarefas as ET
+            _send(h, 200, ET.classify(_body(h).get("texto", "")))
         elif path == "/api/demanda/interpretar" and method == "POST":
             _send(h, 200, D.parse(_body(h).get("texto", "")))
         elif path == "/api/demanda/nome" and method == "POST":
             _send(h, 200, {"nome": D.name(_body(h))})
+        elif path == "/api/demanda/pitch" and method == "POST":
+            _send(h, 200, D.submit_pitch(_body(h)).to_dict())
         elif path == "/api/demanda/executar" and method == "POST":
             _send(h, 200, D.submit(_body(h)).to_dict())
         elif path == "/api/recursos" and method == "GET":
-            _send(h,200,{"forma_produto":True,"hls":True,"falas_leves":True,"gemini_formas":2,"via_uso":True,"versao_em_execucao":RUNTIME_VERSION})
+            _send(h,200,{"forma_produto":True,"hls":True,"falas_leves":True,"gemini_formas":2,"via_uso":True,"heygen":1,"versao_em_execucao":RUNTIME_VERSION})
         elif path == "/api/sistema":
             _send(h, 200, _system())
         elif path == "/api/ml/videos" and method == "GET":

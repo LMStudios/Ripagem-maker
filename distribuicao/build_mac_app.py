@@ -93,7 +93,7 @@ echo "Instale Python 3.12 para macOS e abra novamente."
 exit 1
 ''')
 info={'CFBundleName':'Ripagem Maker','CFBundleDisplayName':'Ripagem Maker','CFBundleIdentifier':'local.ripagemmaker.portable','CFBundleExecutable':'RipagemMaker','CFBundlePackageType':'APPL','CFBundleShortVersionString':(ROOT/'VERSION').read_text().strip(),'CFBundleVersion':(ROOT/'VERSION').read_text().strip().replace('.',''),'LSMinimumSystemVersion':'13.0','NSHighResolutionCapable':True,'NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}}
-icon=ROOT/'design/logo/RipagemMaker.icns'
+icon=ROOT/'electron/icon.icns'
 if icon.exists():shutil.copy2(icon,resources/'AppIcon.icns');info['CFBundleIconFile']='AppIcon'
 with (APP/'Contents/Info.plist').open('wb') as f:plistlib.dump(info,f)
 subprocess.run(['codesign','--force','--deep','-s','-',str(APP)],check=True)

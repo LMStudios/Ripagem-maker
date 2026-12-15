@@ -14,12 +14,33 @@
  const workspace=create('div','ux-workspace','<nav class="ux-list" id="ux-list" aria-label="Trechos para conferir"></nav><div id="ux-editor"></div>');
  $('flist').before(toolbar,workspace);$('ux-editor').append($('flist'));
  const list = $('ux-list');
+ const back = create('button','ghost review-back','Voltar à lista de falas');
+ back.type='button';
+ $('ux-editor').prepend(back);
+ back.onclick=()=>{
+  delete workspace.dataset.reviewOpen;
+  list.querySelector('[aria-current="true"]')?.focus({preventScroll:true});
+ };
  let listMarkup = '', displayedIds = [], listButtons = new Map(), editors = new Map(), openEditor = null;
  $('swap-controls').querySelector('h3').textContent='Revisar frases e áudios';
- $('swap-controls').querySelector('p').textContent='Selecione um trecho na lista. Alterações de texto, speaker e seleção são salvas automaticamente. Ouça o áudio pronto antes de aprovar.';
+ $('swap-controls').querySelector('p').textContent='Escolha uma fala na lista. Tudo é salvo sozinho.';
  const autoStatus=$('ux-saved');const retrySave=create('button','ghost ux-save-retry','Tentar salvar');retrySave.type='button';retrySave.hidden=true;autoStatus.after(retrySave);retrySave.onclick=()=>flush();
  const newgen=create('div','ux-toast','<strong>Corrigir apenas o que falta</strong><p id="ux-retry-estimate" class="meta"></p><button id="ux-retry" data-swap-lock>Gerar somente pendentes</button><p class="meta">Usa o serviço e as autorizações abaixo. Preserva os áudios que já cabem e suas aprovações.</p>');
  $('swap-voices').querySelector('h3').after(newgen);
+ const usageRetry=create('button','ghost','Gerar só áudios do modo de uso');
+ usageRetry.type='button';usageRetry.hidden=true;
+ $('swap-generate').after(usageRetry);
+ const usageMissing=()=>rows().filter(r=>r.aprovado&&!r.fit&&!r.base.audio?.raw&&!r.base.speaker_pendente&&r.base.forma_detectada&&U.canGenerate(r.base));
+ usageRetry.onclick=async()=>{
+  if(await flush()===false||dirty)return;
+  const ids=usageMissing().map(row=>row.id);
+  if(ids.length)U.generate(true,ids);
+ };
+ document.addEventListener('swap:state',()=>{
+  const count=U.plan?usageMissing().length:0;
+  usageRetry.hidden=!count;usageRetry.disabled=U.busy;
+  usageRetry.textContent='Gerar só áudios do modo de uso ('+count+')';
+ });
  function rows(){
   const byId = new Map(U.plan?.itens.map(row => [row.id, row]));
   return U.capture().map((row, index) => {
@@ -29,7 +50,10 @@
   });
  }
  function hasIssue(r){return (r.base.mencoes_revisar?.length&&!r.aprovado&&!r.base.mencao_descartada)||r.base.speaker_pendente||(r.base.forma_pendente&&!r.base.forma_confirmada)||(r.base.audio?.analise?.arquivo===r.base.audio?.fit&&r.base.audio?.analise?.alertas?.length);}
- function stateName(r){return !r.aprovado?(r.base.mencao_descartada?'Sugestão descartada':r.base.mencoes_revisar?.length?'Menção provável · conferir':'Texto não selecionado'):hasIssue(r)?'Revisar alerta':r.base.forma_detectada&&r.fit&&!r.ok?'Conferir modo de uso':r.ok?'Áudio aprovado':r.fit?'Pronto para ouvir':r.base.audio?.status==='regenerar_longo'?'Preparar duração do áudio':r.base.audio?.status==='regenerar_curto'?'Áudio curto demais':'Precisa de geração';}
+ function stateName(r){
+  if(r.base.speaker_pendente)return 'Speaker a conferir';
+  if(r.base.forma_pendente&&!r.base.forma_confirmada)return 'Adaptar modo de uso';
+  return !r.aprovado?(r.base.mencao_descartada?'Sugestão descartada':r.base.mencoes_revisar?.length?'Menção provável · conferir':'Texto não selecionado'):hasIssue(r)?'Revisar alerta':r.base.forma_detectada&&r.fit&&!r.ok?'Conferir modo de uso':r.ok?'Áudio aprovado':r.fit?(r.base.audio?.provider==='arquivo_importado'?'Áudio importado · ouvir e aprovar':'Pronto para ouvir'):r.base.audio?.status==='regenerar_longo'?'Preparar duração do áudio':r.base.audio?.status==='regenerar_curto'?'Áudio curto demais':'Precisa de geração';}
  function matches(r){return (filter==='all'||filter==='issues'&&hasIssue(r)||filter==='form'&&r.base.forma_detectada||filter==='pending'&&!r.base.mencao_descartada&&(!r.aprovado||!r.ok)||filter==='fit'&&r.aprovado&&!r.fit||filter==='listen'&&r.aprovado&&r.fit&&!r.ok||filter==='approved'&&r.ok)&&(!search||(r.novo+' '+r.base.original+' '+(r.index+1)).toLowerCase().includes(search));}
  function mountPlayers(root){window.RipagemAudio?.mount(root);}
 
@@ -56,7 +80,11 @@
   return target;
  }
  list.addEventListener('click', event => {
-  selectRow(event.target.closest('[data-ux-row]')?.dataset.uxRow);
+  const button=event.target.closest('[data-ux-row]');
+  if(!button)return;
+  selectRow(button.dataset.uxRow);
+  workspace.dataset.reviewOpen='';
+  if(matchMedia('(max-width:740px)').matches)back.focus({preventScroll:true});
  });
  function stepRow(event){
   const index = displayedIds.indexOf(active);
@@ -72,10 +100,13 @@
  function refresh(){
   if(!U.plan)return;const rs=rows(),selected=rs.filter(r=>r.aprovado),missing=selected.filter(r=>!r.fit),duration=missing.filter(r=>r.base.audio?.raw),ungenerated=missing.filter(r=>!r.base.audio?.raw),listen=selected.filter(r=>r.fit&&!r.ok),approved=selected.filter(r=>r.ok);
   $('ux-product').textContent=(U.plan.produto||'Produto original')+' → '+(U.plan.produto_novo||$('novo2').value||'Produto novo');
-  $('ux-stats').innerHTML=`<span class="ux-stat">${rs.length} trechos</span><span class="ux-stat">${selected.length} textos selecionados</span><span class="ux-stat ${missing.length?'warning':''}">${ungenerated.length} sem áudio</span>${duration.length?`<span class="ux-stat warning">${duration.length} ajustar duração</span>`:''}<span class="ux-stat">${listen.length} para ouvir</span><span class="ux-stat">${approved.length} áudios aprovados</span>`;
+  const textPending=selected.filter(r=>r.base.forma_pendente&&!r.base.forma_confirmada).length;
+  const toGenerate=ungenerated.filter(r=>U.canGenerate(r.base)).length;
+  $('ux-stats').innerHTML=`<span class="ux-stat">${rs.length} trechos</span><span class="ux-stat">${textPending} textos pendentes</span><span class="ux-stat ${missing.length?'warning':''}">${toGenerate} áudios a gerar</span>${duration.length?`<span class="ux-stat warning">${duration.length} ajustar duração</span>`:''}<span class="ux-stat">${listen.length} áudios a aprovar</span><span class="ux-stat">${approved.length} áudios aprovados</span>`;
   $('ux-deliver').textContent=selected.length&&approved.length===selected.length?'Tudo pronto · ir ao Premiere':'Preparar para Premiere';
   $('ux-retry-estimate').textContent=`${missing.length} frase(s) · ${missing.reduce((n,r)=>n+r.novo.length,0)} caracteres a enviar. Confira os textos e as amostras antes de gerar.`;
-  $('ux-retry').disabled=U.busy||!missing.length;const gate=$('ux-voice-gate');if(gate)gate.textContent=!selected.length?'Primeiro selecione os textos que serão gerados na etapa 3.1.':duration.length?duration.length+' áudio(s) já gerados precisam de ajuste de duração. Para aceitar falas maiores, escolha Abrir espaço e aplique sem novos créditos.':missing.length?selected.length+' texto(s) selecionado(s). Prepare as vozes e gere as falas abaixo.':'Os áudios já cabem. Use a etapa 3.3 para ouvir e aprovar; regenere somente se necessário.';
+  $('ux-retry').disabled=U.busy||!toGenerate;
+  $('ux-retry').textContent=toGenerate===1?'Gerar o áudio que falta':'Gerar os '+toGenerate+' áudios que faltam';const gate=$('ux-voice-gate');if(gate)gate.textContent=!selected.length?'Primeiro selecione os textos que serão gerados na etapa 3.1.':duration.length?duration.length+' áudio(s) já gerados precisam de ajuste de duração. Para aceitar falas maiores, escolha Abrir espaço e aplique sem novos créditos.':missing.length?selected.length+' texto(s) selecionado(s). Prepare as vozes e gere as falas abaixo.':'Os áudios já cabem. Use a etapa 3.3 para ouvir e aprovar; regenere somente se necessário.';
   all('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.filter===filter?'true':'false'));
   const extraFilter=moreFilters.querySelector('[aria-pressed="true"]');
   moreFilters.querySelector('summary').textContent=extraFilter?'Mais filtros · '+extraFilter.textContent:'Mais filtros';
@@ -176,19 +207,36 @@
  // Ferramentas de pasta ficam disponíveis sem competir com a ação principal.
  all('[data-swap-path]').forEach(p=>{p.classList.add('ux-path');const card=p.closest('.card');if(!card)return;const details=create('details','card','<summary>Arquivos e pastas deste trabalho</summary>');card.before(details);details.append(card);card.classList.remove('card');});
  // Perfis só guardam escolhas reutilizáveis; jamais chaves ou consentimentos.
- function profilePanel(suffix){const d=create('details','ux-profile',`<summary>Perfil do produto · reutilizar em outras VSLs</summary><div class="row"><label>Perfil salvo<select id="ux-profile-${suffix}"><option value="">Escolha um perfil</option></select></label><button class="ghost" data-profile-apply="${suffix}">Carregar perfil</button></div><div class="row"><label>Nome do perfil<input id="ux-profile-name-${suffix}" maxlength="100" placeholder="Ex.: SizeFix · Inglês"></label><button class="ghost" data-profile-save="${suffix}">Salvar como novo perfil</button></div><p class="meta">Guarda nomes, grafias, preços/kits preenchidos, pasta dos potes e IDs de vozes existentes. Não guarda a chave da API, autorizações, áudios nem aprovações. Confira a associação de speakers em cada VSL.</p><p role="status" id="ux-profile-status-${suffix}"></p>`);return d;}
+ function profilePanel(suffix){const d=create('details','ux-profile',`<summary>Perfil do produto · reutilizar em outras VSLs</summary><div class="row"><label>Perfil salvo<select id="ux-profile-${suffix}"><option value="">Escolha um perfil</option></select></label><button class="ghost" data-profile-apply="${suffix}">Carregar perfil</button><button class="ghost" data-profile-update="${suffix}">Atualizar com os dados atuais</button><button class="ghost" data-profile-delete="${suffix}">Excluir</button></div><div class="row"><label>Nome do perfil<input id="ux-profile-name-${suffix}" maxlength="100" placeholder="Ex.: SizeFix · Inglês"></label><button class="ghost" data-profile-save="${suffix}">Salvar como novo perfil</button></div><p class="meta">Guarda nomes, grafias, preços/kits preenchidos, a regra meses↔potes, pasta dos potes e IDs de vozes existentes. Não guarda a chave da API, autorizações, áudios nem aprovações. Confira a associação de speakers em cada VSL.</p><p role="status" id="ux-profile-status-${suffix}"></p>`);return d;}
  $('wizard-slot-2').prepend(profilePanel('setup'));const reviewProfile=profilePanel('review');reviewProfile.id='ux-product-profile';$('fcard').after(reviewProfile);const profileShortcut=create('button','ghost','Perfil do produto');profileShortcut.onclick=()=>jump('ux-product-profile');tabs.append(profileShortcut);
  async function profileList(){profiles=await U.call('perfis');for(const suffix of ['setup','review']){const select=$('ux-profile-'+suffix),old=select.value;select.innerHTML='<option value="">Escolha um perfil</option>'+profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('');select.value=old;}}
  const values=selector=>Object.fromEntries(all(selector).filter(e=>e.value.trim()).map(e=>[e.dataset.pv||e.dataset.qv||e.dataset.swapVoice,e.value.trim()]));
- all('[data-profile-save]').forEach(b=>b.onclick=async()=>{const k=b.dataset.profileSave,target=$('ux-profile-status-'+k);try{b.disabled=true;const dados={produto:$('prod2').value||$('prod').value,novo:$('novo2').value||$('novo').value,aliases:$('alias2').value||$('alias').value,pasta:$('visual-root').value,provider:$('swap-provider').value,model:$('swap-model').value,vozes:values('[data-swap-voice]'),precos:values('[data-pv]'),kits:values('[data-qv]')};await U.call('perfil-salvar',{nome:$('ux-profile-name-'+k).value,dados});await profileList();target.textContent='Perfil salvo neste computador.';}catch(e){target.textContent=e.message;}finally{b.disabled=false;}});
+ const months=()=>Object.fromEntries(all('[data-month-map]').filter(e=>e.value.trim()).map(e=>[e.dataset.monthMap,e.value.trim()]));
+ const profileData=()=>{const dados={produto:$('prod2').value||$('prod').value,novo:$('novo2').value||$('novo').value,aliases:$('alias2').value||$('alias').value,pasta:$('visual-root').value,provider:$('swap-provider').value,model:$('swap-model').value,vozes:values('[data-swap-voice]'),precos:values('[data-pv]'),kits:values('[data-qv]'),meses:months()};const forma=window.RipagemFormaCampos?.();if(forma?.ativo&&forma.destino)dados.ficha={destino:forma.destino,via_uso:forma.via_uso,uso_novo:forma.uso_novo,descricao_nova:forma.descricao_nova,embalagem:forma.embalagem,sabor:forma.sabor};return dados;};
+ all('[data-profile-save]').forEach(b=>b.onclick=async()=>{const k=b.dataset.profileSave,target=$('ux-profile-status-'+k);try{b.disabled=true;const row=await U.call('perfil-salvar',{nome:$('ux-profile-name-'+k).value,dados:profileData()});await profileList();$('ux-profile-'+k).value=row.id;target.textContent='Perfil salvo neste computador.';}catch(e){target.textContent=e.message;}finally{b.disabled=false;}});
+ all('[data-profile-update]').forEach(b=>b.onclick=async()=>{const k=b.dataset.profileUpdate,target=$('ux-profile-status-'+k),p=profiles.find(v=>v.id===$('ux-profile-'+k).value);if(!p){target.textContent='Escolha o perfil que será atualizado.';return;}if(!confirm('Substituir os dados do perfil “'+p.nome+'” pelos dados deste projeto?'))return;try{b.disabled=true;await U.call('perfil-salvar',{id:p.id,nome:p.nome,dados:profileData()});await profileList();target.textContent='Perfil “'+p.nome+'” atualizado.';}catch(e){target.textContent=e.message;}finally{b.disabled=false;}});
+ all('[data-profile-delete]').forEach(b=>b.onclick=async()=>{const k=b.dataset.profileDelete,target=$('ux-profile-status-'+k),p=profiles.find(v=>v.id===$('ux-profile-'+k).value);if(!p){target.textContent='Escolha o perfil que será excluído.';return;}if(!confirm('Excluir o perfil “'+p.nome+'”? Os projetos já feitos não mudam.'))return;try{b.disabled=true;await U.call('perfil-excluir',{id:p.id});await profileList();target.textContent='Perfil excluído.';}catch(e){target.textContent=e.message;}finally{b.disabled=false;}});
  function mapFields(){if(!profileDraft)return;all('[data-pv]').forEach(e=>{if(profileDraft.precos?.[e.dataset.pv]!==undefined)e.value=profileDraft.precos[e.dataset.pv];});all('[data-qv]').forEach(e=>{if(profileDraft.kits?.[e.dataset.qv]!==undefined)e.value=profileDraft.kits[e.dataset.qv];});}
  all('[data-profile-apply]').forEach(b=>b.onclick=async()=>{const k=b.dataset.profileApply,target=$('ux-profile-status-'+k),p=profiles.find(v=>v.id===$('ux-profile-'+k).value);if(!p){target.textContent='Escolha um perfil salvo.';return;}await flush();if(dirty){target.textContent='Salve o texto atual antes de carregar o perfil.';return;}const d=p.dados;profileDraft=d;for(const [ids,key] of [[['prod','prod2'],'produto'],[['novo','novo2'],'novo'],[['alias','alias2'],'aliases']])for(const id of ids)if($(id))$(id).value=d[key]||'';
  if(d.provider){$('swap-provider').value=d.provider;$('swap-provider').dispatchEvent(new Event('change'));if([...$('swap-model').options].some(o=>o.value===d.model))$('swap-model').value=d.model;}
- if(U.plan)U.renderSpeakers();all('[data-swap-voice]').forEach(e=>e.value=d.vozes?.[e.dataset.swapVoice]||'');$('visual-root').value=d.pasta||'';mapFields();
- if(U.plan)$('prod2').closest('details').open=true;target.textContent='Perfil carregado. '+(U.plan?'Clique em “Buscar de novo” para aplicar os nomes às frases. ':'Confira os produtos antes de transcrever. ')+'Leia a pasta para associar os materiais; confira os speakers e preços.';
+ if(U.plan)U.renderSpeakers();all('[data-swap-voice]').forEach(e=>e.value=d.vozes?.[e.dataset.swapVoice]||'');$('visual-root').value=d.pasta||'';mapFields();if(d.ficha&&window.RipagemCarregarFicha)window.RipagemCarregarFicha(d.ficha);const monthInputs=all('[data-month-map]');monthInputs.forEach(e=>{e.value=d.meses?.[e.dataset.monthMap]??'';});if(monthInputs.length&&Object.keys(d.meses||{}).length)monthInputs[0].dispatchEvent(new Event('input',{bubbles:true}));
+ if(U.plan)$('prod2').closest('details').open=true;target.textContent='Perfil carregado. '+(U.plan?'Clique em “Buscar de novo” para aplicar os nomes às frases. ':'Confira os produtos antes de transcrever. ')+'Leia a pasta para associar os materiais; confira os speakers e preços.'+(Object.keys(d.meses||{}).length?' A regra meses↔potes foi preenchida em Takes: salve a regra lá.':'');
  });
  new MutationObserver(mapFields).observe($('pdet'),{childList:true,subtree:true});
  profileList().catch(e=>{for(const k of ['setup','review'])$('ux-profile-status-'+k).textContent=e.message;});
+ // Ao abrir um projeto cujo produto já tem perfil salvo, oferece carregar com um clique (uma vez por projeto).
+ const suggestion=create('div','ux-profile-suggestion','');suggestion.hidden=true;suggestion.setAttribute('role','status');reviewProfile.before(suggestion);
+ RM.on('projeto:mostrado',async s=>{
+  suggestion.hidden=true;const product=s.produto||$('prod2').value,key='rm.perfil.sugerido.'+s.folder;
+  if(!product||localStorage.getItem(key))return;
+  let found=[];try{found=await U.call('perfil-sugerido',{produto:product,aliases:s.produto_aliases||$('alias2').value});}catch(e){return;}
+  if(!found.length||s.folder!==folder)return;
+  const p=found[found.length-1];
+  suggestion.innerHTML=`<p>Há um perfil salvo para <b>${esc(product)}</b>: <b>${esc(p.nome)}</b>${p.dados.novo?' · produto novo '+esc(p.dados.novo):''}. Carregar grafias, preços, regra de meses, pasta dos takes e vozes?</p><div class="links"><button type="button" data-suggest-apply>Carregar perfil</button><button type="button" class="ghost" data-suggest-dismiss>Agora não</button></div>`;
+  suggestion.hidden=false;
+  suggestion.querySelector('[data-suggest-dismiss]').onclick=()=>{localStorage.setItem(key,'1');suggestion.hidden=true;};
+  suggestion.querySelector('[data-suggest-apply]').onclick=()=>{localStorage.setItem(key,'1');suggestion.hidden=true;$('ux-profile-review').value=p.id;reviewProfile.open=true;document.querySelector('[data-profile-apply="review"]').click();};
+ });
  U.call('chave-status').then(s=>{$('swap-key-status').textContent=s.configurados.includes($('swap-provider').value)?'Chave configurada neste computador. Nenhuma geração será feita sem sua autorização.':'Configure a chave em Ajustes → Integrações e APIs.';}).catch(()=>{});
  const guardedStep=wizardStep;wizardStep=async function(n){if(dirty||saving){await flush();if(dirty||saving)return;}return guardedStep(n);};
  $('reopen').addEventListener('click',async e=>{if(U.busy){e.stopImmediatePropagation();e.preventDefault();saveStatus('Aguarde ou cancele a tarefa antes de abrir outro trabalho.',true);return;}if(!dirty&&!saving)return;e.stopImmediatePropagation();e.preventDefault();await flush();if(!dirty&&!saving)$('reopen').click();},true);
@@ -207,6 +255,7 @@
  $('speech-texts').onclick=()=>switchSpeech(1);$('speech-generate').onclick=()=>switchSpeech(2);$('speech-listen').onclick=()=>switchSpeech(3);
  document.addEventListener('mentions:focus-speech', event => {
   const {id_fala, status} = event.detail;
+  workspace.dataset.reviewOpen='';
   if (!U.plan?.itens.some(row => row.id === id_fala)) return;
   selectSpeech(status === 'audio_nao_aprovado' ? 3 : 1, false);
   filter = 'all';

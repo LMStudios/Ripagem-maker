@@ -4,6 +4,16 @@ from itertools import count
 from pathlib import Path
 from urllib.parse import urlsplit,unquote
 from . import armazenamento as S
+
+
+def server_port():
+    """Porta em que este motor atende: o Electron escolhe uma livre e a informa em PORT."""
+    try:
+        return int(os.environ.get('PORT', 8765))
+    except ValueError:
+        return 8765
+
+
 class FileBridge:
  def __init__(self,webview):
   self._webview=webview;self._window=None
@@ -12,7 +22,7 @@ class FileBridge:
  def _local(self):
   if not self._window:raise ValueError('Janela ainda não está pronta.')
   url=urlsplit(self._window.get_current_url() or '')
-  if url.scheme!='http' or url.hostname not in ('127.0.0.1','localhost') or url.port!=8765:raise ValueError('A ação está disponível somente na janela local do Ripagem Maker.')
+  if url.scheme!='http' or url.hostname not in ('127.0.0.1','localhost') or url.port!=server_port():raise ValueError('A ação está disponível somente na janela local do Ripagem Maker.')
  def choose_folder(self):
   try:
    self._local();selected=self._window.create_file_dialog(self._folder);self._local()
@@ -21,7 +31,7 @@ class FileBridge:
  def save_file(self,address):
   try:
    self._local();url=urlsplit(str(address))
-   if url.scheme!='http' or url.hostname not in ('127.0.0.1','localhost') or url.port!=8765 or not url.path.startswith('/files/'):raise ValueError('Arquivo fora do trabalho local.')
+   if url.scheme!='http' or url.hostname not in ('127.0.0.1','localhost') or url.port!=server_port() or not url.path.startswith('/files/'):raise ValueError('Arquivo fora do trabalho local.')
    relative=unquote(url.path[len('/files/'):]);source=S.resolve('fatiador',relative)
    if not source.is_file() or not any(source.is_relative_to(root) for root in S.roots('fatiador')):raise ValueError('O arquivo não existe no local esperado: '+str(source))
    selected=self._window.create_file_dialog(self._save,save_filename=source.name)

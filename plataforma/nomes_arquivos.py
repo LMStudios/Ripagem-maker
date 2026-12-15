@@ -25,6 +25,11 @@ def write_xml(root,destination,label,kind,*,sequence_name=None):
         except FileExistsError:version+=1;continue
         try:
             sequence=root.find('sequence')
+            project=root.find('project')
+            if sequence is None and project is not None:
+                sequence=project.find('children/sequence')
+                if sequence_name and project.find('name') is not None:
+                    project.find('name').text=sequence_name
             if sequence is not None:
                 name=sequence.find('name')
                 if name is None:name=ET.SubElement(sequence,'name')

@@ -5,22 +5,22 @@
   if (!U || !$('drop')) return;
   const setup = document.createElement('section');
   setup.className = 'card';
-  setup.innerHTML = `<h3>Ripagem automática</h3>
-    <p class="meta">Configure a troca, selecione o vídeo e indique a pasta dos takes. O app transcreve o vídeo inteiro, prepara as falas, monta os takes e gera XML e legendas. Se encontrar uma pendência, ele pausa na etapa certa.</p>
-    <label><input type="checkbox" id="auto-enabled"> Usar o modo automático neste trabalho</label>
+  setup.innerHTML = `<h3>Piloto automático</h3>
+    <p class="meta">Do vídeo ao XML sem parar: o app transcreve, prepara as falas, monta os takes e gera o XML para o Premiere. Se encontrar uma pendência, ele pausa na etapa certa.</p>
+    <label><input type="checkbox" id="auto-enabled"> Fazer esta ripagem no piloto automático</label>
     <div id="auto-setup" hidden>
       <div class="row"><label>Trabalho<select id="auto-scope"><option value="produto">Troca de potes</option><option value="precos">Somente preços e kits</option></select></label>
       <label id="auto-new-label">Produto novo<input id="auto-new" placeholder="Nome oficial"></label></div>
       <label id="auto-price-label" hidden>Preços e kits<textarea id="auto-demand" rows="2" placeholder="2/3/6 para 1/3/6 ($59/$39/$29 - $59/$117/$174)"></textarea></label>
       <div class="row"><label>Pasta dos takes<input id="auto-folder" placeholder="Escolha ou cole o caminho completo"></label><button class="ghost" type="button" id="auto-choose">Escolher pasta…</button></div>
-      <details><summary>Produto original, modo de uso e vozes</summary>
+      <details><summary>Modo de uso e vozes</summary>
         <label>Produto original<input id="auto-old" placeholder="Vazio: o app tenta identificar"></label>
         <div id="auto-form"><div class="row"><label>Forma original<select id="auto-from"></select></label><label>Forma nova<select id="auto-to"></select></label></div>
         <label>Via de uso confirmada<select id="auto-route"><option value="">Não definida</option><option value="oral">Via oral</option><option value="ingerir">Ingestão</option><option value="sublingual">Sublingual</option><option value="cutanea">Cutânea</option></select></label>
         <label>Instrução confirmada do produto novo<input id="auto-usage" maxlength="1000"></label></div>
         <label>IDs das vozes existentes, um por linha<textarea id="auto-voices" rows="2" placeholder="A=id_da_voz&#10;B=outro_id"></textarea></label>
         <p class="meta">Usa o serviço de voz salvo em Ajustes. Se faltar um ID, o app prepara amostras locais e pausa para você definir a voz.</p>
-        <label><input type="checkbox" id="auto-video"> Renderizar também o vídeo com legendas</label>
+        <label hidden><input type="checkbox" id="auto-video" disabled> Renderizar também o vídeo com legendas</label>
       </details>
       <label><input type="checkbox" id="auto-consent"> Autorizo a transcrição, o uso de créditos das vozes configuradas e a entrega automática dos materiais sem alertas.</label>
       <p id="auto-setup-status" class="meta" role="status"></p>
@@ -28,12 +28,12 @@
   $('drop').after(setup);
   for (const id of ['auto-from', 'auto-to']) {
     $(id).append(new Option('Sem troca de forma', ''));
-    for (const option of $('form-from').options) $(id).append(new Option(option.text, option.value));
+    for (const option of $('form-from').options) if (option.value) $(id).append(new Option(option.text, option.value));
   }
   const progress = document.createElement('section');
   progress.className = 'card';
   progress.hidden = true;
-  progress.innerHTML = `<b>Ripagem automática</b><p id="auto-status" role="status"></p>
+  progress.innerHTML = `<b>Piloto automático</b><p id="auto-status" role="status"></p>
     <div class="links"><button type="button" class="ghost" id="auto-stop" hidden>Pausar</button>
     <button type="button" id="auto-resolve" hidden>Ir para a pendência</button>
     <button type="button" class="ghost" id="auto-resume" hidden>Retomar após corrigir</button></div>
@@ -60,7 +60,7 @@
     if (!$('auto-enabled').checked || starting || wizardBusy) return;
     if (!file || !value('auto-folder')) return setupMessage('Selecione o vídeo e a pasta dos takes.');
     if (prices() ? !value('auto-demand') : !value('auto-new')) {
-      return setupMessage(prices() ? 'Informe a solicitação de preços e kits.' : 'Informe o produto novo.');
+      return setupMessage(prices() ? 'Informe a solicitação de preços e kits.' : 'Informe o produto novo no início da página.');
     }
     if (!$('auto-consent').checked) return setupMessage('Confira a configuração e autorize o início.');
     try {
@@ -68,7 +68,7 @@
       if (!prices() && (!!from !== !!to || from && from === to)) throw Error('Escolha duas formas diferentes ou deixe ambas em Sem troca de forma.');
       const voices = voiceMap();
       const wanted = prices();
-      if (window.RipagemOptimization.pending() !== wanted) $('optimize-toggle').click();
+      window.RipagemOptimization.set(wanted ? '1' : '0');
       $('prod').value = value('auto-old');
       $('novo').value = wanted ? value('auto-old') : value('auto-new');
       $('delivery-product-setup').value = $('novo').value;
@@ -90,7 +90,8 @@
   setup.addEventListener('change', () => {
     $('auto-setup').hidden = !$('auto-enabled').checked;
     $('auto-price-label').hidden = !prices();
-    $('auto-new-label').hidden = prices();
+    $('auto-new-label').hidden = true;
+    $('auto-old').closest('label').hidden = !prices();
     $('auto-form').hidden = prices();
     $('auto-old').placeholder = prices() ? 'Obrigatório para posicionar os takes' : 'Vazio: o app tenta identificar';
     if (!document.body.classList.contains('guided-ripagem')) tryStart();
@@ -182,8 +183,30 @@
     try { await U.call('automatico-parar'); }
     catch (e) { $('auto-status').textContent = e.message; }
   };
+  function openProductCorrection() {
+    document.querySelector('[data-flow-step="3"]')?.click();
+    $('speech-texts')?.click();
+    const field = $('prod2');
+    if (!field) return;
+    const controls = field.closest('details');
+    if (controls) {
+      $('wizard-slot-3').prepend(controls);
+      controls.open = true;
+    }
+    field.scrollIntoView({block: 'center'});
+    field.focus({preventScroll: true});
+  }
+
+  if (new URLSearchParams(location.search).get('corrigir_produto') === '1') {
+    document.addEventListener('ripagem:project-opened', () => {
+      setTimeout(openProductCorrection, 0);
+    }, {once: true});
+  }
+
   $('auto-resolve').onclick = () => {
-    if (current.fase === 'vozes') {
+    if (/produto original em Falas/i.test(current.mensagem)) {
+      openProductCorrection();
+    } else if (current.fase === 'vozes') {
       document.querySelector('[data-flow-step="3"]').click();
       $('speech-generate').click();
     } else if (current.fase === 'entrega') {
@@ -209,4 +232,18 @@
   };
   document.addEventListener('ripagem:project-opened', poll);
   document.addEventListener('swap:render', () => { if (current?.estado === 'concluido') poll(); });
+
+  // Produto novo e original são pedidos uma vez, nos campos principais da Nova ripagem.
+  // Os campos repetidos do modo automático e da identificação seguem esses valores.
+  const mirror = (from, to) => { $(to).value = $(from).value; };
+  const productFields = () => {
+    $('auto-new-label').hidden = true;
+    $('auto-old').closest('label').hidden = !prices();
+    const delivery = $('delivery-product-setup')?.closest('label'); if (delivery) delivery.hidden = true;
+  };
+  $('novo').addEventListener('input', () => mirror('novo', 'auto-new'));
+  $('prod').addEventListener('input', () => mirror('prod', 'auto-old'));
+  $('auto-old').addEventListener('input', () => mirror('auto-old', 'prod'));
+  setup.addEventListener('change', () => { mirror('novo', 'auto-new'); if (!prices()) mirror('prod', 'auto-old'); productFields(); }, true);
+  mirror('novo', 'auto-new'); productFields();
 })();

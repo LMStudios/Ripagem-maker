@@ -5,7 +5,7 @@ def windows(changes,fps):
     from . import montagem as MT
     result=[];previous=0
     for e in changes:
-        left=MT.mute_start(e['a'],previous,fps)
+        left=MT.mute_start(e['a'],max(previous,e.get('price_start_frame',0)),fps)
         a=MT.shift(left,changes);b=e['start']
         if b>a:result.append((a,b))
         previous=e['b']
