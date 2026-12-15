@@ -20,6 +20,11 @@ class AutomaticFlowTests(unittest.TestCase):
 
     def setUp(self):
         base.FlowTests.setUp(self)
+        # Os tons sintéticos não têm fala: a conferência das falas geradas "ouve" o texto aprovado.
+        from plataforma import conferencia_falas as CFA
+        heard = patch.object(CFA, '_heard', return_value='Try Newbrand works.')
+        heard.start()
+        self.addCleanup(heard.stop)
         self.library = self.out / 'takes'
         self.library.mkdir()
         shutil.copy2(self.source, self.library / 'PRODUTO.mp4')
@@ -173,6 +178,40 @@ class AutomaticFlowTests(unittest.TestCase):
             T.write(A.path(self.out), state)
             A.resume_on_edit(self.out, 'preferencias-voz-salvar')
             self.assertEqual(submit.call_count, 1)
+
+    @patch.object(A, 'CAPTIONS', True)
+    def test_generated_line_that_does_not_match_is_generated_again_once(self):
+        from plataforma import conferencia_falas as CFA
+        job = self.job()
+        heard = iter(['Blah works.', 'Try blah.', 'Newbrand works.'] + ['Try Newbrand.'] * 5)
+        with (
+            patch.object(M, 'JOBS', {job.id: job}), patch.object(V, 'validate', return_value='TEST_ONLY'),
+            patch.object(V, 'generate', side_effect=self.voice) as generate,
+            patch.object(CFA, '_heard', side_effect=lambda *a: next(heard)),
+            patch.object(L, 'clip_words', side_effect=lambda job, out, tmap: self.heard(job, out)),
+        ):
+            result = A.run(job, self.out)
+        self.assertTrue(result.get('completa'), result)
+        self.assertEqual(generate.call_count, 2)
+        again = generate.call_args_list[1].args[2]
+        self.assertTrue(again['regenerar'])
+        self.assertEqual(len(again['row_ids']), 2)
+
+    def test_line_still_wrong_after_retry_goes_to_the_listen_queue(self):
+        from plataforma import conferencia_falas as CFA, esteira as E
+        job = self.job()
+        with (
+            patch.object(M, 'JOBS', {job.id: job}), patch.object(V, 'validate', return_value='TEST_ONLY'),
+            patch.object(V, 'generate', side_effect=self.voice) as generate,
+            patch.object(CFA, '_heard', return_value='Blah blah.'),
+        ):
+            paused = A.run(job, self.out)
+        self.assertEqual(paused['fase'], 'vozes')
+        self.assertTrue(paused['pendencia'].startswith('Um áudio tem alertas'))
+        self.assertEqual(generate.call_count, 2)
+        review = E.review_for(self.out, paused['pendencia'])
+        self.assertEqual(review['tipo'], 'audios')
+        self.assertIn('Newbrand', review['itens'][0]['alertas'][0])
 
     def test_offer_audio_pauses_when_one_price_is_wrong(self):
         from types import SimpleNamespace

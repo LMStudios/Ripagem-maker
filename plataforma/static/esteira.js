@@ -58,7 +58,7 @@
    baixar: 'Baixa o pacote da entrega com o XML para o Premiere e a legenda.',
    mencoes: 'Grava o que você marcou em cada trecho e continua sozinho.',
    vozes: 'Usa estas vozes, gera as falas e continua sozinho.',
-   audios: 'Aprova os áudios marcados como certos, regera os que eram de outro speaker e continua sozinho.',
+   audios: 'Aprova os áudios marcados como certos, gera de novo os que saíram errados ou eram de outro speaker e continua sozinho.',
    speakers: 'Grava quem fala em cada trecho, gera as falas com a voz certa e continua sozinho.',
    pausar: 'Para o processamento. Nada se perde; você continua depois.',
    'escolher-pasta': 'Abre a janela do computador para escolher a pasta.',
@@ -539,14 +539,15 @@
       ${nextSpeaker ? `<button type="button" class="btn ghost" data-run="novo-speaker" data-ajuda="Cria o Speaker ${esc(nextSpeaker)} ao confirmar a revisão.">Nenhum destes · criar Speaker ${esc(nextSpeaker)}</button>` : ''}
      </div>
      ${samples ? `<div class="rm-rev-compare"><span class="rm-rev-compare-t">Compare com a voz de cada speaker</span><div class="rm-rev-samples">${samples}</div></div>` : '<p class="small mute">Ainda não há amostra separada de cada speaker nesta VSL.</p>'}</div>`));
-  if (r.tipo === 'audios') return steps('audios', 'A conferência achou algo estranho nestas falas novas. Ouça e diga se está certo ou se a voz é de outra pessoa.',
+  if (r.tipo === 'audios') return steps('audios', 'A conferência achou algo estranho nestas falas novas. Ouça e escolha uma opção.',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-hash="${esc(x.hash)}">
      <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span><span class="rm-rev-hint">Voz atual: speaker ${esc(x.speaker)}</span></div>
      <p>${esc(x.novo)}</p>
-     ${x.alertas.length ? `<ul class="rm-rev-alerts">${x.alertas.map(a => `<li>Possível repetição: “${esc(a)}”</li>`).join('')}</ul>` : ''}
+     ${x.alertas.length ? `<ul class="rm-rev-alerts">${x.alertas.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
      ${player(files(item.pasta, x.audio), 'a fala nova de ' + clock(x.inicio_ms))}
      <div class="rm-rev-choice" role="radiogroup" aria-label="Fala de ${clock(x.inicio_ms)}">
       ${radio('a-' + x.id, 'ok', 'Está certo', 'A fala nova está certa. Ela é aprovada e entra na montagem.')}
+      ${radio('a-' + x.id, 'gerar', 'Gerar de novo', 'A fala saiu errada. O app gera de novo com a mesma voz e continua.')}
       ${(r.speakers || []).filter(sp => sp.speaker !== x.speaker).map(sp => radio('a-' + x.id, 'sp:' + sp.speaker, 'É o speaker ' + esc(sp.speaker), 'A voz deveria ser do speaker ' + sp.speaker + '. O app gera esta fala de novo com a voz certa.')).join('')}
      </div>
      ${samples ? `<div class="rm-rev-samples" data-ajuda="Amostras de cada pessoa da VSL, para comparar com a fala nova.">${samples}</div>` : ''}</div>`));
@@ -829,7 +830,8 @@
      summary = kind === 'mencoes' ? `${count('1')} trocado(s), ${count('0')} mantido(s)` : kind === 'audios' ? `${count('ok')} aprovada(s), ${rows.length - count('ok')} gerada(s) de novo` : '';
      if (kind === 'audios') {
       body = {aprovar: {}, speaker: {}};
-      for (const row of rows) { const v = value(row); if (v === 'ok') body.aprovar[row.dataset.id] = row.dataset.hash; else body.speaker[row.dataset.id] = v.slice(3); }
+      body.gerar = [];
+      for (const row of rows) { const v = value(row); if (v === 'ok') body.aprovar[row.dataset.id] = row.dataset.hash; else if (v === 'gerar') body.gerar.push(row.dataset.id); else body.speaker[row.dataset.id] = v.slice(3); }
      }
     }
     if (kind === 'vozes') {

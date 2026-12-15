@@ -1623,9 +1623,17 @@ def review_for(out, message, *, plan=None):
         return {'tipo': 'audios', 'titulo': f'Ouça {len(rows)} fala{"s" if len(rows) > 1 else ""} nova{"s" if len(rows) > 1 else ""} que a conferência marcou.',
                 'speakers': speaker_list, 'itens': [{'id': r['id'], 'novo': r['novo'], 'audio': r['audio']['fit'], 'hash': r['audio'].get('texto_hash', ''),
                                              'speaker': r.get('speaker', ''), 'inicio_ms': r['inicio_ms'], 'original': r['original'],
-                                             'alertas': [str(a.get('texto') or a.get('tipo') or '') if isinstance(a, dict) else str(a)
-                                                         for a in r['audio']['analise']['alertas']][:4]} for r in rows[:20]]}
+                                             'alertas': [_audio_alert(a) for a in r['audio']['analise']['alertas']][:4]} for r in rows[:20]]}
     return None
+
+
+def _audio_alert(alert):
+    """Frase pronta do alerta da fala: repetição no fim ou divergência com o texto aprovado."""
+    if not isinstance(alert, dict):
+        return str(alert)
+    if alert.get('tipo') == 'possivel_repeticao_final':
+        return f'Possível repetição: “{alert.get("texto", "")}”'
+    return str(alert.get('texto') or alert.get('tipo') or '')
 
 
 def apply_review(out, action, body):
@@ -1765,11 +1773,14 @@ def apply_review(out, action, body):
     elif action == 'audios':
         approve = body.get('aprovar') or {}
         moves = body.get('speaker') or {}
-        if not isinstance(approve, dict) or not isinstance(moves, dict) or not (approve or moves):
-            raise ValueError('Ouça cada fala e diga se está certa ou se é outro speaker.')
+        again = body.get('gerar') or []
+        if not isinstance(approve, dict) or not isinstance(moves, dict) or not isinstance(again, list) or not (approve or moves or again):
+            raise ValueError('Ouça cada fala e diga se está certa, se é outro speaker ou se deve ser gerada de novo.')
         for rid, expected in approve.items():
             T.approve_audio(out, rid, str(expected))
         _assign_speakers(out, moves)
+        if again:
+            _discard_audio(out, again)
     elif action == 'speakers':
         chosen = body.get('speakers')
         if not isinstance(chosen, dict) or not chosen:
@@ -1796,6 +1807,24 @@ def _next_speakers(speakers, count):
 
     last = max((number(sp) for sp in speakers if re.fullmatch(r'[A-Z]{1,3}', sp)), default=0)
     return [label(last + offset) for offset in range(1, count + 1)]
+
+
+def _discard_audio(out, ids):
+    """Fala marcada para gerar de novo: o áudio vai para o histórico e a esteira gera outro ao continuar."""
+    import copy
+    from . import trocas as T
+    with T.LOCK:
+        plan = T.load(out)
+        rows = {row['id']: row for row in plan['itens']}
+        if any(not isinstance(rid, str) or rid not in rows for rid in ids):
+            raise ValueError('Há uma frase desconhecida.')
+        for rid in ids:
+            row = rows[rid]
+            if row.get('audio'):
+                row.setdefault('historico_audio', []).append(copy.deepcopy(row.pop('audio')))
+        plan['revisao'] = None
+        plan.pop('previa', None)
+        T.write(T.plan_path(out), plan)
 
 
 def _assign_speakers(out, chosen, new=None):

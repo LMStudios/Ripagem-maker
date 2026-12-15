@@ -242,6 +242,7 @@ def run(job, out):
     from . import credenciais as C, deteccao_visual as DV, editorial as E, experiencia as X
     from . import finalizacao as F, legendas as L, legendas_video as LV, otimizacao as OT, valores as VAL
     from . import visuais as VIS, vozes as V, workflow as W
+    from . import conferencia_falas as CFA
 
     out = Path(out)
     state = load(out)
@@ -358,8 +359,17 @@ def run(job, out):
                 error = next((r['erro'] for r in result['resultados'] if 'erro' in r), None)
                 if error:
                     raise ValueError(error)
+            # Fala gerada com número, moeda ou nome diferente do texto: gera de novo uma vez, sem perguntar.
+            problems = CFA.check(job, out)
+            again = [rid for rid in problems if rid not in state.get('falas_regeradas_conferencia', [])]
+            if again:
+                state['falas_regeradas_conferencia'] = state.get('falas_regeradas_conferencia', []) + again
+                checkpoint('vozes', 'Gerando de novo falas que não bateram com o texto aprovado')
+                V.generate(job, out, options | {'row_ids': again, 'regenerar': True, 'somente_pendentes': False}, key)
         if job.cancel:
             raise M.Cancelled()
+        # Só o que continuar divergente depois da nova tentativa chega ao editor, como "Ouça esta fala".
+        CFA.flag(out, CFA.check(job, out))
         with T.LOCK:
             plan = T.load(out)
             for row in T.approved(plan):
