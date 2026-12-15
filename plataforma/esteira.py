@@ -1739,7 +1739,13 @@ def review_for(out, message, *, plan=None):
     if match:
         speakers = [x.strip() for x in match[1].split(',') if x.strip()]
         samples = plan.get('samples') or {}
-        return {'tipo': 'vozes', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.', 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp)} for sp in speakers]}
+        reason = message.split(' em Gerar falas por speaker. ', 1)[-1] if ' em Gerar falas por speaker. ' in message else ''
+        refused = 'recusou' in reason or 'não encontrou' in reason or 'não existe' in reason
+        current = _project_voices(out, plan) if refused else {}
+        return {'tipo': 'vozes', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.',
+                'motivo': reason.strip() if refused else '',
+                'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp)} | ({'voz_recusada': current[sp]} if current.get(sp) else {})
+                             for sp in speakers]}
     if message.startswith('Um áudio tem alertas'):
         rows = [r for r in plan['itens'] if r.get('aprovado') and isinstance(r.get('audio'), dict) and r['audio'].get('fit')
                 and not r['audio'].get('aprovado') and (r['audio'].get('analise') or {}).get('alertas')]
@@ -1885,6 +1891,13 @@ def apply_review(out, action, body):
                 raise ValueError('Este projeto não está no modo automático.')
             state['config']['vozes'] = dict(state['config'].get('vozes') or {}, **voices)
             T.write(AUTO.path(out), state)
+            # A voz salva antes na etapa Falas vale mais que a da automação: troca lá também,
+            # senão a geração continua usando a voz antiga (e recusada) deste speaker.
+            plan = T.load(out) if T.plan_path(out).is_file() else {}
+            saved = plan.get('preferencias_voz')
+            if isinstance(saved, dict) and isinstance(saved.get('voices'), dict) and voices.keys() & {k for k, v in saved['voices'].items() if str(v).strip()}:
+                saved['voices'] = dict(saved['voices'], **{k: v for k, v in voices.items() if k in saved['voices']})
+                T.write(T.plan_path(out), plan)
         if body.get('padrao') is True:
             preferences({'vozes': dict(preferences()['vozes'], **voices)})
     elif action == 'audios':
@@ -1903,6 +1916,14 @@ def apply_review(out, action, body):
     else:
         raise ValueError('Ação inválida.')
     AUTO.submit(out)
+
+
+def _project_voices(out, plan):
+    """Voz que a geração usa em cada speaker: a da automação, trocada pela salva na etapa Falas."""
+    from . import automatico as AUTO
+    config = (AUTO.load(out) or {}).get('config') or {}
+    saved = (plan.get('preferencias_voz') or {}).get('voices') or {}
+    return dict(config.get('vozes') or {}, **{k: v for k, v in saved.items() if isinstance(v, str) and v.strip()})
 
 
 def _next_speakers(speakers, count):

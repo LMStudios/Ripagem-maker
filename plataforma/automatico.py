@@ -334,13 +334,15 @@ def run(job, out):
             key = V.validate(out, options)
             T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
-            # Voz inexistente na conta: repetir não adianta. Volta para a escolha da voz do speaker.
-            wrong = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and
-                            ('não existe na conta' in r.get('erro', '') or 'não encontrou a voz' in r.get('erro', ''))})
-            if wrong:
-                raise ValueError('Defina a voz para speaker ' + ', '.join(wrong) +
-                                 ' em Gerar falas por speaker. O serviço de voz não encontrou o Voice ID salvo. '
-                                 'Copie o ID em My Voices e cole aqui.')
+            # Voz inexistente na conta ou recusada pelo serviço: repetir não adianta. Volta para a escolha da voz do speaker.
+            refused = {}
+            for r in result['resultados']:
+                if r.get('speaker') and V.unusable_voice(r.get('erro')):
+                    refused.setdefault(r['speaker'], r['erro'])
+            if refused:
+                why = ' '.join(sorted({re.sub(r'\s*\(HTTP[^)]*\)\s*$', '', error).strip() for error in refused.values()}))
+                raise ValueError('Defina a voz para speaker ' + ', '.join(sorted(refused)) +
+                                 ' em Gerar falas por speaker. ' + why + ' Cole o ID de outra voz de My Voices.')
             account = next((r['erro'] for r in result['resultados'] if account_error(r.get('erro'))), None)
             if account:
                 raise ValueError(account)

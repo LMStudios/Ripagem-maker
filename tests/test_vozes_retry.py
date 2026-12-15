@@ -42,6 +42,15 @@ class RetryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'2049'):V.speech('minimax','k','v','texto','m')
         self.assertEqual(post.call_count,1)
 
+    def test_voice_with_short_sample_is_refused_once_with_a_clear_message(self):
+        short=resp(400,data={'detail':{'status':'voice_sample_too_short','message':'sample too short'}})
+        with patch.object(V.requests,'post',return_value=short) as post:
+            with self.assertRaises(V.Refused) as caught:V.speech('elevenlabs','k','v','texto','m')
+        self.assertEqual(post.call_count,1)
+        self.assertEqual((caught.exception.scope,caught.exception.code),('voz','voice_sample_too_short'))
+        self.assertIn('curta demais',str(caught.exception))
+        self.assertTrue(V.unusable_voice(str(caught.exception)))
+
     def test_gives_up_with_friendly_message(self):
         with patch.object(V.requests,'post',side_effect=requests.ConnectionError('queda')) as post:
             with self.assertRaisesRegex(ValueError,'Tentamos 4 vezes'):V.speech('elevenlabs','k','v','texto','m')
