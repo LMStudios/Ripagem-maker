@@ -256,7 +256,7 @@
         voices[j.result.speaker]='';
         qa('[data-swap-voice]').filter(input=>input.dataset.swapVoice===j.result.speaker).forEach(input=>input.value='');
       }
-      const finishedContext={...jobContext};await window.loadSwapPlan(false);if(work!==folder)return;document.dispatchEvent(new CustomEvent('swap:finished',{detail:{status:j.status,step:j.step,kind:j.kind,error:j.error,...finishedContext}}));if(!currentJob)jobContext={};
+      const finishedContext={...jobContext};await window.loadSwapPlan(false);if(work!==folder)return;document.dispatchEvent(new CustomEvent('swap:finished',{detail:{status:j.status,step:j.step,kind:j.kind,error:j.error,...finishedContext,failedCount:failures.length}}));if(!currentJob)jobContext={};
     }catch(e){if(id===currentJob&&work===folder){el('swap-step').textContent='Retomando consulta do andamento…';el('swap-inline-step').textContent=el('swap-step').textContent;clearTimeout(poll);poll=setTimeout(pollJob,4000);}}
     finally{clearTimeout(timeout);polling=false;}
   }

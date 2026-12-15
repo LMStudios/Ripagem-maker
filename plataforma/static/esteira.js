@@ -569,6 +569,11 @@
      <div class="rm-rev-top"><b>Speaker ${esc(x.speaker)}</b></div>
      ${x.amostra ? player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker) : ''}
      ${x.aviso ? `<p class="small warn-text">${esc(x.aviso)}</p>` : ''}
+     ${x.pendentes ? `<details><summary>Continuar com o áudio original</summary>
+      <p>${x.pendentes} fala(s) deste speaker manterão o áudio original e ficarão marcadas no XML para revisão.</p>
+      <label><input type="checkbox" data-accept-original> Aceito manter o áudio original nessas falas</label>
+      <button type="button" class="btn ghost" data-run="pular-voz-recusada" disabled>Confirmar e continuar</button>
+     </details>` : ''}
      <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-atual="${esc(x.atual || '')}">
       ${!x.clonavel && !x.atual ? '<option value="" selected disabled>Escolha uma voz</option>' : ''}
       ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)} (recomendado)</option>` : ''}
@@ -878,6 +883,10 @@
      const accepted = button?.closest('details')?.querySelector('[data-accept-original]')?.checked === true;
      if (!accepted) throw Error('Confirme que aceita manter o áudio original.');
      body = {trecho: item.revisao.itens[0].id, aceita_audio_original: true, lote: item.revisao.lote};
+    }
+    if (kind === 'pular-voz-recusada') {
+     if (!button?.closest('details')?.querySelector('[data-accept-original]')?.checked) throw Error('Confirme que aceita manter o áudio original.');
+     body = {speaker: button.closest('[data-speaker]').dataset.speaker, aceita_audio_original: true};
     }
     if (kind === 'regenerar') body = {trecho: item.revisao?.itens?.[0]?.id};
     if (kind === 'arquivar') body = {valor: !item.arquivada};

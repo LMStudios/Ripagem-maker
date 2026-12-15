@@ -174,6 +174,12 @@ class AutomaticFlowTests(unittest.TestCase):
         self.assertEqual(saved['clonar'], [])
 
     def test_clone_that_needs_verification_goes_back_to_the_voice_choice(self):
+        self.check_refused_voice('Esta voz exige verificação no ElevenLabs.', 'verificação')
+
+    def test_blocked_voice_goes_back_to_the_voice_choice(self):
+        self.check_refused_voice('O ElevenLabs bloqueou esta voz. (HTTP 403 · detected_blocked_voice)', 'bloqueou')
+
+    def check_refused_voice(self, error, expected_warning):
         sample = self.out / 'trocas/amostras/b.mp3'
         sample.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(self.tts, sample)
@@ -186,7 +192,7 @@ class AutomaticFlowTests(unittest.TestCase):
 
         def generate(job, out, options, key):
             rows = V.selected_rows(T.load(out), options, out)
-            return {'resultados': [{'id': r['id'], 'speaker': r['speaker'], 'erro': 'Esta voz exige verificação no ElevenLabs.'}
+            return {'resultados': [{'id': r['id'], 'speaker': r['speaker'], 'erro': error}
                                    for r in rows if r['speaker'] == 'B'], 'vozes_criadas': {'B': 'clone_preso'}}
 
         job = self.job()
@@ -201,7 +207,17 @@ class AutomaticFlowTests(unittest.TestCase):
         review = E.review_for(self.out, result['pendencia'])
         speaker = next(x for x in review['speakers'] if x['speaker'] == 'B')
         self.assertFalse(speaker['clonavel'], 'não sugere clonar de novo')
-        self.assertIn('verificação', speaker['aviso'])
+        self.assertIn(expected_warning, speaker['aviso'])
+        self.assertEqual(speaker['atual'], '')
+
+        with self.assertRaisesRegex(ValueError, 'Confirme'):
+            E.apply_review(self.out, 'pular-voz-recusada', {'speaker': 'B'})
+        with patch.object(A, 'submit') as resume:
+            E.apply_review(self.out, 'pular-voz-recusada', {'speaker': 'B', 'aceita_audio_original': True})
+        resume.assert_called_once_with(self.out)
+        rows = T.load(self.out)['itens']
+        self.assertTrue(any(r.get('falha_voz_aceita') for r in rows if r['speaker'] == 'B'))
+        self.assertFalse(any(r.get('falha_voz_aceita') for r in rows if r['speaker'] != 'B'))
 
     def test_interrupt_and_deduplicate(self):
         job = self.job()

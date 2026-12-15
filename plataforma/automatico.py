@@ -340,7 +340,8 @@ def run(job, out):
             if retry in state['falhas_voz']:
                 options['row_ids'] = [retry]
             rows = V.selected_rows(T.load(out), options, out)
-            mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items() if voice.strip()}
+            mapping = {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items()
+                       if voice.strip() and speaker not in (config.get('clone_recusado') or [])} | config['vozes']
             # Speakers marcados para clonar usam a amostra do próprio speaker: sem ID para copiar.
             samples = T.load(out).get('samples') or {}
             clone = {sp for sp in (config.get('clonar') or [])
@@ -362,20 +363,19 @@ def run(job, out):
             T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
             created = result.get('vozes_criadas') or {}
-            # Clone que o serviço só libera depois de verificado: não serve para gerar agora.
-            unverified = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and 'exige verificação' in r.get('erro', '')})
-            created = {sp: v for sp, v in created.items() if sp not in unverified}
-            if unverified:
-                config['vozes'] = {sp: v for sp, v in (config.get('vozes') or {}).items() if sp not in unverified}
-                config['clonar'] = sorted(set(config.get('clonar') or []) - set(unverified))
-                # Clonar de novo daria outra voz presa na verificação: a tela não sugere a clonagem.
-                config['clone_recusado'] = sorted(set(config.get('clone_recusado') or []) | set(unverified))
+            failures_by_speaker = [(r['speaker'], r.get('erro', '')) for r in result['resultados'] if r.get('speaker')]
+            unverified = {sp for sp, error in failures_by_speaker if 'exige verificação' in error}
+            blocked = {sp for sp, error in failures_by_speaker if 'detected_blocked_voice' in error}
+            refused = unverified | blocked
+            created = {sp: v for sp, v in created.items() if sp not in refused}
+            if refused:
                 with T.LOCK:
                     saved = load(out)
+                    for target in [config] + ([saved['config']] if saved else []):
+                        target['vozes'] = {sp: v for sp, v in target['vozes'].items() if sp not in refused}
+                        target['clonar'] = sorted(set(target.get('clonar') or []) - refused)
+                        target['clone_recusado'] = sorted(set(target.get('clone_recusado') or []) | refused)
                     if saved:
-                        saved['config']['vozes'] = {sp: v for sp, v in (saved['config'].get('vozes') or {}).items() if sp not in unverified}
-                        saved['config']['clonar'] = config['clonar']
-                        saved['config']['clone_recusado'] = config['clone_recusado']
                         T.write(path(out), saved)
             if created:
                 # A voz clonada fica salva no projeto: uma nova tentativa usa a mesma voz, sem clonar de novo.
@@ -390,10 +390,15 @@ def run(job, out):
             # Voz inexistente na conta: repetir não adianta. Volta para a escolha da voz do speaker.
             wrong = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and
                             ('não existe na conta' in r.get('erro', '') or 'não encontrou a voz' in r.get('erro', ''))})
-            if unverified:
-                raise ValueError('Defina a voz para speaker ' + ', '.join(unverified) +
-                                 ' em Gerar falas por speaker. O ElevenLabs pede a verificação da voz clonada deste speaker '
-                                 'antes de usá-la. Escolha outra voz da sua conta, ou verifique a voz no site e escolha-a na lista.')
+            if refused:
+                reasons = []
+                if blocked:
+                    reasons.append('O ElevenLabs bloqueou a voz de: ' + ', '.join(sorted(blocked)) + '. Escolha outra voz autorizada.')
+                if unverified - blocked:
+                    reasons.append('As vozes de ' + ', '.join(sorted(unverified - blocked)) +
+                                   ' exigem verificação no ElevenLabs. Verifique-as no site ou escolha outras vozes.')
+                raise ValueError('Defina a voz para speaker ' + ', '.join(sorted(refused)) +
+                                 ' em Gerar falas por speaker. ' + ' '.join(reasons))
             if wrong:
                 raise ValueError('Defina a voz para speaker ' + ', '.join(wrong) +
                                  ' em Gerar falas por speaker. O serviço de voz não encontrou o Voice ID salvo. '

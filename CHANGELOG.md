@@ -1,5 +1,9 @@
 # Notas de versão
 
+## 3.30.11
+- Se o ElevenLabs bloquear uma voz, o app continua com os outros speakers. Na tela da VSL, escolha outra voz da conta ou confirme que quer manter o áudio original. O XML marca essas falas para revisão.
+- O resultado da geração informa quantas falas ficaram pendentes.
+
 ## 3.30.10
 - A preparação dos takes usa a primeira troca de produto aprovada ou uma grafia semelhante quando o nome exato não aparece na transcrição. Alterações só de preço não contam como primeira menção.
 - Falhas na conta do serviço de voz direcionam para Ajustes, sem pedir uma gravação para cada trecho afetado.

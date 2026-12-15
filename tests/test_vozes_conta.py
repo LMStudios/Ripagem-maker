@@ -59,3 +59,12 @@ class VerificationRefusalTests(unittest.TestCase):
         self.assertEqual(caught.exception.scope, 'voz', 'não bloqueia o lote inteiro nem manda para a chave')
         self.assertIn('exige verificação', str(caught.exception))
         self.assertNotIn('chave', str(caught.exception))
+
+
+    def test_blocked_voice_stops_only_that_speaker(self):
+        r = response({'detail': {'status': 'detected_blocked_voice'}}, 403)
+        with self.assertRaises(V.Refused) as caught:
+            V.response_ok(r, 'k')
+        self.assertEqual(caught.exception.scope, 'voz')
+        self.assertEqual(caught.exception.code, 'detected_blocked_voice')
+        self.assertIn('Escolha outra voz autorizada', str(caught.exception))

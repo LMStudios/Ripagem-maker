@@ -1639,13 +1639,21 @@ def review_for(out, message, *, plan=None):
             provider = XP.preferences(out).get('provider') or 'elevenlabs'
         except Exception:
             provider = 'elevenlabs'
+        config = state.get('config') or {}
+        refused = set(config.get('clone_recusado') or [])
+        guidance = message.split(' em Gerar falas por speaker. ', 1)[-1]
+        pending_counts = {sp: 0 for sp in refused.intersection(speakers)}
+        for row in plan['itens']:
+            sp = row['speaker']
+            if sp in pending_counts and row.get('aprovado') and not AUTO.ready_audio(out, plan, row):
+                pending_counts[sp] += 1
         return {'tipo': 'vozes', 'provider': provider, 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.',
                 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp),
                               'clonavel': bool((samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file())
-                                          and sp not in ((state.get('config') or {}).get('clone_recusado') or []),
-                              'atual': _valid_voice((state.get('config') or {}).get('vozes', {}).get(sp)) or _valid_voice(saved.get(sp)),
-                              'aviso': 'A voz clonada deste speaker precisa de verificação no ElevenLabs. Escolha outra voz, ou verifique-a no site e escolha-a na lista.'
-                                       if sp in ((state.get('config') or {}).get('clone_recusado') or []) else ''}
+                                          and sp not in refused,
+                              'atual': _valid_voice(config.get('vozes', {}).get(sp)) or ('' if sp in refused else _valid_voice(saved.get(sp))),
+                              'aviso': guidance if sp in refused else ''}
+                             | ({'pendentes': pending_counts[sp]} if pending_counts.get(sp) else {})
                              for sp in speakers]}
     if message.startswith('Não consegui confirmar todos os preços no áudio'):
         rows = [r for r in plan['itens'] if isinstance(r.get('audio'), dict) and r['audio'].get('fit') and 'preco_ouvido' in r['audio']]
@@ -1693,6 +1701,27 @@ def apply_review(out, action, body):
             T.write(T.plan_path(out), plan)
             for rid in ids:
                 state['falhas_voz'].pop(rid, None)
+            state.pop('repetir_fala', None)
+            T.write(AUTO.path(out), state)
+    elif action == 'pular-voz-recusada':
+        with T.LOCK:
+            state = AUTO.load(out)
+            review = review_for(out, (state or {}).get('mensagem', '')) if state else None
+            speaker = body.get('speaker')
+            if (body.get('aceita_audio_original') is not True or AUTO.active(out)
+                    or not review or review['tipo'] != 'vozes'
+                    or not any(sp['speaker'] == speaker and sp.get('pendentes') for sp in review['speakers'])):
+                raise ValueError('Confirme a voz recusada antes de manter o áudio original.')
+            plan = T.load(out)
+            failures = state.get('falhas_voz') or {}
+            for row in plan['itens']:
+                if row['speaker'] == speaker and row.get('aprovado') and not AUTO.ready_audio(out, plan, row):
+                    row.update(aprovado=False, falha_voz_aceita=state['mensagem'])
+                    failures.pop(row['id'], None)
+            plan['revisao'] = None
+            plan.pop('previa', None)
+            T.write(T.plan_path(out), plan)
+            state['falhas_voz'] = failures
             state.pop('repetir_fala', None)
             T.write(AUTO.path(out), state)
     elif action in ('sobreposicao', 'alerta-roteiro'):
@@ -1891,7 +1920,7 @@ def _assign_speakers(out, chosen, new=None):
 
 
 SEARCH_PRODUCT = None
-REVIEWS = {'pular-fala', 'pular-falhas', 'sobreposicao', 'alerta-roteiro', 'identificar', 'kits', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'}
+REVIEWS = {'pular-voz-recusada', 'pular-fala', 'pular-falhas', 'sobreposicao', 'alerta-roteiro', 'identificar', 'kits', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'}
 
 
 def _public(state):
