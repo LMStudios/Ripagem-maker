@@ -1,29 +1,68 @@
 # Publica a atualização online a partir da main, com a versão do arquivo VERSION.
-# Rodar em Actions → "Publicar atualização" → Run workflow (só aceita a branch main).
+# Sai sozinha quando um merge na main muda o arquivo VERSION. Também dá para rodar à mão em
+# Actions → "Publicar atualização" → Run workflow (só aceita a branch main).
 #
-# 1. Roda os testes nos três sistemas (o mesmo workflow dos PRs).
-# 2. Gera o ZIP e o latest.json com distribuicao/gerar_atualizacao.py.
-# 3. Cria a release v<versão> no GitHub com os arquivos e a lista de módulos do motor.
-#    Se a versão já tem release, para: aumente VERSION e o CHANGELOG antes.
-# 4. Envia ao bucket ripagem-updates do Supabase só se os segredos SUPABASE_URL e
+# 1. Confere a versão: se ela já tem release, o disparo automático para sem erro (nada a
+#    publicar); o disparo à mão para com erro. Falta da seção no CHANGELOG para os dois.
+# 2. Roda os testes nos três sistemas (o mesmo workflow dos PRs).
+# 3. Gera o ZIP e o latest.json com distribuicao/gerar_atualizacao.py.
+# 4. Cria a release v<versão> no GitHub com os arquivos e a lista de módulos do motor.
+# 5. Envia ao bucket ripagem-updates do Supabase só se os segredos SUPABASE_URL e
 #    SUPABASE_SERVICE_ROLE_KEY estiverem cadastrados no repositório. Sem eles, baixe os
 #    arquivos da release e envie pelo painel, como em distribuicao/COMO-GERAR-VERSOES.md.
 name: Publicar atualização
 
 on:
+  push:
+    branches: [main]
+    paths: [VERSION]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# Dois merges seguidos não publicam ao mesmo tempo; o segundo espera o primeiro terminar.
+concurrency:
+  group: publicar-atualizacao
+  cancel-in-progress: false
+
 jobs:
-  testes:
+  versao:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
+      publicar: ${{ steps.versao.outputs.publicar }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versão nova
+        id: versao
+        run: |
+          versao=$(tr -d '[:space:]' < VERSION)
+          echo "versao=$versao" >> "$GITHUB_OUTPUT"
+          if gh release view "v$versao" >/dev/null 2>&1; then
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "::notice::A versão $versao já foi publicada; nada a fazer."
+              echo "publicar=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::A versão $versao já foi publicada. Aumente VERSION e o CHANGELOG antes de publicar."
+            exit 1
+          fi
+          grep -q "^## $versao$" CHANGELOG.md || { echo "::error::O CHANGELOG não tem a seção ## $versao."; exit 1; }
+          echo "publicar=true" >> "$GITHUB_OUTPUT"
+
+  testes:
+    needs: versao
+    if: needs.versao.outputs.publicar == 'true'
     uses: ./.github/workflows/testes.yml
 
   publicar:
-    needs: testes
-    if: github.ref == 'refs/heads/main'
+    needs: [versao, testes]
+    if: needs.versao.outputs.publicar == 'true'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -33,17 +72,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-
-      - name: Versão nova
-        id: versao
-        run: |
-          versao=$(tr -d '[:space:]' < VERSION)
-          echo "versao=$versao" >> "$GITHUB_OUTPUT"
-          if gh release view "v$versao" >/dev/null 2>&1; then
-            echo "::error::A versão $versao já foi publicada. Aumente VERSION e o CHANGELOG antes de publicar."
-            exit 1
-          fi
-          grep -q "^## $versao$" CHANGELOG.md || { echo "::error::O CHANGELOG não tem a seção ## $versao."; exit 1; }
 
       - name: Módulos novos para o motor
         run: |
@@ -65,7 +93,7 @@ jobs:
 
       - name: Release no GitHub
         run: |
-          versao='${{ steps.versao.outputs.versao }}'
+          versao='${{ needs.versao.outputs.versao }}'
           awk -v v="## $versao" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notas.md
           testar=$(awk -v v="## $versao" '$0==v{f=1;next} /^## /{f=0} f' qa/para-testar.md)
           if [ -n "$testar" ]; then printf '\n### Para testar nas máquinas da equipe\n%s\n' "$testar" >> notas.md; fi
@@ -90,4 +118,4 @@ jobs:
           # O ZIP antes do catálogo: ninguém vê a versão nova antes de o arquivo existir.
           enviar "$zip" "$(basename "$zip")" application/zip
           enviar latest.json latest.json application/json
-          echo "::notice::Atualização ${{ steps.versao.outputs.versao }} publicada para a equipe."
+          echo "::notice::Atualização ${{ needs.versao.outputs.versao }} publicada para a equipe."
