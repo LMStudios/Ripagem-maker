@@ -20,6 +20,11 @@ class AutomaticFlowTests(unittest.TestCase):
 
     def setUp(self):
         base.FlowTests.setUp(self)
+        # Os tons sintéticos não têm fala: a conferência das falas geradas "ouve" o texto aprovado.
+        from plataforma import conferencia_falas as CFA
+        heard = patch.object(CFA, '_heard', return_value='Try Newbrand works.')
+        heard.start()
+        self.addCleanup(heard.stop)
         self.library = self.out / 'takes'
         self.library.mkdir()
         shutil.copy2(self.source, self.library / 'PRODUTO.mp4')
@@ -117,6 +122,41 @@ class AutomaticFlowTests(unittest.TestCase):
             A.run(job, self.out)
         generate.assert_called()
         self.assertNotIn('x', A.load(self.out).get('falhas_voz') or {})
+
+    def test_passing_failure_is_retried_by_the_app_not_by_a_button(self):
+        def down(job, out, options, key):
+            raise ConnectionError('Connection reset by peer')
+        scheduled = []
+        with patch.object(V, 'validate', return_value='TEST_ONLY'), patch.object(V, 'generate', side_effect=down), \
+             patch.object(A, 'later', side_effect=lambda delay, fn: scheduled.append(delay)):
+            for _ in A.RETRY_DELAYS_S:
+                A.run(self.job(), self.out)
+                saved = A.load(self.out)
+                self.assertTrue(saved['falha_passageira'])
+                self.assertIn('tenta de novo sozinho', saved['mensagem'])
+            # Depois da última tentativa, a VSL para e mostra o erro ao editor.
+            A.run(self.job(), self.out)
+        self.assertEqual(len(scheduled), len(A.RETRY_DELAYS_S))
+        saved = A.load(self.out)
+        self.assertFalse(saved['falha_passageira'])
+        self.assertIsNone(saved['nova_tentativa_em'])
+
+    def test_retry_fires_only_when_due_and_not_after_manual_pause(self):
+        state = A.load(self.out)
+        T.write(A.path(self.out), dict(state, estado='pausado', falha_passageira=True, nova_tentativa_em=1000))
+        with patch.object(A, 'submit') as submit:
+            self.assertFalse(A.retry_due(self.out, now=999))
+            self.assertTrue(A.retry_due(self.out, now=1001))
+            T.write(A.path(self.out), dict(A.load(self.out), pausa_manual=True))
+            self.assertFalse(A.retry_due(self.out, now=1001))
+        submit.assert_called_once()
+
+    def test_transient_classification(self):
+        self.assertTrue(A.transient(TimeoutError('read timed out')))
+        self.assertTrue(A.transient(V.Transient('Serviço de voz instável (HTTP 503).')))
+        self.assertTrue(A.transient(RuntimeError('Serviço de voz instável (HTTP 502).')))
+        self.assertFalse(A.transient(ValueError('A chave do serviço de voz é inválida. (HTTP 401)')))
+        self.assertFalse(A.transient(ValueError('Há menções com grafia aproximada.')))
 
     def test_ambiguous_usage_pauses_before_voices_and_keeps_manual_edit(self):
         plan = T.load(self.out)
@@ -247,6 +287,40 @@ class AutomaticFlowTests(unittest.TestCase):
             T.write(A.path(self.out), state)
             A.resume_on_edit(self.out, 'preferencias-voz-salvar')
             self.assertEqual(submit.call_count, 1)
+
+    @patch.object(A, 'CAPTIONS', True)
+    def test_generated_line_that_does_not_match_is_generated_again_once(self):
+        from plataforma import conferencia_falas as CFA
+        job = self.job()
+        heard = iter(['Blah works.', 'Try blah.', 'Newbrand works.'] + ['Try Newbrand.'] * 5)
+        with (
+            patch.object(M, 'JOBS', {job.id: job}), patch.object(V, 'validate', return_value='TEST_ONLY'),
+            patch.object(V, 'generate', side_effect=self.voice) as generate,
+            patch.object(CFA, '_heard', side_effect=lambda *a: next(heard)),
+            patch.object(L, 'clip_words', side_effect=lambda job, out, tmap: self.heard(job, out)),
+        ):
+            result = A.run(job, self.out)
+        self.assertTrue(result.get('completa'), result)
+        self.assertEqual(generate.call_count, 2)
+        again = generate.call_args_list[1].args[2]
+        self.assertTrue(again['regenerar'])
+        self.assertEqual(len(again['row_ids']), 2)
+
+    def test_line_still_wrong_after_retry_goes_to_the_listen_queue(self):
+        from plataforma import conferencia_falas as CFA, esteira as E
+        job = self.job()
+        with (
+            patch.object(M, 'JOBS', {job.id: job}), patch.object(V, 'validate', return_value='TEST_ONLY'),
+            patch.object(V, 'generate', side_effect=self.voice) as generate,
+            patch.object(CFA, '_heard', return_value='Blah blah.'),
+        ):
+            paused = A.run(job, self.out)
+        self.assertEqual(paused['fase'], 'vozes')
+        self.assertTrue(paused['pendencia'].startswith('Um áudio tem alertas'))
+        self.assertEqual(generate.call_count, 2)
+        review = E.review_for(self.out, paused['pendencia'])
+        self.assertEqual(review['tipo'], 'audios')
+        self.assertIn('Newbrand', review['itens'][0]['alertas'][0])
 
     def test_offer_audio_pauses_when_one_price_is_wrong(self):
         from types import SimpleNamespace

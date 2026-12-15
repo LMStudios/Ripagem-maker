@@ -468,7 +468,12 @@ def handle(h, method, legacy_jobs):
                       'em_uso': P.summary(out)['em_uso']}
         elif method == 'POST' and path == '/api/projetos/abrir-pasta':
             from .sistema import abrir
-            out = P.find(_body(h).get('pasta', ''))
+            body = _body(h)
+            out = P.find(body.get('pasta', ''))
+            if body.get('subpasta') == 'exportacoes':
+                from . import exportacoes as EXP
+                out = EXP.folder(out)
+                out.mkdir(exist_ok=True)
             abrir(out)
             result = {'ok': True, 'caminho': str(out.resolve())}
         elif method == 'POST' and path == '/api/projetos/verificar-destino':

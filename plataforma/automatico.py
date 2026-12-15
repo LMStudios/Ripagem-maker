@@ -1,5 +1,7 @@
 """Fluxo opt-in por projeto. Reusa o motor manual e deixa pendências recuperáveis."""
 import json
+import socket
+import threading
 import time
 import re
 from pathlib import Path
@@ -181,6 +183,63 @@ def account_error(text):
     return any(k in str(text or '') for k in ACCOUNT_ERRORS)
 
 
+# Falhas passageiras (internet caiu, serviço instável, limite momentâneo): o app tenta de novo sozinho,
+# com espera crescente, antes de mostrar qualquer coisa ao editor. Só depois da última tentativa a VSL para.
+RETRY_DELAYS_S = (30, 120, 300)
+_TRANSIENT_TEXT = re.compile(
+    r'HTTP (429|5\d\d)|instável|ocupado ou instável|limite de uso .* no momento|tempo esgotado|timed? ?out|'
+    r'conex[aã]o (caiu|recusada|perdida|interrompida)|sem conex[aã]o|sem internet|temporariamente indispon|'
+    r'connection (reset|aborted|refused|error)|name resolution|max retries exceeded', re.I)
+
+
+def transient(error):
+    """Verdadeiro para falhas que podem dar certo sozinhas daqui a pouco. Nunca para recusas da conta."""
+    text = str(error or '')
+    if account_error(text):
+        return False
+    if isinstance(error, BaseException):
+        from . import vozes as V
+        if isinstance(error, (V.Transient, ConnectionError, TimeoutError, socket.timeout)):
+            return True
+        try:
+            import requests
+            if isinstance(error, (requests.ConnectionError, requests.Timeout)):
+                return True
+        except ImportError:
+            pass
+        import urllib.error
+        if isinstance(error, urllib.error.URLError) and not isinstance(error, urllib.error.HTTPError):
+            return True
+        if isinstance(error, urllib.error.HTTPError) and (error.code == 429 or error.code >= 500):
+            return True
+    return bool(_TRANSIENT_TEXT.search(text))
+
+
+def _wait_text(seconds):
+    return f'{round(seconds)} s' if seconds < 60 else f'{round(seconds / 60)} min'
+
+
+def later(delay, fn):
+    timer = threading.Timer(delay, fn)
+    timer.daemon = True
+    timer.start()
+
+
+def retry_due(out, now=None):
+    """Dispara a nova tentativa marcada, se já passou da hora (também depois de reabrir o app)."""
+    out = Path(out)
+    state = load(out)
+    due = state.get('nova_tentativa_em')
+    if (not due or state.get('estado') != 'pausado' or state.get('pausa_manual')
+            or (now or time.time()) < due or jobs_for(out)):
+        return False
+    try:
+        submit(out)
+    except ValueError:
+        return False
+    return True
+
+
 def pending_voice_failures(out, plan, failures):
     """Só mantém falhas de falas selecionadas que ainda precisam de áudio."""
     return {row['id']: failures[row['id']] for row in plan['itens']
@@ -264,6 +323,7 @@ def run(job, out):
     from . import credenciais as C, deteccao_visual as DV, editorial as E, experiencia as X
     from . import finalizacao as F, legendas as L, legendas_video as LV, otimizacao as OT, valores as VAL
     from . import visuais as VIS, vozes as V, workflow as W
+    from . import conferencia_falas as CFA
 
     out = Path(out)
     state = load(out)
@@ -277,7 +337,7 @@ def run(job, out):
     def phase(name, message):
         if job.cancel:
             raise M.Cancelled()
-        checkpoint(name, message, pausa_manual=False)
+        checkpoint(name, message, pausa_manual=False, nova_tentativa_em=None, falha_passageira=False)
 
     try:
         phase('textos', 'Preparando as falas a partir da transcrição')
@@ -423,8 +483,17 @@ def run(job, out):
                 error = next((r['erro'] for r in result['resultados'] if 'erro' in r), None)
                 if error:
                     raise ValueError(error)
+            # Fala gerada com número, moeda ou nome diferente do texto: gera de novo uma vez, sem perguntar.
+            problems = CFA.check(job, out)
+            again = [rid for rid in problems if rid not in state.get('falas_regeradas_conferencia', [])]
+            if again:
+                state['falas_regeradas_conferencia'] = state.get('falas_regeradas_conferencia', []) + again
+                checkpoint('vozes', 'Gerando de novo falas que não bateram com o texto aprovado')
+                V.generate(job, out, options | {'row_ids': again, 'regenerar': True, 'somente_pendentes': False}, key)
         if job.cancel:
             raise M.Cancelled()
+        # Só o que continuar divergente depois da nova tentativa chega ao editor, como "Ouça esta fala".
+        CFA.flag(out, CFA.check(job, out))
         with T.LOCK:
             plan = T.load(out)
             for row in T.approved(plan):
@@ -529,7 +598,12 @@ def run(job, out):
 
         phase('entrega', 'Exportando XML, relatório e legenda')
         result = F.deliver(job, out, sem_previa=True, automatic_job=job)
-        checkpoint('entrega', 'Entrega automática pronta.', 'concluido', entrega=result)
+        checkpoint('entrega', 'Entrega automática pronta.', 'concluido', entrega=result, novas_tentativas={})
+        from . import ciclo_revisao as CR
+        try:
+            CR.touch(out)
+        except OSError:
+            pass
         return result
     except M.Cancelled:
         checkpoint(state['fase'], 'Execução interrompida. Os materiais salvos podem ser reutilizados.', 'pausado', pausa_manual=True)
@@ -540,5 +614,20 @@ def run(job, out):
             raise M.Cancelled() from None
         from .diagnostico import redact
         message = redact(M.friendly_error(error, job))
-        checkpoint(state['fase'], message, 'pausado')
+        tries = dict(state.get('novas_tentativas') or {})
+        done = tries.get(state['fase'], 0)
+        if transient(error) and done < len(RETRY_DELAYS_S):
+            delay = RETRY_DELAYS_S[done]
+            due = time.time() + delay
+            tries[state['fase']] = done + 1
+            checkpoint(state['fase'], f'{message} O app tenta de novo sozinho em {_wait_text(delay)}.', 'pausado',
+                       novas_tentativas=tries, nova_tentativa_em=due, falha_passageira=True)
+            later(delay + 1, lambda: retry_due(out))
+            return {'pendencia': message, 'fase': state['fase'], 'nova_tentativa_em': due}
+        checkpoint(state['fase'], message, 'pausado', nova_tentativa_em=None, falha_passageira=False)
+        from . import ciclo_revisao as CR
+        try:
+            CR.record_stop(out, state['fase'], message)
+        except OSError:
+            pass
         return {'pendencia': message, 'fase': state['fase']}

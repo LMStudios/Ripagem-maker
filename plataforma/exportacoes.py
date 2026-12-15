@@ -75,7 +75,9 @@ def _correct_srt(out, path):
     if not plan.get('produto_novo'):
         raise ValueError('Informe o produto novo do projeto antes de corrigir o SRT.')
     text = path.read_bytes().decode('utf-8-sig', errors='replace')
-    return SRT.correct_project(out, text, plan['produto'], plan['produto_novo'], plan.get('produto_aliases', ''), path.name)
+    from . import conferencia_mencoes as CM
+    aliases = ', '.join(CM.known_spellings(out, plan)) or plan.get('produto_aliases', '')
+    return SRT.correct_project(out, text, plan['produto'], plan['produto_novo'], aliases, path.name)
 
 
 def _process(out, path, entry, submit_video, correct_srt):
@@ -167,3 +169,39 @@ def view(out, data=None):
     rows = [{'nome': name, **{k: v for k, v in entry.items() if k != 'identidade'}}
             for name, entry in sorted(data['arquivos'].items(), key=lambda item: -item[1].get('visto', 0))]
     return {'pasta': str(folder(out)), 'pasta_relativa': FOLDER, 'automatico': data['automatico'], 'arquivos': rows}
+
+
+_WATCHED = {}
+WATCH_EVERY_S = 5
+
+
+def watch(out, *, now=time.time, **kwargs):
+    """Situação da conferência do vídeo final para o cartão da VSL, sem o editor abrir nada.
+
+    A pasta é lida no máximo a cada poucos segundos por projeto. Um vídeo novo na pasta já começa a ser conferido.
+    """
+    out = Path(out)
+    key = str(out.resolve())
+    try:
+        if now() - _WATCHED.get(key, 0) >= WATCH_EVERY_S:
+            _WATCHED[key] = now()
+            data = scan(out, now=now, **kwargs)
+        else:
+            data = view(out)
+    except OSError:
+        return {'estado': 'indisponivel'}
+    videos = [r for r in data['arquivos'] if r.get('tipo') == 'video']
+    if not videos:
+        return {'estado': 'aguardando', 'pasta': FOLDER}
+    latest = videos[0]
+    base = {'arquivo': latest['nome'], 'pasta': FOLDER}
+    if latest['estado'] in ('gravando', 'pronto'):
+        return base | {'estado': 'recebendo'}
+    if latest['estado'] == 'conferindo':
+        return base | {'estado': 'conferindo'}
+    if latest['estado'] == 'erro':
+        return base | {'estado': 'erro', 'erro': latest.get('erro', '')}
+    result = latest.get('resultado') or {}
+    if result.get('aprovado'):
+        return base | {'estado': 'aprovado', 'relatorio': result.get('relatorio', '')}
+    return base | {'estado': 'pontos', 'pontos': result.get('pontos', 0), 'relatorio': result.get('relatorio', '')}

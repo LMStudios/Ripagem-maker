@@ -246,3 +246,66 @@ def standalone_job(job, files, options, folder):
     job.step = 'Tratamento concluído'
     from . import armazenamento as S
     return {'pasta': str(folder), 'relativo': S.tool_relative(folder), 'arquivos': done}
+
+
+# ── Volume da fala nova igual ao do trecho original ─────────────────────────────────────────
+# Revisão: "os áudios dos cortes baixam muito". A voz gerada vem com o volume do serviço;
+# o trecho original tem o volume da VSL. O ganho é aplicado ao encaixar, sem nenhuma tela.
+MAX_GAIN_DB = 12.0   # aumentar mais que isso só sobe o ruído do serviço de voz
+MIN_GAIN_DB = -24.0  # baixar é seguro
+
+
+def _segment(path, start=None, duration=None):
+    import numpy as np
+    cmd = [M.FFMPEG, '-v', 'error']
+    if start is not None:
+        cmd += ['-ss', f'{max(0.0, start):.3f}']
+    cmd += ['-i', str(path)]
+    if duration is not None:
+        cmd += ['-t', f'{max(0.05, duration):.3f}']
+    cmd += ['-vn', '-ac', '1', '-ar', str(RATE), '-f', 'f32le', '-']
+    raw = subprocess.run(cmd, capture_output=True, check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    return np.frombuffer(raw, dtype=np.float32)
+
+
+def speech_level(path, start=None, duration=None):
+    """Nível médio da fala em dBFS: só os quadros de 50 ms com voz (até 20 dB abaixo dos mais fortes)."""
+    import numpy as np
+    x = _segment(path, start, duration)
+    size = RATE // 20
+    n = len(x) // size
+    if n < 4:
+        return None
+    frames = x[:n * size].reshape(n, size).astype(np.float64)
+    db = 10 * np.log10(np.mean(frames ** 2, axis=1) + 1e-12)
+    top = float(np.percentile(db, 95))
+    if top < -60:
+        return None  # trecho em silêncio: não há referência
+    active = db[db > top - 20]
+    return float(10 * np.log10(np.mean(10 ** (active / 10))))
+
+
+def level_gain(reference, candidate):
+    """Ganho em dB para a fala nova soar como a referência (de -24 a +12 dB; diferenças < 1 dB ficam como estão)."""
+    if reference is None or candidate is None:
+        return 0.0
+    gain = max(MIN_GAIN_DB, min(MAX_GAIN_DB, reference - candidate))
+    return round(gain, 1) if abs(gain) >= 1 else 0.0
+
+
+def original_gain(out, row, raw):
+    """Ganho que iguala o áudio novo ao trecho original da fala. Qualquer falha de leitura deixa o áudio como veio."""
+    from . import trocas as T
+    try:
+        start = row['inicio_ms'] / 1000
+        duration = max(.2, (row['fim_ms'] - row['inicio_ms']) / 1000)
+        return level_gain(speech_level(T.source(out), start, duration), speech_level(raw))
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        return 0.0
+
+
+def gain_filter(gain):
+    """Filtro FFmpeg do ganho, com limitador para o ganho positivo nunca estourar."""
+    if not gain:
+        return ''
+    return f'volume={gain:.1f}dB,' + ('alimiter=limit=0.95:level=false,' if gain > 0 else '')

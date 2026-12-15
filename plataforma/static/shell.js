@@ -1,5 +1,5 @@
-/* Ripagem Maker 4 — casca de navegação: barra lateral recolhível com as três seções principais.
-   A navegação tem um único modo (VSL / Demandas, Ajustes, Ferramentas avulsas): sem paleta de comandos
+/* Ripagem Maker 4 — casca de navegação: barra lateral recolhível com as seções principais.
+   A navegação tem um único modo (VSL / Demandas, Ajustes; Ferramentas avulsas só quando usadas): sem paleta de comandos
    nem menus paralelos. Só navegação: não chama rotas de geração, takes ou XML. */
 (() => {
  const doc = document, root = doc.documentElement;
@@ -20,4 +20,16 @@
  const nav = side.querySelector('.nav');
  const label = () => nav && nav.querySelectorAll('a').forEach(a => { const t = a.textContent.trim(); if (t && a.title !== t) { a.title = t; a.setAttribute('aria-label', t); } });
  label();
+ // Ferramentas avulsas ficam fora da barra por padrão: aparecem quando a pessoa está nelas
+ // ou se escolheu mostrá-las em Ajustes → Avançado.
+ const toolsLink = nav && nav.querySelector('a[data-r="/ferramentas"]');
+ const MAIN = ['/', '/vsl', '/projetos', '/ajustes', '/regras', '/studio', '/equipe'];
+ const syncTools = () => {
+  if (!toolsLink) return;
+  const r = location.hash.replace(/^#/, '').split('?')[0] || '/';
+  toolsLink.style.display = MAIN.includes(r) && store.get('rm.ferramentas') !== '1' ? 'none' : '';
+ };
+ window.addEventListener('hashchange', syncTools);
+ window.addEventListener('rm-ferramentas', syncTools);
+ syncTools();
 })();

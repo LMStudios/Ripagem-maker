@@ -516,6 +516,11 @@ def saved(out, profile, studio, applied):
         decisions = review_decisions(out)
         if decisions:
             old['decisoes_revisao'] = decisions
+        # Paradas da esteira e retornos da revisão: só no relatório local (o banco não tem esta coluna).
+        from . import ciclo_revisao as CR
+        quality = CR.load(out)
+        if any(quality.values()):
+            old['qualidade'] = quality
         voice = voice_failures(out)
         if voice['total_falhas']:
             old['falhas_geracao_voz'] = voice

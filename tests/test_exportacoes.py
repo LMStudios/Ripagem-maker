@@ -78,3 +78,48 @@ class WatchedFolderTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class WatchTests(WatchedFolderTests):
+    """Cartão da VSL: a conferência do vídeo final acontece sem o editor abrir o estúdio."""
+
+    def watch(self):
+        self.clock.t += E.WATCH_EVERY_S
+        return E.watch(self.out, **self.kw)
+
+    def test_states_from_waiting_to_points(self):
+        self.assertEqual(self.watch()['estado'], 'aguardando')
+        folder = E.folder(self.out)
+        (folder / 'final.mp4').write_bytes(b'abc')
+        self.assertEqual(self.watch()['estado'], 'recebendo')
+        self.assertEqual(self.watch()['estado'], 'conferindo')
+        self.jobs['j0'].status = 'concluido'
+        self.jobs['j0'].result = {'aprovado': False, 'pontos': 2, 'relatorio': 'entregas/conferencia_final/x/relatorio.html'}
+        final = self.watch()
+        self.assertEqual((final['estado'], final['pontos'], final['arquivo']), ('pontos', 2, 'final.mp4'))
+        self.assertEqual(self.videos, ['final.mp4'])
+
+    def test_reads_the_folder_at_most_every_few_seconds(self):
+        E.watch(self.out, **self.kw)
+        (E.folder(self.out) / 'final.mp4').write_bytes(b'abc')
+        self.assertEqual(E.watch(self.out, **self.kw)['estado'], 'aguardando')  # mesma janela: não leu a pasta
+        self.assertEqual(self.watch()['estado'], 'recebendo')
+
+
+class CardTests(unittest.TestCase):
+    def test_card_messages(self):
+        from unittest.mock import patch
+        from plataforma import esteira as ES
+        cases = {
+            'aguardando': ('Entrega pronta.', None),
+            'conferindo': ('Conferindo o vídeo exportado', None),
+            'aprovado': ('Pronta para enviar à revisão', None),
+            'pontos': ('achou 3 pontos', 'revisao'),
+        }
+        for state, (text, status) in cases.items():
+            with self.subTest(state=state), patch.object(E, 'watch', return_value={'estado': state, 'pontos': 3, 'relatorio': 'r.html'}):
+                card = ES._final_check(Path('.'))
+                self.assertIn(text, card['mensagem'])
+                self.assertEqual(card.get('status'), status)
+                if state == 'pontos':
+                    self.assertEqual(card['acao'], {'tipo': 'relatorio-final', 'rotulo': 'Ver pontos', 'arquivo': 'r.html'})

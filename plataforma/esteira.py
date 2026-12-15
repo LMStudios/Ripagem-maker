@@ -46,7 +46,7 @@ DEFAULTS = {
     'idioma': 'auto',
     'vozes': {},                   # speaker -> ID da voz padrão
     'renderizar_video': False,
-    'mostrar_ferramentas': True,
+    'mostrar_ferramentas': False,    # a barra lateral só mostra as ferramentas avulsas quando usadas
 }
 AUTO_STARTS_PER_SYNC = 1           # demandas novas iniciadas sozinhas a cada leitura das fontes
 MAX_RUNNING_STARTS = 3             # não inicia outra se já houver estas em download ou transcrição
@@ -268,6 +268,7 @@ LABELS = [
     (r'nicho', 'nicho'),
     (r'numero da vsl|vsl n', 'numero_vsl'),
     (r'copy|copywriter', 'copy'),
+    (r'speakers?|(?:quantidade|numero|qtd) de (?:speakers?|locutores|vozes|pessoas)|locutores|pessoas que falam', 'speakers'),
     (r'produto', 'produto'),
 ]
 LABEL_RX = [(re.compile(r'^(?:' + rx + r')$'), field) for rx, field in LABELS]
@@ -305,6 +306,25 @@ def _forms():
     return FORM_PATTERNS
 
 
+def expected_speakers(demand):
+    """Quantas pessoas falam na VSL, quando a task diz ("Speakers: 9", "9 speakers", "nove locutores").
+
+    A transcrição separa melhor as vozes sabendo o número; sem ele, ela pode juntar várias pessoas numa só.
+    """
+    words = {'dois': 2, 'duas': 2, 'tres': 3, 'quatro': 4, 'cinco': 5, 'seis': 6, 'sete': 7, 'oito': 8, 'nove': 9, 'dez': 10,
+             'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}
+    def number(token):
+        token = _norm(token)
+        return int(token) if token.isdigit() else words.get(token)
+    field = _norm(demand.get('speakers'))
+    found = re.search(r'\b(\d{1,2}|' + '|'.join(words) + r')\b', field) if field else None
+    if not found:
+        free = ' '.join(_norm(demand.get(k)) for k in ('instrucoes', 'titulo', 'demanda'))
+        found = re.search(r'\b(\d{1,2}|' + '|'.join(words) + r')\s+(?:speakers?|locutores|vozes diferentes|pessoas falando)\b', free)
+    value = number(found[1]) if found else None
+    return value if value and 1 <= value <= 10 else None
+
+
 def form_change(text):
     """'cápsula para gotas' -> {'origem': 'capsule', 'destino': 'dropper'}; vazio quando não dá para afirmar."""
     parts = re.split(r'\s*(?:->|→|=>|\bpara\b|\bto\b|\bpor\b)\s*', str(text or ''), maxsplit=1, flags=re.I)
@@ -330,7 +350,7 @@ def parse_task(text):
             except ValueError:
                 raw = None
     fields = {k: '' for k in ('titulo', 'demanda', 'squad', 'produto_novo', 'produto_antigo', 'vsl_url',
-                              'video_local', 'prazo', 'oferta', 'modo_uso', 'uso_novo', 'instrucoes', 'nicho', 'numero_vsl', 'copy')}
+                              'video_local', 'prazo', 'oferta', 'modo_uso', 'uso_novo', 'instrucoes', 'nicho', 'numero_vsl', 'copy', 'speakers')}
     if raw is not None:
         if not isinstance(raw, dict):
             raise ValueError('A demanda em JSON precisa ser um objeto.')
@@ -557,12 +577,41 @@ def add_manual(body):
 def squad_inbox():
     from . import squad as S
     assigned = S.demands()['tasks']
+    _track_reviews(assigned)
     imported = set(load())
     return {'demandas': [{'id': row['id'], 'titulo': row.get('name'), 'tipo': row.get('tipo_nome'),
                           'prazo': row.get('deadline')}
                          for row in assigned if row.get('task_type') in ('ripagem', 'otimizacao', 'ml')
                          and row.get('status') in ('a_iniciar', 'em_edicao', 'em_ajustes')
                          and 'squad-' + row['id'] not in imported]}
+
+
+def quality():
+    """Indicadores do ciclo com a revisão nos projetos deste computador."""
+    from . import automatico as AUTO, ciclo_revisao as CR, projetos as PROJ
+
+    def delivered(out):
+        return AUTO.load(out).get('estado') == 'concluido' or bool((_plan(out).get('entrega') or {}).get('xml'))
+    return CR.summary(PROJ.all_projects(), delivered)
+
+
+def _track_reviews(tasks):
+    """Em segundo plano: guarda o status do Squad na demanda e registra cada pedido de alteração no projeto."""
+    from . import ciclo_revisao as CR
+    demands = load()
+    for task in tasks:
+        did = 'squad-' + str(task.get('id') or '')
+        demand = demands.get(did)
+        if not demand:
+            continue
+        try:
+            if demand.get('squad_status') != task.get('status'):
+                update(did, squad_status=task.get('status'))
+            out = project_dir(demand)
+            if out:
+                CR.record_return(out, task)
+        except (OSError, ValueError):
+            continue
 
 
 def start_squad(task_id, profile=None):
@@ -646,7 +695,7 @@ def ml_view(demand, info):
 
 def set_fields(did, values):
     allowed = {'produto_novo', 'produto_antigo', 'vsl_url', 'video_local', 'oferta', 'modo_uso', 'titulo', 'prazo', 'squad', 'demanda',
-               'troca_uso', 'forma_origem', 'forma_destino', 'uso_novo'}
+               'troca_uso', 'forma_origem', 'forma_destino', 'uso_novo', 'speakers'}
     if not isinstance(values, dict) or not values or any(k not in allowed for k in values):
         raise ValueError('Informe somente os dados da demanda.')
     clean = {k: re.sub(r'\s+', ' ', str(v or '')).strip()[:1000 if k == 'uso_novo' else 400] for k, v in values.items()}
@@ -1198,7 +1247,8 @@ def start_from_file(did, source, copy=True, profile=None, job=None, name=None):
                     dest.unlink(missing_ok=True)
                 from .ml_core import Cancelled
                 raise Cancelled()
-            jid = STARTER(dest, name or source.name, prefs['idioma'], prod)
+            speakers = expected_speakers(demand)
+            jid = STARTER(dest, name or source.name, prefs['idioma'], prod, **({'speakers': speakers} if speakers else {}))
             update(did, transcricao_job=jid, bloqueio=None, iniciada=_now(), duracao_minutos=round(minutes, 1),
                    video_origem=str(source) if copy else demand.get('vsl_url', ''))
     except (ValueError, RuntimeError, OSError):
@@ -1448,7 +1498,13 @@ def _view(did, demand=None, *, detailed=False):
     info['pasta_existe'] = bool(out)
     block = demand.get('bloqueio')
     if out:
-        return info | project_state(out, detailed=detailed)
+        state = info | project_state(out, detailed=detailed)
+        if demand.get('squad_status') == 'em_ajustes':
+            from . import ciclo_revisao as CR
+            back = CR.last_return(out)
+            if back:
+                state['retorno_revisao'] = {k: back[k] for k in ('nota', 'rotulos', 'alteracoes')}
+        return state
     job = _transcription(demand)
     from . import ml_core as M
     prep = M.JOBS.get(demand.get('preparo_job') or '')
@@ -1514,6 +1570,59 @@ def _view(did, demand=None, *, detailed=False):
                    'acao': {'tipo': 'abrir', 'rotulo': 'Começar'}}
 
 
+FINAL_EXPORT = 'Exporte o vídeo final do Premiere na pasta "Exportações do Premiere" do projeto: o app confere sozinho.'
+
+
+def _final_check(out):
+    """Depois da entrega: o vídeo exportado na pasta do projeto é conferido sozinho (áudio, imagem e legenda)."""
+    from . import exportacoes as EXP
+    final = EXP.watch(out)
+    state = final.get('estado')
+    folder = {'tipo': 'abrir-exportacoes', 'rotulo': 'Abrir pasta de exportação'}
+    if state == 'aguardando':
+        return {'mensagem': 'Entrega pronta. ' + FINAL_EXPORT, 'conferencia_final': final, 'secundaria': folder}
+    if state in ('recebendo', 'conferindo'):
+        return {'mensagem': 'Conferindo o vídeo exportado: áudio, imagem e legenda.', 'conferencia_final': final}
+    if state == 'aprovado':
+        return {'mensagem': 'Vídeo final conferido, nenhum ponto encontrado. Pronta para enviar à revisão.', 'conferencia_final': final}
+    if state == 'pontos':
+        count = final.get('pontos', 0)
+        return {'status': 'revisao', 'fase': 'entrega', 'retomavel': False, 'revisao': None, 'conferencia_final': final,
+                'mensagem': f'A conferência do vídeo final achou {count} ponto{"s" if count != 1 else ""}. '
+                            'Corrija no Premiere e exporte de novo na mesma pasta.',
+                'acao': {'tipo': 'relatorio-final', 'rotulo': 'Ver pontos', 'arquivo': final.get('relatorio', '')},
+                'secundaria': folder}
+    if state == 'erro':
+        return {'mensagem': 'Não consegui conferir o vídeo exportado. Exporte de novo na pasta "Exportações do Premiere".',
+                'conferencia_final': final, 'secundaria': folder}
+    return {}
+
+
+_AUTO_RESUMED = set()
+
+
+def _auto_retry(out, raw, auto, message):
+    """O que o app pode repetir sozinho não vira botão: falha passageira com nova tentativa marcada
+    e execução interrompida porque o app fechou. A tela mostra só que está continuando."""
+    from . import automatico as AUTO
+    if auto.get('estado') != 'pausado' or raw.get('pausa_manual'):
+        return None
+    if raw.get('falha_passageira') and raw.get('nova_tentativa_em'):
+        started = AUTO.retry_due(out)
+        return {'status': 'processando', 'mensagem': 'Continuando sozinho.' if started else message,
+                'acao': None, 'secundaria': None, 'revisao': None}
+    interrupted = message.startswith('A execução foi interrompida')
+    if interrupted and str(out) not in _AUTO_RESUMED:
+        # Uma vez por abertura do app: se parar de novo, a tela volta a oferecer "Continuar".
+        _AUTO_RESUMED.add(str(out))
+        try:
+            AUTO.submit(out)
+        except ValueError:
+            return None
+        return {'status': 'processando', 'mensagem': 'Continuando de onde parou.', 'acao': None, 'secundaria': None, 'revisao': None}
+    return None
+
+
 def project_state(out, detailed=False):
     """Estado de um projeto (com ou sem demanda): andamento real e a única próxima ação."""
     from . import automatico as AUTO
@@ -1543,9 +1652,13 @@ def project_state(out, detailed=False):
                         for row in report.get('pendencias_audio_aceitas') or []]
             markers += [{'inicio_ms': round(row['premiere_inicio_s'] * 1000) if isinstance(row.get('premiere_inicio_s'), (int, float)) else row.get('inicio_ms', 0),
                          'motivo': 'Produto antigo visível'} for row in report.get('pendencias_visuais') or []]
-            return result | {'marcacoes': markers} | {'status': 'concluida', 'mensagem': 'Entrega pronta.', 'entrega': auto.get('entrega'), 'progresso': 100,
-                             'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
+            done = result | {'marcacoes': markers} | {'status': 'concluida', 'mensagem': 'Entrega pronta.', 'entrega': auto.get('entrega'), 'progresso': 100,
+                                                     'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
+            return done | _final_check(out)
         message = auto.get('mensagem') or ''
+        waiting = _auto_retry(out, raw, auto, message)
+        if waiting:
+            return result | waiting
         # Pausa antiga em que todas as falas falharam pela conta do serviço de voz (ex.: HTTP 401):
         # é um ajuste só, em Ajustes → Integrações, e não uma gravação por trecho.
         if message.startswith('Não foi possível gerar esta fala'):
@@ -1854,13 +1967,31 @@ def review_for(out, message, *, plan=None):
         return {'tipo': 'audios', 'titulo': f'Ouça {len(rows)} fala{"s" if len(rows) > 1 else ""} nova{"s" if len(rows) > 1 else ""} que a conferência marcou.',
                 'speakers': speaker_list, 'itens': [{'id': r['id'], 'novo': r['novo'], 'audio': r['audio']['fit'], 'hash': r['audio'].get('texto_hash', ''),
                                              'speaker': r.get('speaker', ''), 'inicio_ms': r['inicio_ms'], 'original': r['original'],
-                                             'alertas': [str(a.get('texto') or a.get('tipo') or '') if isinstance(a, dict) else str(a)
-                                                         for a in r['audio']['analise']['alertas']][:4]} for r in rows[:20]]}
+                                             'alertas': [_audio_alert(a) for a in r['audio']['analise']['alertas']][:4]} for r in rows[:20]]}
     return None
+
+
+def _audio_alert(alert):
+    """Frase pronta do alerta da fala: repetição no fim ou divergência com o texto aprovado."""
+    if not isinstance(alert, dict):
+        return str(alert)
+    if alert.get('tipo') == 'possivel_repeticao_final':
+        return f'Possível repetição: “{alert.get("texto", "")}”'
+    return str(alert.get('texto') or alert.get('tipo') or '')
 
 
 def apply_review(out, action, body):
     """Grava a revisão feita na tela da VSL com as mesmas regras do estúdio e retoma o modo automático."""
+    result = _apply_review(out, action, body)
+    from . import ciclo_revisao as CR
+    try:
+        CR.record_decision(out, action)
+    except OSError:
+        pass
+    return result
+
+
+def _apply_review(out, action, body):
     from . import automatico as AUTO, trocas as T
     if action in ('pular-fala', 'pular-falhas'):
         with T.LOCK:
@@ -2050,11 +2181,14 @@ def apply_review(out, action, body):
     elif action == 'audios':
         approve = body.get('aprovar') or {}
         moves = body.get('speaker') or {}
-        if not isinstance(approve, dict) or not isinstance(moves, dict) or not (approve or moves):
-            raise ValueError('Ouça cada fala e diga se está certa ou se é outro speaker.')
+        again = body.get('gerar') or []
+        if not isinstance(approve, dict) or not isinstance(moves, dict) or not isinstance(again, list) or not (approve or moves or again):
+            raise ValueError('Ouça cada fala e diga se está certa, se é outro speaker ou se deve ser gerada de novo.')
         for rid, expected in approve.items():
             T.approve_audio(out, rid, str(expected))
         _assign_speakers(out, moves)
+        if again:
+            _discard_audio(out, again)
     elif action == 'speakers':
         chosen = body.get('speakers')
         if not isinstance(chosen, dict) or not chosen:
@@ -2081,6 +2215,24 @@ def _next_speakers(speakers, count):
 
     last = max((number(sp) for sp in speakers if re.fullmatch(r'[A-Z]{1,3}', sp)), default=0)
     return [label(last + offset) for offset in range(1, count + 1)]
+
+
+def _discard_audio(out, ids):
+    """Fala marcada para gerar de novo: o áudio vai para o histórico e a esteira gera outro ao continuar."""
+    import copy
+    from . import trocas as T
+    with T.LOCK:
+        plan = T.load(out)
+        rows = {row['id']: row for row in plan['itens']}
+        if any(not isinstance(rid, str) or rid not in rows for rid in ids):
+            raise ValueError('Há uma frase desconhecida.')
+        for rid in ids:
+            row = rows[rid]
+            if row.get('audio'):
+                row.setdefault('historico_audio', []).append(copy.deepcopy(row.pop('audio')))
+        plan['revisao'] = None
+        plan.pop('previa', None)
+        T.write(T.plan_path(out), plan)
 
 
 def _assign_speakers(out, chosen, new=None):

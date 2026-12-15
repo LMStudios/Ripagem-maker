@@ -56,10 +56,12 @@
    video: 'Escolha no computador o arquivo do vídeo original desta VSL.',
    estudio: 'Abre o estúdio direto no ponto que precisa da sua conferência. Quando você voltar, o app continua sozinho.',
    baixar: 'Baixa o pacote da entrega com o XML para o Premiere e a legenda.',
+   'relatorio-final': 'Abre o relatório da conferência do vídeo final, com o tempo e o quadro de cada ponto.',
+   'abrir-exportacoes': 'Abre a pasta onde você exporta o vídeo final. Cada vídeo salvo ali é conferido sozinho.',
    mencoes: 'Grava o que você marcou em cada trecho e continua sozinho.',
    vozes: 'Usa estas vozes, gera as falas e continua sozinho.',
    precos: 'Mantém as falas com o preço certo, gera de novo as outras e continua sozinho.',
-   audios: 'Aprova os áudios marcados como certos, regera os que eram de outro speaker e continua sozinho.',
+   audios: 'Aprova os áudios marcados como certos, gera de novo os que saíram errados ou eram de outro speaker e continua sozinho.',
    speakers: 'Grava quem fala em cada trecho, gera as falas com a voz certa e continua sozinho.',
    pausar: 'Interrompe a preparação ou a automação. Uma transcrição em curso é salva antes da pausa.',
    'escolher-pasta': 'Abre a janela do computador para escolher a pasta.',
@@ -574,14 +576,15 @@
       ${radio('p-' + x.id, 'ok', 'O preço está certo', 'O áudio fala o preço certo. A fala entra na montagem como está.')}
       ${radio('p-' + x.id, 'gerar', 'Gerar de novo', 'O preço saiu errado ou cortado. O app gera esta fala de novo e confere outra vez.')}
      </div></div>`));
-  if (r.tipo === 'audios') return steps('audios', 'A conferência achou algo estranho nestas falas novas. Ouça e diga se está certo ou se a voz é de outra pessoa.',
+  if (r.tipo === 'audios') return steps('audios', 'A conferência achou algo estranho nestas falas novas. Ouça e escolha uma opção.',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-hash="${esc(x.hash)}">
      <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span><span class="rm-rev-hint">Voz atual: speaker ${esc(x.speaker)}</span></div>
      <p>${esc(x.novo)}</p>
-     ${x.alertas.length ? `<ul class="rm-rev-alerts">${x.alertas.map(a => `<li>Possível repetição: “${esc(a)}”</li>`).join('')}</ul>` : ''}
+     ${x.alertas.length ? `<ul class="rm-rev-alerts">${x.alertas.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
      ${player(files(item.pasta, x.audio), 'a fala nova de ' + clock(x.inicio_ms))}
      <div class="rm-rev-choice" role="radiogroup" aria-label="Fala de ${clock(x.inicio_ms)}">
       ${radio('a-' + x.id, 'ok', 'Está certo', 'A fala nova está certa. Ela é aprovada e entra na montagem.')}
+      ${radio('a-' + x.id, 'gerar', 'Gerar de novo', 'A fala saiu errada. O app gera de novo com a mesma voz e continua.')}
       ${(r.speakers || []).filter(sp => sp.speaker !== x.speaker).map(sp => radio('a-' + x.id, 'sp:' + sp.speaker, 'É o speaker ' + esc(sp.speaker), 'A voz deveria ser do speaker ' + sp.speaker + '. O app gera esta fala de novo com a voz certa.')).join('')}
      </div>
      ${samples ? `<div class="rm-rev-samples" data-ajuda="Amostras de cada pessoa da VSL, para comparar com a fala nova.">${samples}</div>` : ''}</div>`));
@@ -721,6 +724,7 @@
     const e = item.entrega || {}, rel = e.xml || e.pacote;
     list.push(rel ? {label: e.xml ? 'Salvar XML' : a.rotulo, href: files(item.pasta, rel) + '?dl=1', download: true, xml: e.xml, kind: 'baixar'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
    } else if (a.tipo === 'ajustes') list.push({label: a.rotulo, href: '#/ajustes', kind: 'ajustes'});
+   else if (a.tipo === 'relatorio-final') list.push(a.arquivo ? {label: a.rotulo, href: files(item.pasta, a.arquivo), kind: 'relatorio-final'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
    else list.push({label: a.rotulo, run: a.tipo});
   }
   if (item.revisao?.tipo === 'alerta-roteiro')
@@ -764,7 +768,6 @@
   if (deliveryLinks(item)) tools.push(['Arquivos da entrega', 'XML, legenda e relatório separados.', {run: 'arquivos'}]);
   tools.push(['Relatar problema', 'Copia um resumo sem chaves nem caminhos (versão, etapa, mensagem e erros) para colar na conversa com o suporte.', {run: 'relatar'}]);
   tools.push([item.arquivada ? 'Voltar para a lista' : 'Arquivar', item.arquivada ? 'Mostra de novo em VSL / Demandas.' : 'Tira da lista principal. Continua no histórico.', {run: 'arquivar'}]);
-  tools.push(['Ferramentas avulsas', 'Transcrição, áudio, takes, legendas e XML fora da esteira.', {href: '#/ferramentas'}]);
   return tools;
  }
 
@@ -801,6 +804,7 @@
      ${running && item.mensagem ? `<p class="rm-vsl-step" role="status">${esc(item.mensagem)}</p>` : ''}
      <div class="rm-vsl-progress big"><div class="bar ${running && !item.progresso ? 'ind' : ''}"><i style="width:${item.progresso || 0}%"></i></div><span>${item.progresso || 0}%</span></div>
      ${item.aviso ? `<p class="rm-vsl-aviso">${esc(item.aviso)}</p>` : ''}
+     ${item.retorno_revisao ? `<p class="rm-vsl-aviso" data-ajuda="O que a revisão do Squad pediu nesta VSL. Os comentários completos ficam no Frame.io."><b>A revisão pediu ajustes${item.retorno_revisao.rotulos?.length ? ' · ' + esc(item.retorno_revisao.rotulos.join(', ')) : ''}.</b>${item.retorno_revisao.nota ? ' ' + esc(item.retorno_revisao.nota) : ''}</p>` : ''}
      ${item.entrega?.audios_pulados ? `<p class="warn-text">XML com ${item.entrega.audios_pulados} pendência(s) de áudio marcada(s) no Premiere.</p>` : ''}
      ${estimateHTML(item)}
      ${item.ml_entrega?.[0]?.aviso_pitch || item.ml_entrega?.[0]?.erro_validacao ? `<p class="small warn-text">${esc(item.ml_entrega[0].aviso_pitch || item.ml_entrega[0].erro_validacao)}</p>` : ''}
@@ -889,6 +893,7 @@
      if (copied) toast('Relato copiado.');
      return;
     }
+    if (kind === 'abrir-exportacoes') { await post('/api/projetos/abrir-pasta', {pasta: item.pasta, subpasta: 'exportacoes'}); toast('Exporte o vídeo final nesta pasta. O app confere sozinho.'); return; }
     if (kind === 'arquivos') { extra = extra ? '' : `<div class="rm-vsl-files">${deliveryLinks(item)}</div>`; draw(); return; }
     if (kind === 'dados-demanda') { extra = extra ? '' : demandForm(item); draw(); bindDemandForm(); return; }
     if (kind === 'escolher-pasta') { const folder = await chooseFolder(); if (folder) { const n = $('#rm-vsl-takes'); if (n) n.value = folder; } return; }
@@ -1002,7 +1007,8 @@
      summary = kind === 'precos' ? `${count('ok')} confirmada(s), ${rows.length - count('ok')} gerada(s) de novo` : kind === 'mencoes' ? `${count('1')} trocado(s), ${count('0')} mantido(s)` : kind === 'audios' ? `${count('ok')} aprovada(s), ${rows.length - count('ok')} gerada(s) de novo` : '';
      if (kind === 'audios') {
       body = {aprovar: {}, speaker: {}};
-      for (const row of rows) { const v = value(row); if (v === 'ok') body.aprovar[row.dataset.id] = row.dataset.hash; else body.speaker[row.dataset.id] = v.slice(3); }
+      body.gerar = [];
+      for (const row of rows) { const v = value(row); if (v === 'ok') body.aprovar[row.dataset.id] = row.dataset.hash; else if (v === 'gerar') body.gerar.push(row.dataset.id); else body.speaker[row.dataset.id] = v.slice(3); }
      }
     }
     if (kind === 'vozes') {
@@ -1226,14 +1232,14 @@
      <label class="f" data-ajuda="Opcional. Um endereço que devolve a lista de demandas em JSON. Funciona como a pasta do squad."><span>Endereço das demandas <em class="mute">(opcional)</em></span><input name="feed_url" value="${esc(prefs.feed_url)}" placeholder="https://… (lista em JSON)"></label>
     </div>
    </fieldset>
-   <fieldset class="rm-auto-block"><legend>Transcrição</legend>
+   <details class="rm-auto-block rm-auto-more"><summary>Idioma e limites de transcrição</summary>
     <div class="rm-auto-grid">
      <label class="f" data-ajuda="O idioma falado nas VSLs. Em Detectar, o app descobre sozinho."><span>Idioma</span><select name="idioma">${[['auto', 'Detectar'], ['en', 'Inglês'], ['pt', 'Português'], ['es', 'Espanhol'], ['fr', 'Francês'], ['de', 'Alemão'], ['it', 'Italiano']].map(([v, l]) => `<option value="${v}" ${prefs.idioma === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
      <label class="f" data-ajuda="O total de minutos que a esteira pode transcrever por mês. Passou disso, a VSL para e avisa."><span>Limite por mês</span><span class="rm-auto-unit"><input name="limite_minutos_mes" type="number" min="0" step="1" value="${prefs.limite_minutos_mes}"><i>min</i></span><small class="mute">0 = sem limite</small></label>
      <label class="f" data-ajuda="A duração máxima de uma VSL para transcrever sem perguntar."><span>Limite por vídeo</span><span class="rm-auto-unit"><input name="limite_minutos_video" type="number" min="0" step="1" value="${prefs.limite_minutos_video}"><i>min</i></span><small class="mute">0 = sem limite</small></label>
     </div>
     <p class="rm-auto-usage"><b>${Math.round(prefs.consumo_mes || 0)} min</b> transcritos pela esteira neste mês${prefs.limite_minutos_mes ? ` de ${prefs.limite_minutos_mes}` : ''}.</p>
-   </fieldset>
+   </details>
    <fieldset class="rm-auto-block"><legend>Vozes padrão</legend>
     <p class="small mute">Uma voz para cada speaker. Com isso o app gera as falas sem perguntar. O serviço de voz e as chaves ficam em Integrações.</p>
     <div class="rm-voice-list">${(voiceRows.length ? voiceRows : [['A', '']]).map(([k, v]) => voiceRow(k, v)).join('')}</div>
@@ -1256,10 +1262,22 @@
   });
   const links = document.createElement('section');
   links.className = 'card rm-auto-links';
-  links.innerHTML = `<h2>Experiência e equipe</h2><p class="small mute">Estimativa de tempo, guia de uso e, para administradores, a gestão da equipe.</p><div class="row"><a class="btn" href="#/studio">Experiência Studio</a><a class="btn" href="#/equipe" id="rm-auto-team" hidden>Equipe</a></div>`;
+  links.innerHTML = `<h2>Experiência e equipe</h2><p class="small mute">Estimativa de tempo, guia de uso, ferramentas fora da esteira e, para administradores, a gestão da equipe.</p><div class="row"><a class="btn" href="#/studio">Experiência Studio</a><a class="btn" href="#/ferramentas" data-ajuda="Transcrição, áudio, takes, legendas e XML fora de uma demanda.">Ferramentas avulsas</a><a class="btn" href="#/equipe" id="rm-auto-team" hidden>Equipe</a></div><label class="row small"><input type="checkbox" id="rm-tools-side"> Mostrar Ferramentas avulsas na barra lateral</label>`;
   const head = view.querySelector(':scope > .page-h');
   (head || view.firstElementChild)?.after(section);
   view.append(links);
+  api('/api/esteira/qualidade').then(q => {
+   if (!q?.vsls || !routeIs('/ajustes')) return;
+   const card = document.createElement('section');
+   card.className = 'card rm-quality';
+   card.innerHTML = `<h2>Qualidade das entregas</h2><p class="small mute">Medido sozinho nas VSLs feitas pela esteira neste computador.</p>
+    <dl class="rm-vsl-facts"><div><dt>VSLs</dt><dd>${q.vsls}</dd></div><div><dt>Alterações da revisão por VSL</dt><dd>${q.alteracoes_por_vsl}</dd></div><div><dt>Decisões por VSL</dt><dd>${q.decisoes_por_vsl}</dd></div><div><dt>Entregues sem parada</dt><dd>${q.sem_parada_pct}%</dd></div></dl>
+    ${q.motivos?.length ? `<p class="small">Motivos de retorno mais comuns: ${q.motivos.map(m => `${esc(m.rotulo)} (${m.vezes})`).join(', ')}.</p>` : ''}`;
+   view.append(card);
+  }).catch(() => {});
+  const side = links.querySelector('#rm-tools-side');
+  try { side.checked = localStorage.getItem('rm.ferramentas') === '1'; } catch (e) { }
+  side.onchange = () => { try { localStorage.setItem('rm.ferramentas', side.checked ? '1' : '0'); } catch (e) { } window.dispatchEvent(new Event('rm-ferramentas')); };
   fetch('/api/equipe/sessao').then(r => r.ok ? r.json() : {}).then(d => { if (d?.perfil?.funcao === 'administrador') $('#rm-auto-team').hidden = false; }).catch(() => {});
   $('#rm-auto-save', section).onclick = async e => {
    const data = {};
