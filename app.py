@@ -1137,6 +1137,45 @@ ESTEIRA.STARTER, ESTEIRA.TRANSCRIPTIONS, ESTEIRA.UPLOADS = start_transcription, 
 
 
 # ---------------------------------------------------------------- servidor
+class _Body:
+    """Corpo do pedido. Uma rota que recusa um envio sem lê-lo (arquivo do tipo errado) deixaria bytes no socket: ao fechar,
+    o sistema derruba a conexão (no Mac, sempre) e a tela mostra "falha de rede" em vez da mensagem. O resto é descartado."""
+    LIMIT = 256 * 1024 * 1024  # acima disso, mais barato deixar a conexão cair do que receber o arquivo inteiro
+
+    def __init__(self, raw, size):
+        self.raw, self.left = raw, max(0, size)
+
+    def read(self, n=-1):
+        if self.left <= 0:
+            return b''
+        data = self.raw.read(self.left if n is None or n < 0 else min(n, self.left))
+        self.left -= len(data)
+        if not data:
+            self.left = 0
+        return data
+
+    def readline(self, limit=-1):
+        if self.left <= 0:
+            return b''
+        data = self.raw.readline(self.left if limit is None or limit < 0 else min(limit, self.left))
+        self.left -= len(data)
+        if not data:
+            self.left = 0
+        return data
+
+    def discard(self):
+        if not 0 < self.left <= self.LIMIT:
+            return
+        try:
+            while self.read(1 << 20):
+                pass
+        except OSError:
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self.raw, name)
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1203,6 +1242,12 @@ class H(BaseHTTPRequestHandler):
 
     def _guarded(self, handler):
         """Uma rota que quebra responde com uma mensagem, em vez de fechar a conexão sem resposta."""
+        raw = self.rfile
+        try:
+            size = int(self.headers.get('Content-Length', 0) or 0)
+        except ValueError:
+            size = 0
+        self.rfile = body = _Body(raw, size)
         try:
             handler()
         except (BrokenPipeError, ConnectionResetError):
@@ -1217,6 +1262,10 @@ class H(BaseHTTPRequestHandler):
                 self.send(400 if bad_input else 500, {"erro": message})
             except Exception:
                 pass
+        finally:
+            self.body_read = size - body.left  # o que a rota leu (o portão de login não lê nada antes de autorizar)
+            body.discard()
+            self.rfile = raw
 
     def _do_GET(self):
         if not self.local_request():return

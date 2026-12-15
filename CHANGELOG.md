@@ -5,6 +5,7 @@
 - No relatório de uso da equipe, a seção "O que se repete, por versão" mostra a mesma mensagem em várias VSLs na mesma versão. Isso costuma ser defeito do app, mesmo quando aparece como parada para o editor. O atalho fica em Equipe → Relatórios.
 - No Windows, mover um projeto de pasta atualiza também os caminhos gravados com outras maiúsculas ou com nomes curtos (como RUNNER~1). A limpeza reconhece essas formas ao proteger mídias citadas em XMLs de outros projetos.
 - Sem a biblioteca de legendas no FFmpeg (libass), a prévia e o vídeo com legenda mostram o que fazer, em vez de "Invalid argument". O motor do Mac não é mais empacotado com um FFmpeg sem legendas.
+- Arquivo do tipo errado (uma foto no lugar do áudio, por exemplo) mostra a mensagem do que enviar, em vez de "falha de rede". Isso acontecia no Mac com arquivos grandes.
 
 ## 3.30.6
 - Quando a transcrição escreve o nome do produto de outro jeito, os takes não param mais em "Não localizei a primeira menção". A primeira menção vem da primeira troca do produto aprovada ou da grafia mais parecida. Trocas só de preço não contam.

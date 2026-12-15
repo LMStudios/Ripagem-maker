@@ -7,6 +7,7 @@ Use **Relatar problema** (Mais ferramentas, na tela da VSL) para mandar o que de
 ## 3.30.7
 - [ ] Mais ferramentas → **Relatar problema** numa VSL parada: o texto foi copiado, sem chaves e sem caminhos de pasta.
 - [ ] Equipe → Relatórios → **O que se repetiu nesta semana** abre o relatório na seção "O que se repete, por versão" (só administradores).
+- [ ] No Mac, envie um vídeo grande no campo de foto do Avatar (HeyGen): aparece "Envie uma foto…", não erro de rede.
 
 ## 3.30.6
 - [ ] Windows com placa NVIDIA: Ajustes → Aparência e fluxo → **Ativar placa de vídeo**. Baixa ~1 GB, testa e mostra "Pronto". Uma VSL transcrita localmente depois disso sai mais rápida, e o processador fica livre.
