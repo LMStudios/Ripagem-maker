@@ -513,8 +513,8 @@ def run(job, out):
             if retry in state['falhas_voz']:
                 options['row_ids'] = [retry]
             rows = V.selected_rows(T.load(out), options, out)
-            mapping = {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items()
-                       if voice.strip() and speaker not in (config.get('clone_recusado') or [])} | config['vozes']
+            mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items()
+                                         if voice.strip() and speaker not in (config.get('clone_recusado') or [])}
             # Speakers marcados para clonar usam a amostra do próprio speaker: sem ID para copiar.
             samples = T.load(out).get('samples') or {}
             clone = {sp for sp in (config.get('clonar') or [])
@@ -539,7 +539,7 @@ def run(job, out):
             failures_by_speaker = [(r['speaker'], r.get('erro', '')) for r in result['resultados'] if r.get('speaker')]
             unverified = {sp for sp, error in failures_by_speaker if 'exige verificação' in error}
             blocked = {sp for sp, error in failures_by_speaker if 'detected_blocked_voice' in error}
-            short_samples = {sp for sp, error in failures_by_speaker if 'voice_sample_too_short' in error}
+            short_samples = {sp for sp, error in failures_by_speaker if 'voice_sample_too_short' in error or 'amostra é curta demais' in error}
             refused = unverified | blocked | short_samples
             created = {sp: v for sp, v in created.items() if sp not in refused}
             if refused:
@@ -563,7 +563,7 @@ def run(job, out):
                         T.write(path(out), saved)
             # Voz inexistente na conta: repetir não adianta. Volta para a escolha da voz do speaker.
             wrong = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and
-                            ('não existe na conta' in r.get('erro', '') or 'não encontrou a voz' in r.get('erro', ''))})
+                            r['speaker'] not in refused and V.unusable_voice(r.get('erro'))})
             if refused:
                 reasons = []
                 if blocked:

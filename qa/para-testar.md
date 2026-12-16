@@ -4,6 +4,9 @@ O que não deu para testar no desenvolvimento: placa de vídeo real, chaves reai
 Cada PR acrescenta aqui uma seção com a versão. Quem testar marca o item com `[x]`, a data e o nome, ou descreve o que aconteceu.
 Use **Relatar problema** (Mais ferramentas, na tela da VSL) para mandar o que der errado.
 
+## 3.31.1
+- [ ] VSL que parou com "Falha no serviço de voz (HTTP 400 · voice_sample_too_short)": depois de atualizar, clique em Tentar novamente. A tela pede a voz do speaker, mostra o motivo e a voz recusada. Cole o ID de outra voz de My Voices: só a fala que faltava é gerada e a VSL continua.
+
 ## 3.31.0
 - [ ] Tela inicial → uma demanda sem modo de uso na task: antes de transcrever, aparece "O produto novo tem outra forma ou outro modo de uso?". Com Sim (ex.: conta-gotas → cápsulas), as frases de uso aparecem para conferir antes das falas.
 - [ ] Recebidas do Squad → **Iniciar edição** numa task de ripagem: pergunta o modo de uso, transcreve e, no fim, mostra **Envie a previsão ao Squad** com as menções contadas. Ao enviar, a task vira Em edição no site do Squad.

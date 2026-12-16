@@ -70,6 +70,8 @@ class Refused(ValueError):
 REFUSALS={
     'voice_not_found':('A voz deste speaker não existe na conta do serviço de voz. Confira o Voice ID copiado em My Voices.','voz'),
     'voice_does_not_exist':('A voz deste speaker não existe na conta do serviço de voz. Confira o Voice ID copiado em My Voices.','voz'),
+    # A voz existe, mas o ElevenLabs não a usa: a amostra de áudio com que ela foi criada é curta demais.
+    # Repetir com a mesma voz dá o mesmo erro; só outra voz (ou a voz recriada com amostra maior) resolve.
     'model_not_found':('O modelo de voz escolhido não está disponível para esta conta. Troque o modelo em Ajustes → Integrações.','conta'),
     'invalid_api_key':('A chave do serviço de voz é inválida. Atualize a chave em Ajustes → Integrações.','conta'),
     'quota_exceeded':('Os créditos do serviço de voz acabaram. Recarregue a conta e tente de novo.','conta'),
@@ -81,6 +83,14 @@ REFUSALS={
     'voice_access_denied':('Esta voz exige verificação no ElevenLabs antes de gerar falas. Verifique a voz no site ou escolha outra voz para este speaker.','voz'),
     'missing_permissions':('A chave do serviço de voz não tem permissão para gerar fala. Crie uma chave com acesso a Text to Speech.','conta'),
 }
+
+
+# Recusas da voz de um speaker que só se resolvem trocando a voz dele (repetir dá o mesmo erro).
+UNUSABLE_VOICE=('não existe na conta','não encontrou a voz','amostra é curta demais', 'exige verificação no ElevenLabs', 'bloqueou esta voz')
+
+
+def unusable_voice(message):
+    return any(k in str(message or '') for k in UNUSABLE_VOICE)
 
 
 def _refusal_code(response):

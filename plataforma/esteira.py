@@ -2214,17 +2214,20 @@ def review_for(out, message, *, plan=None):
         config = state.get('config') or {}
         refused = set(config.get('clone_recusado') or [])
         guidance = message.split(' em Gerar falas por speaker. ', 1)[-1]
+        rejected = refused | (set(speakers) if 'não encontrou o Voice ID' in guidance else set())
+        previous = _project_voices(out, plan)
         pending_counts = {sp: 0 for sp in refused.intersection(speakers)}
         for row in plan['itens']:
             sp = row['speaker']
             if sp in pending_counts and row.get('aprovado') and not AUTO.ready_audio(out, plan, row):
                 pending_counts[sp] += 1
-        return {'tipo': 'vozes', 'provider': provider, 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.',
+        return {'tipo': 'vozes', 'provider': provider, 'motivo': guidance if rejected else '', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.',
                 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp),
                               'clonavel': bool((samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file())
                                           and sp not in refused,
-                              'atual': _valid_voice(config.get('vozes', {}).get(sp)) or ('' if sp in refused else _valid_voice(saved.get(sp))),
-                              'aviso': guidance if sp in refused else ''}
+                              'atual': '' if sp in rejected else _valid_voice(config.get('vozes', {}).get(sp)) or _valid_voice(saved.get(sp)),
+                              'aviso': guidance if sp in rejected else ''}
+                             | ({'voz_recusada': previous[sp]} if sp in rejected and previous.get(sp) else {})
                              | ({'pendentes': pending_counts[sp]} if pending_counts.get(sp) else {})
                              for sp in speakers]}
     if message.startswith('Não consegui confirmar todos os preços no áudio'):
@@ -2448,6 +2451,12 @@ def _apply_review(out, action, body):
             state['config']['vozes'] = dict(current, **chosen)
             state['config']['clonar'] = sorted(set(state['config'].get('clonar') or []) - set(chosen) | set(cloned))
             T.write(AUTO.path(out), state)
+            plan = T.load(out) if T.plan_path(out).is_file() else {}
+            saved = (plan.get('preferencias_voz') or {}).get('voices')
+            if isinstance(saved, dict) and (chosen.keys() | set(cloned)) & saved.keys():
+                for speaker in saved.keys() & (chosen.keys() | set(cloned)):
+                    saved[speaker] = chosen.get(speaker, '')
+                T.write(T.plan_path(out), plan)
         keep = body.get('padrao')
         keep = chosen if keep is True else {k: v for k, v in chosen.items() if isinstance(keep, list) and k in keep}
         if keep:
@@ -2492,6 +2501,14 @@ def _apply_review(out, action, body):
     else:
         raise ValueError('Ação inválida.')
     AUTO.submit(out)
+
+
+def _project_voices(out, plan):
+    """Voz que a geração usa em cada speaker: a da automação, trocada pela salva na etapa Falas."""
+    from . import automatico as AUTO
+    config = (AUTO.load(out) or {}).get('config') or {}
+    saved = (plan.get('preferencias_voz') or {}).get('voices') or {}
+    return dict(config.get('vozes') or {}, **{k: v for k, v in saved.items() if isinstance(v, str) and v.strip()})
 
 
 def _next_speakers(speakers, count):

@@ -158,6 +158,45 @@ class AutomaticFlowTests(unittest.TestCase):
         self.assertFalse(A.transient(ValueError('A chave do serviço de voz é inválida. (HTTP 401)')))
         self.assertFalse(A.transient(ValueError('Há menções com grafia aproximada.')))
 
+    def test_voice_refused_by_the_service_asks_for_another_voice_and_uses_it(self):
+        """ElevenLabs recusa a voz salva (amostra curta): a VSL pede outra voz do speaker em vez de repetir o erro."""
+        from plataforma import esteira as E
+        refused = V.Refused(V.REFUSALS['voice_sample_too_short'][0] + ' (HTTP 400 · voice_sample_too_short)', 400, 'voice_sample_too_short')
+        self.assertTrue(V.unusable_voice(str(refused)))
+        plan = T.load(self.out)
+        # Voz antiga do speaker B salva na etapa Falas: vale mais que a da automação.
+        plan['preferencias_voz'] = {'voices': {'A': '', 'B': 'voice_b_old'}}
+        T.write(T.plan_path(self.out), plan)
+        used = []
+        def refuse_b(job, out, options, key):
+            used.append(dict(options['voices']))
+            rows = V.selected_rows(T.load(out), options, out)
+            return {'resultados': [{'id': r['id'], 'speaker': r['speaker'], 'erro': str(refused)} for r in rows if r['speaker'] == 'B']}
+        with patch.object(V, 'validate', return_value='TEST_ONLY'), patch.object(V, 'generate', side_effect=refuse_b), \
+             patch.object(T, 'check_generation_voices'):
+            result = A.run(self.job(), self.out)
+        self.assertEqual(used[0]['B'], 'voice_b_old')
+        self.assertEqual(result['fase'], 'vozes')
+        self.assertIn('Defina a voz para speaker B em Gerar falas por speaker.', result['pendencia'])
+        self.assertIn('curta demais', result['pendencia'])
+        self.assertNotIn('HTTP 400', result['pendencia'])
+        review = E.review_for(self.out, result['pendencia'])
+        self.assertEqual(review['tipo'], 'vozes')
+        self.assertIn('curta demais', review['motivo'])
+        self.assertEqual(review['speakers'][0]['speaker'], 'B')
+        self.assertEqual(review['speakers'][0]['voz_recusada'], 'voice_b_old')
+        self.assertEqual(review['speakers'][0]['atual'], '')
+        # A voz escolhida na tela da VSL passa a valer, mesmo com a voz antiga salva na etapa Falas.
+        with patch.object(A, 'submit'), patch.object(E, 'preferences'):
+            E.apply_review(self.out, 'vozes', {'vozes': {'B': 'voice_b_new'}, 'padrao': False})
+        self.assertEqual(T.load(self.out)['preferencias_voz']['voices'], {'A': '', 'B': 'voice_b_new'})
+        self.assertEqual(A.load(self.out)['config']['vozes']['B'], 'voice_b_new')
+        used.clear()
+        with patch.object(V, 'validate', return_value='TEST_ONLY'), patch.object(V, 'generate', side_effect=refuse_b), \
+             patch.object(T, 'check_generation_voices'):
+            A.run(self.job(), self.out)
+        self.assertEqual(used[0]['B'], 'voice_b_new')
+
     def test_ambiguous_usage_pauses_before_voices_and_keeps_manual_edit(self):
         plan = T.load(self.out)
         row = plan['itens'][0]

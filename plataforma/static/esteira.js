@@ -668,7 +668,7 @@
    return `<div class="rm-vsl-review" data-review="vozes" data-provider="${esc(r.provider || 'elevenlabs')}">
     <p class="small mute">Ouça a amostra e escolha quem grava as falas novas. Clonar usa a voz do próprio speaker. Não precisa copiar ID.</p>
     ${r.speakers.map(x => `<div class="rm-rev" data-speaker="${esc(x.speaker)}">
-     <div class="rm-rev-top"><b>Speaker ${esc(x.speaker)}</b></div>
+     <div class="rm-rev-top"><b>Speaker ${esc(x.speaker)}</b>${x.voz_recusada ? `<span class="small mute">Voz recusada: <code>${esc(x.voz_recusada)}</code></span>` : ''}</div>
      ${x.amostra ? player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker) : ''}
      ${x.aviso ? `<p class="small warn-text">${esc(x.aviso)}</p>` : ''}
      ${x.pendentes ? `<details><summary>Continuar com o áudio original</summary>
