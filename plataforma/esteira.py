@@ -501,7 +501,15 @@ def add(text, origem='colada', chave=None):
                 record[key] = existing[key]
         demands[did] = record
         save(demands)
-        return record
+    _prefetch_sheets(record)
+    return record
+
+
+def _prefetch_sheets(demand):
+    """Traz a ficha da equipe dos produtos da demanda em segundo plano, antes de o editor abrir a VSL."""
+    from . import fichas as FI
+    for name in {demand.get('produto_novo') or '', demand.get('produto_antigo') or ''} - {''}:
+        FI.sync_later(name)
 
 
 def squad_inbox():
@@ -846,6 +854,14 @@ def find_takes(demand, prefs=None):
     if not root or not product or not Path(root).is_dir():
         return ''
     target = re.sub(r'[^a-z0-9]', '', product)
+    # Pasta já escolhida para este produto por alguém da equipe: vale se existir com o mesmo nome aqui.
+    from . import fichas as FI
+    try:
+        known = (FI.get(demand.get('produto_novo') or '') or {}).get('pasta_takes')
+    except (OSError, ValueError):
+        known = None
+    if known and (Path(root) / known).is_dir():
+        return str((Path(root) / known).resolve())
     matches = []
     try:
         for folder in Path(root).iterdir():
@@ -878,11 +894,10 @@ def automatic_config(demand, prefs):
         # O modo de uso já respondido para este produto (ficha) vale para as próximas VSLs dele.
         from . import fichas as FI
         try:
-            sheet = FI.get(demand.get('produto_novo') or '') or {}
+            known = FI.usage_for(demand.get('produto_novo') or '', form.get('destino'))
         except (OSError, ValueError):
-            sheet = {}
-        if sheet.get('forma') in (None, form.get('destino')):
-            form = dict(form, **{k: sheet[k] for k in ('uso_novo', 'descricao_nova', 'vantagens', 'via_uso') if sheet.get(k) and not form.get(k)})
+            known = {}
+        form = dict(form, **{k: v for k, v in known.items() if not form.get(k)})
     try:
         form = FORMS.normalize({'ativo': True, 'uso_novo': str(demand.get('uso_novo') or '')[:1000], **form}) if form.get('origem') and form.get('destino') else {'ativo': False}
     except ValueError:
@@ -894,6 +909,41 @@ def automatic_config(demand, prefs):
 
 def prices_only(demand):
     return demand.get('tipo_trabalho') == 'otimizacao' or (bool(demand.get('oferta')) and not demand.get('produto_novo'))
+
+
+def form_conflict(demand):
+    """A ficha da equipe diz uma forma e a demanda outra: (forma da ficha, forma da demanda) até o editor decidir."""
+    destino = (demand.get('forma') or {}).get('destino')
+    if not destino or demand.get('forma_conferida') == destino:
+        return None
+    from . import fichas as FI
+    try:
+        sheet = (FI.get(demand.get('produto_novo') or '') or {}).get('forma')
+    except (OSError, ValueError):
+        return None
+    return (sheet, destino) if sheet and sheet != destino else None
+
+
+def resolve_form_conflict(did, choice):
+    """Dois botões: vale a forma da demanda (a ficha é corrigida) ou a da ficha (a troca de forma desta VSL muda)."""
+    from . import fichas as FI
+    with LOCK:
+        demand = load().get(did)
+        if not demand:
+            raise ValueError('Demanda não encontrada.')
+        conflict = form_conflict(demand)
+        if not conflict:
+            return update(did, bloqueio=None)
+        sheet, destino = conflict
+        if choice == 'demanda':
+            FI.save(demand.get('produto_novo') or '', {'forma': destino})
+            return update(did, forma_conferida=destino, bloqueio=None)
+        if choice != 'ficha':
+            raise ValueError('Escolha a forma do produto novo.')
+        origem = (demand.get('forma') or {}).get('origem')
+        form = {'origem': origem, 'destino': sheet} if origem and origem != sheet else {}
+        edited = dict(demand.get('editados') or {}, forma=True)
+        return update(did, forma=form, forma_conferida=sheet, editados=edited, bloqueio=None)
 
 
 def _block(did, kind, message, **extra):
@@ -923,6 +973,11 @@ def open_demand(did, authorize=False, profile=None):
                 start_prepare(did, url=demand['vsl_url'], profile=profile)
             return _block(did, 'dados', 'Qual é o produto novo desta VSL?' if [m['campo'] for m in missing] == ['produto_novo']
                           else 'Falta ' + ', '.join(m['rotulo'].lower() for m in missing) + ' na demanda.', campos=missing)
+        conflict = form_conflict(demand)
+        if conflict:
+            sheet, destino = conflict
+            return _block(did, 'ficha-forma', f"A ficha de {demand.get('produto_novo')} diz {_form_label(sheet)}, mas a demanda diz "
+                          f"{_form_label(destino)}. Qual é a forma do produto novo nesta VSL?", ficha=sheet, demanda=destino)
         if not prefs['iniciar_automaticamente'] and not (authorize or demand.get('autorizado')):
             return _block(did, 'iniciar', 'A automação está configurada para começar só quando você pedir.')
         video = find_video(demand, prefs)
@@ -1149,6 +1204,11 @@ def provide_takes(did, folder):
     if not VIS.inventory(folder):
         raise ValueError('A pasta dos takes está vazia ou não contém materiais compatíveis.')
     demand = update(did, pasta_takes=str(Path(folder).resolve()))
+    from . import fichas as FI
+    try:
+        FI.remember_takes(demand.get('produto_novo') or '', folder)
+    except (OSError, ValueError):
+        pass
     out = project_dir(demand)
     if out:
         with T.LOCK:
@@ -1373,6 +1433,10 @@ def view(did, demand=None, *, detailed=False):
                                'secundaria': {'tipo': 'reiniciar', 'rotulo': 'Tentar novamente'}}
             return info | {'status': 'erro', 'mensagem': text, 'etapas': rows, 'progresso': 0, 'acao': action,
                            'secundaria': {'tipo': 'video', 'rotulo': 'Selecionar outro vídeo'}}
+        if block.get('tipo') == 'ficha-forma':
+            return info | {'status': 'pendencia', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': 0,
+                           'acao': {'tipo': 'forma-demanda', 'rotulo': 'É ' + _form_label(block.get('demanda')) + ', como na demanda'},
+                           'secundaria': {'tipo': 'forma-ficha', 'rotulo': 'É ' + _form_label(block.get('ficha')) + ', como na ficha'}}
         return info | {'status': 'pendencia', 'mensagem': block.get('mensagem', ''), 'etapas': rows, 'progresso': 0, 'acao': action}
     return info | {'status': 'nova', 'mensagem': 'Pronta para começar.', 'etapas': rows, 'progresso': 0,
                    'acao': {'tipo': 'abrir', 'rotulo': 'Começar'}}
@@ -2348,6 +2412,9 @@ def act(card_id, action, body=None, profile=None):
         return _public(open_demand(card_id, profile=profile))
     if action == 'takes':
         return _public(provide_takes(card_id, body.get('pasta')))
+    if action in ('forma-demanda', 'forma-ficha'):
+        resolve_form_conflict(card_id, action.split('-')[1])
+        return _public(open_demand(card_id, profile=profile))
     if action in REVIEWS:
         out = project_dir(load().get(card_id) or {})
         if not out:

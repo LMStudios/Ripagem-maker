@@ -160,5 +160,17 @@ def deliver(job, out, sem_previa=False, assinatura=None, automatic_job=None):
         result.update(package(out, result, sub))
         plan['entrega'] = result
         T.write(T.plan_path(out), plan)
+    learn_spellings(out, plan)
     job.step = 'Entrega completa · XML, relatório e legenda conferida'
     return result
+
+
+def learn_spellings(out, plan):
+    """Grafias do produto antigo confirmadas nesta VSL vão para a ficha dele: a próxima VSL desse produto já as conhece."""
+    if plan.get('somente_valores') or not plan.get('produto'):
+        return
+    from . import conferencia_mencoes as CM, fichas as FI
+    try:
+        FI.learn_spellings(plan['produto'], CM.known_spellings(out, plan))
+    except Exception:  # noqa: BLE001 - aprender é extra: a entrega já está pronta
+        pass

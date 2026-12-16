@@ -244,6 +244,27 @@ class TeamAuthTests(unittest.TestCase):
         with self.assertRaisesRegex(auth.AuthError, 'qualidade'):
             auth._report_payload({'qualidade': {'nota': 1}}, BRUNO)
 
+    def test_product_sheet_is_read_and_written_and_skipped_when_the_table_is_missing(self):
+        self.signin()
+        row = {'chave': 'origami', 'produto': 'Origami', 'dados': {'forma': 'gummy'}, 'atualizado_em': 'x'}
+        self.http.side_effect = [response(200, USER), response(200, [PROFILE]), response(200, [row]),
+                                 response(200, USER), response(200, [PROFILE]), response(201)]
+        self.assertEqual(self.auth.get_sheet('origami'), {'chave': 'origami', 'produto': 'Origami', 'dados': {'forma': 'gummy'}})
+        self.assertEqual(self.http.call_args.kwargs['params']['chave'], 'eq.origami')
+        self.assertEqual(self.auth.put_sheet('origami', 'Origami', {'forma': 'gummy'}), {'ok': True})
+        sent = self.http.call_args
+        self.assertTrue(sent.args[1].endswith('/rest/v1/fichas_produto'))
+        self.assertEqual(sent.kwargs['json'], {'chave': 'origami', 'produto': 'Origami', 'dados': {'forma': 'gummy'}})
+        with self.assertRaises(auth.AuthError):
+            self.auth.get_sheet('../x')
+        missing = response(404, {'code': 'PGRST205', 'message': 'Could not find the table'})
+        self.http.side_effect = [response(200, USER), response(200, [PROFILE]), missing]
+        self.assertIsNone(self.auth.get_sheet('origami'))
+        calls = self.http.call_count
+        self.assertIsNone(self.auth.put_sheet('origami', 'Origami', {}))
+        self.assertLessEqual(self.http.call_count - calls, 2)
+        self.assertFalse(any(c.args[1].endswith('fichas_produto') for c in self.http.call_args_list[calls:]))
+
     def test_reports_read_uses_active_session_and_filters_returned_fields(self):
         self.signin()
         remote_row = {'projeto_id': BRUNO, 'usuario': ALICE, 'versao_app': '3.11.1', 'html': 'não é métrica',

@@ -1,5 +1,12 @@
 # Notas de versão
 
+## 3.32.0
+- A ficha do produto agora é da equipe: o que um editor confirma (forma, modo de uso, preço cheio, dias por frasco, pasta de takes) vale para todos, e a próxima VSL do mesmo produto não pergunta de novo. Sem internet ou sem a conta da equipe, a ficha deste computador continua valendo e é enviada depois.
+- As grafias do nome que a transcrição ouviu e que foram confirmadas numa VSL entram na ficha. Na próxima VSL desse produto, as menções com essas grafias já são encontradas sem parar em "grafia aproximada".
+- A pasta de takes escolhida para um produto é lembrada pelo nome. Se a pasta tiver outro nome que o do produto, o app acha sozinho nas próximas.
+- Se a ficha disser uma forma e a demanda outra, o app pergunta uma vez qual vale, com dois botões, e corrige o outro lado.
+- Precisa da migração nova do banco (fichas_produto). Antes dela, a ficha fica só no computador, como antes.
+
 ## 3.31.2
 - A troca de modo de uso não pega mais a forma de outro remédio. "Take the pill" logo depois de falar do Viagra (ou de receita, farmácia, outro medicamento) fica como está, e trechos antes da apresentação do produto só entram quando a forma é apresentada como dele ("this capsule", "one capsule"). O mesmo vale para a conferência final e para os marcadores "FORMA ANTIGA NA IMAGEM?".
 - Sem o modo de uso do produto novo na task, o app pergunta uma vez só ("Qual é o modo de uso do produto novo?") e readapta todas as frases com a dose certa. A resposta fica guardada para as próximas VSLs do mesmo produto.
