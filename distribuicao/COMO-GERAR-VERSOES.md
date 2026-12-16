@@ -13,12 +13,14 @@
 
 Nenhuma versão sai pior que a anterior. `gerar_versao.py` e `gerar_atualizacao.py` rodam `qa/conjunto_vsls.py` isolado (sem aprendizado, fichas ou banco da equipe deste computador) e comparam as diferenças com as da última versão publicada.
 
-- Bloqueia: VSL com erro ou qualquer diferença nova (inclusive numa VSL que estava igual).
+- Bloqueia: erro numa VSL que já rodou na versão anterior, ou qualquer diferença nova (inclusive numa VSL que estava igual). Se nenhuma VSL rodar, também bloqueia.
 - Passa: diferenças já publicadas (falas que o editor reescreveu à mão) e melhorias, que aparecem na saída.
 - Primeira vez: a rodada vira a base. Confira `relatorio_conjunto.md` antes de publicar.
 - VSL nova no conjunto entra na base como está; VSL retirada só gera aviso.
 
-Configuração, uma vez: `export RIPAGEM_CONJUNTO_VSLS="<pasta>"` ou `distribuicao/conjunto_vsls.json` com `{"pasta": "<pasta>"}` (fica fora do Git). Pasta sem configurar, disco desconectado ou sem VSLs bloqueia a publicação.
+Sem configurar nada, a trava monta o conjunto sozinha em `plataforma/workspace/conjunto_vsls` (fora do Git) com até 8 VSLs entregues neste computador, achadas no app instalado e nesta pasta: as aprovadas no Squad primeiro, depois as mais recentes. Tasks ainda em revisão ou em ajustes ficam de fora. Cada VSL é copiada uma vez e o gabarito é a entrega como estava; VSL nova que não roda sai do conjunto com aviso (fica como `_fora-<nome>`). Publicar num computador sem nenhuma entrega bloqueia.
+
+Para usar uma pasta escolhida à mão: `export RIPAGEM_CONJUNTO_VSLS="<pasta>"` ou `distribuicao/conjunto_vsls.json` com `{"pasta": "<pasta>"}` (fica fora do Git). Pasta escolhida que não existe ou está vazia bloqueia a publicação.
 
 A base fica em `<pasta>/base_publicada.json` e só muda ao fim de `gerar_versao.py`. `gerar_atualizacao.py` sozinho confere, mas não muda a base. Para conferir sem gerar nada: `python3 distribuicao/trava_conjunto.py`.
 

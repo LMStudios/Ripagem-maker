@@ -5,6 +5,9 @@ Roda qa/conjunto_vsls.py isolado (aprendizado e fichas vazios, sem banco da equi
 A rodada aprovada fica em <pasta>/base_pendente.json e só vira base depois da publicação completa (promover).
 
 Pasta do conjunto: variável RIPAGEM_CONJUNTO_VSLS ou distribuicao/conjunto_vsls.json com {"pasta": "..."} (fora do Git).
+Sem nenhuma das duas, a trava monta o conjunto sozinha (plataforma/workspace/conjunto_vsls, fora do Git) com cópias das
+VSLs entregues neste computador, pelo app instalado ou por esta pasta. Cada cópia é feita uma vez: o gabarito é a
+entrega como estava. VSL nova que não roda (projeto antigo, faltando arquivo) sai do conjunto com aviso.
 Emergência: RIPAGEM_PUBLICAR_SEM_CONJUNTO="<motivo>" publica sem conferir; o motivo vai para o latest.json e a base
 não muda.
 """
@@ -13,6 +16,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +33,11 @@ ENV_PULAR = 'RIPAGEM_PUBLICAR_SEM_CONJUNTO'
 ENV_OK = 'RIPAGEM_TRAVA_CONJUNTO_OK'  # gerar_executaveis → gerar_atualizacao: código já conferido, não roda de novo
 CONFIGURAR = ('Configure a pasta do conjunto: export RIPAGEM_CONJUNTO_VSLS="<pasta>" ou crie '
               'distribuicao/conjunto_vsls.json com {"pasta": "<pasta>"}.')
+AUTOMATICO = ROOT / 'plataforma/workspace/conjunto_vsls'  # conjunto montado sozinho (fora do Git)
+ORIGEM = 'origem_conjunto.json'
+MAX_AUTOMATICO = 8  # cada VSL roda a etapa de textos e a leitura dos takes: mais que isso deixa a publicação lenta
+EM_ANDAMENTO = ('a_iniciar', 'em_edicao', 'disponivel_revisao', 'em_revisao', 'revisado', 'em_ajustes')
+APROVADA = ('no_vturb', 'em_dev', 'em_conferencia', 'concluido')
 
 
 def _load(name, path):
@@ -64,7 +73,8 @@ def _versao():
 
 
 # ------------------------------------------------------------------ pasta do conjunto
-def pasta():
+def configurada():
+    """Pasta escolhida à mão (variável ou distribuicao/conjunto_vsls.json), ou None para o conjunto automático."""
     raw, origem = os.environ.get(ENV_PASTA, '').strip(), ENV_PASTA
     if not raw and CONFIG.is_file():
         origem = 'distribuicao/conjunto_vsls.json'
@@ -72,13 +82,162 @@ def pasta():
             raw = str(json.loads(CONFIG.read_text(encoding='utf-8')).get('pasta') or '').strip()
         except (OSError, ValueError, AttributeError):
             raise SystemExit(f'Publicação bloqueada: {CONFIG} está inválido. ' + CONFIGURAR) from None
-    if not raw:
-        raise SystemExit('Publicação bloqueada: falta a pasta do conjunto de VSLs. ' + CONFIGURAR)
+    return (raw, origem) if raw else None
+
+
+def pasta():
+    chosen = configurada()
+    if not chosen:
+        AUTOMATICO.mkdir(parents=True, exist_ok=True)
+        return AUTOMATICO.resolve()
+    raw, origem = chosen
     root = Path(raw).expanduser()
     if not root.is_dir():
         raise SystemExit(f'Publicação bloqueada: pasta do conjunto de VSLs não encontrada ({root}, de {origem}). '
                          'Conecte o disco ou corrija o caminho.')
     return root.resolve()
+
+
+# ------------------------------------------------------------------ conjunto automático
+def _json(file):
+    try:
+        data = json.loads(Path(file).read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _apps():
+    """Pastas do app neste computador: esta (código-fonte) e a do app instalado, onde ficam os trabalhos."""
+    found = [ROOT]
+    if os.environ.get('RIPAGEM_ENGINE_ROOT'):
+        found.append(Path(os.environ['RIPAGEM_ENGINE_ROOT']))
+    home = Path.home()
+    for base in (home / 'Library/Application Support', home / '.config', Path(os.environ.get('APPDATA') or home / 'AppData/Roaming')):
+        try:
+            folders = [p for p in base.iterdir() if p.is_dir() and 'ripagem' in p.name.lower()]
+        except OSError:
+            continue
+        for folder in folders:
+            saved = _json(folder / 'engine-root.json').get('root')
+            found += [Path(saved)] if saved else []
+            found.append(folder / 'Aplicativo')
+    unique = {}
+    for app in found:
+        try:
+            app = app.expanduser().resolve()
+        except OSError:
+            continue
+        if (app / 'app.py').is_file():
+            unique.setdefault(str(app), app)
+    return list(unique.values())
+
+
+def _pastas_de_trabalho(app):
+    """Mesmas pastas que plataforma/armazenamento.roots('fatiador') usa no app daquela pasta."""
+    cfg = _json(app / 'plataforma/workspace/ajustes.json')
+    main = str(cfg.get('pasta_principal') or '')
+    roots = [Path(main) / 'Fatiador'] if main else []
+    roots += [Path(p) / 'Fatiador' for p in cfg.get('anteriores') or [] if p]
+    roots += [app / 'saidas'] + [Path(p) for p in cfg.get('pastas_projetos') or [] if p]
+    return roots
+
+
+def _situacao_squad(app):
+    """Nome da pasta do projeto → status da task no Squad (só para demandas que vieram do Squad)."""
+    demands = _json(app / 'plataforma/workspace/esteira/demandas.json')
+    return {Path(str(d['pasta'])).name: d.get('squad_status') for d in demands.values()
+            if isinstance(d, dict) and d.get('pasta') and d.get('squad_status')}
+
+
+def _entregue(project):
+    """Entrega pronta, com falas aprovadas e sem a revisão pedindo ajustes."""
+    if not (project / 'transcricao_bruta.json').is_file():
+        return False
+    plan = _json(project / 'trocas/plano.json')
+    if not any(isinstance(r, dict) and r.get('aprovado') for r in plan.get('itens') or []):
+        return False
+    return (_json(project / 'trocas/automatico.json').get('estado') == 'concluido'
+            or bool((plan.get('entrega') or {}).get('xml')))
+
+
+def entregues():
+    """VSLs entregues neste computador, as aprovadas no Squad primeiro e depois as mais recentes."""
+    found = {}
+    for app in _apps():
+        status = _situacao_squad(app)
+        for root in _pastas_de_trabalho(app):
+            try:
+                projects = [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(('.', '_'))]
+            except OSError:
+                continue
+            for project in projects:
+                squad = status.get(project.name)
+                if project.name in found or squad in EM_ANDAMENTO or not _entregue(project):
+                    continue
+                when = (project / 'trocas/plano.json').stat().st_mtime
+                found[project.name] = (squad in APROVADA, when, project)
+    return [p for _, _, p in sorted(found.values(), key=lambda row: (row[0], row[1]), reverse=True)]
+
+
+def _necessario(rel):
+    """Sem vínculo possível (outro disco), copia só o que a conferência lê: textos, vídeo fonte e detecção."""
+    return (rel.suffix.lower() in {'.json', '.txt', '.srt', '.xml', '.md'} or rel.parts[0].startswith('_fonte.')
+            or rel.as_posix().startswith('trocas/visuais/deteccao/'))
+
+
+def _copiar(project, target):
+    temp = target.with_name('_copiando-' + target.name)
+    if temp.exists():
+        shutil.rmtree(temp)
+    for src in project.rglob('*'):
+        rel = src.relative_to(project)
+        if not src.is_file() or rel.parts[0].startswith('_conferencia'):
+            continue
+        dst = temp / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if rel.suffix.lower() in {'.json', '.txt', '.srt', '.xml', '.md'}:
+            shutil.copy2(src, dst)  # o app regrava os textos: a cópia guarda a entrega como estava
+            continue
+        try:
+            os.link(src, dst)  # mídia não é regravada no lugar; o vínculo não ocupa espaço
+        except OSError:
+            if _necessario(rel):
+                shutil.copy2(src, dst)
+    (temp / ORIGEM).write_text(json.dumps({'origem': str(project), 'copiada_em': datetime.datetime.now()
+                                           .isoformat(timespec='seconds')}, ensure_ascii=False), encoding='utf-8')
+    temp.replace(target)
+
+
+def montar(root=None):
+    """Completa o conjunto automático até MAX_AUTOMATICO VSLs. As que já estão nele nunca são copiadas de novo."""
+    root = Path(root or AUTOMATICO)
+    root.mkdir(parents=True, exist_ok=True)
+    present = {p.name.removeprefix('_fora-') for p in root.iterdir() if p.is_dir()}
+    added = []
+    for project in entregues():
+        if len(casos(root)) >= MAX_AUTOMATICO:
+            break
+        if project.name in present:
+            continue
+        try:
+            _copiar(project, root / project.name)
+        except OSError as error:
+            print(f'  Não consegui copiar {project.name} para o conjunto: {error}')
+            continue
+        present.add(project.name)
+        added.append(project.name)
+    for name in added:
+        print(f'  VSL entregue entrou no conjunto: {name}')
+    return added
+
+
+def retirar(root, vsls):
+    """Conjunto automático: VSL nova que não roda sai do conjunto (fica como _fora-<nome>, não volta sozinha)."""
+    for vsl in vsls:
+        folder = Path(root) / vsl
+        if folder.is_dir():
+            folder.replace(folder.with_name('_fora-' + vsl))
 
 
 def casos(root):
@@ -163,7 +322,11 @@ def avaliar(results, base):
         old, now = {tuple(s) for s in anterior[vsl]}, {tuple(s) for s in sigs}
         novas += [(vsl, list(s)) for s in sorted(now - old, key=str)]
         melhorias += [(vsl, list(s)) for s in sorted(old - now, key=str)]
-    return {'atual': atual, 'erros': [(r['vsl'], r['erro']) for r in results if 'erro' in r],
+    # Erro numa VSL já medida é piora. Numa VSL que nunca rodou (primeira vez ou recém-chegada) não há o que comparar:
+    # ela fica fora da base, com aviso, desde que alguma VSL tenha rodado.
+    failed = [(r['vsl'], r['erro']) for r in results if 'erro' in r]
+    unmeasured = [(vsl, e) for vsl, e in failed if vsl not in anterior] if atual else []
+    return {'atual': atual, 'erros': [row for row in failed if row not in unmeasured], 'nao_rodaram': unmeasured,
             'novas': novas, 'melhorias': melhorias, 'vsls_novas': vsls_novas,
             'fora_do_conjunto': sorted(set(anterior) - {r['vsl'] for r in results}),
             'primeira': base is None, 'iguais': sum(bool(r.get('igual')) for r in results), 'total': len(results)}
@@ -181,6 +344,8 @@ def _mostrar(av, root, base):
     print(f'\nConjunto de VSLs: {av["iguais"]} de {av["total"]} iguais ao aprovado.')
     for vsl, error in av['erros']:
         print(f'  ERRO {vsl}: {error}')
+    for vsl, error in av['nao_rodaram']:
+        print(f'  VSL nova que não rodou, fica fora da base (só aviso): {vsl}: {error}')
     if av['novas']:
         print(f'PIOROU em relação à versão {base.get("versao", "anterior")} ({len(av["novas"])} diferenças novas):')
         for vsl, sig in av['novas']:
@@ -215,12 +380,19 @@ def exigir(versao=None):
         return {'pulado': True, 'motivo': motivo[:300]}
     code = codigo()
     root = pasta()
+    automatic = configurada() is None
     if os.environ.get(ENV_OK) == code:
         pending = _ler(root / PENDENTE)
         if pending and pending.get('codigo') == code and isinstance(pending.get('registro'), dict):
             print('Conjunto de VSLs já conferido para este código nesta publicação.')
             return pending['registro']
+    if automatic:
+        print(f'Conjunto de VSLs montado sozinho com as entregas deste computador: {root}')
+        montar(root)
     if not casos(root):
+        if automatic:
+            raise SystemExit('Publicação bloqueada: nenhuma VSL entregue neste computador para montar o conjunto. '
+                             'Publique no computador onde as ripagens são feitas, ou ' + CONFIGURAR[0].lower() + CONFIGURAR[1:])
         raise SystemExit(f'Publicação bloqueada: nenhuma VSL em {root} (cada subpasta deve ser um projeto aprovado com '
                          'transcricao_bruta.json). Conecte o disco ou corrija o caminho.')
     base = _ler(root / BASE)
@@ -229,12 +401,16 @@ def exigir(versao=None):
     if av['erros'] or av['novas']:
         raise SystemExit(f'Publicação bloqueada: {len(av["erros"])} VSLs com erro e {len(av["novas"])} diferenças '
                          f'novas no conjunto. Corrija o código ou veja {root / "relatorio_conjunto.md"}.')
+    if automatic and av['nao_rodaram']:
+        retirar(root, [vsl for vsl, _ in av['nao_rodaram']])
     registro = {'iguais': av['iguais'], 'total': av['total'],
                 'diferencas_aceitas': sum(len(s) for s in av['atual'].values())}
     if av['primeira']:
         registro['primeira_base'] = True
     if av['melhorias']:
         registro['melhorias'] = len(av['melhorias'])
+    if av['nao_rodaram']:
+        registro['fora_da_base'] = len(av['nao_rodaram'])
     _gravar(root / PENDENTE, {'versao': versao or _versao(), 'codigo': code,
                               'conferido_em': datetime.datetime.now().isoformat(timespec='seconds'),
                               'registro': registro, 'vsls': av['atual']})

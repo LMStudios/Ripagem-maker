@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location('trava_conjunto', ROOT / 'distribuicao/trava_conjunto.py')
 TC = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(TC)
+APPS = TC._apps  # a classe do conjunto automático troca _apps; este é o original
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_conjunto_vsls as TCV  # noqa: E402 - reaproveita a VSL sintética
@@ -110,8 +111,23 @@ class TravaTests(Ambiente, unittest.TestCase):
         with self.assertRaises(SystemExit):
             TC.exigir('1.1')
 
-    def test_error_blocks_even_on_first_run(self):
+    def test_error_on_a_measured_vsl_blocks(self):
+        self.publicar()
         self.results = [resultado('VSL A'), {'vsl': 'VSL B', 'erro': 'ValueError: x', 'igual': False}]
+        with self.assertRaises(SystemExit) as stop:
+            TC.exigir('1.1')
+        self.assertIn('1 VSLs com erro', str(stop.exception))
+
+    def test_error_on_a_never_measured_vsl_only_warns_and_stays_out_of_base(self):
+        self.results = [resultado('VSL A'), {'vsl': 'VSL B', 'erro': 'ValueError: x', 'igual': False}]
+        record = TC.exigir('1.0')
+        self.assertEqual(record['fora_da_base'], 1)
+        TC.promover('1.0')
+        self.assertEqual(sorted(json.loads((self.root / TC.BASE).read_text())['vsls']), ['VSL A'])
+        self.assertTrue((self.root / 'VSL B').is_dir())  # pasta escolhida à mão: nada é movido
+
+    def test_no_vsl_running_blocks(self):
+        self.results = [{'vsl': 'VSL A', 'erro': 'ValueError: x', 'igual': False}]
         with self.assertRaises(SystemExit) as stop:
             TC.exigir('1.0')
         self.assertIn('1 VSLs com erro', str(stop.exception))
@@ -136,12 +152,14 @@ class TravaTests(Ambiente, unittest.TestCase):
         TC.promover('1.1')
         self.assertEqual(sorted(json.loads((self.root / TC.BASE).read_text())['vsls']), ['VSL A', 'VSL C'])
 
-    def test_not_configured_blocks(self):
+    def test_not_configured_and_nothing_delivered_blocks(self):
         del os.environ[TC.ENV_PASTA]
-        with self.assertRaises(SystemExit) as stop:
-            TC.exigir('1.0')
-        self.assertIn('RIPAGEM_CONJUNTO_VSLS', str(stop.exception))
+        with mock.patch.object(TC, 'AUTOMATICO', self.root / 'auto'), mock.patch.object(TC, '_apps', lambda: []):
+            with self.assertRaises(SystemExit) as stop:
+                TC.exigir('1.0')
+        self.assertIn('nenhuma VSL entregue', str(stop.exception))
         self.assertIn('conjunto_vsls.json', str(stop.exception))
+        self.assertEqual(self.runs, 0)
 
     def test_config_file_is_used(self):
         del os.environ[TC.ENV_PASTA]
@@ -311,6 +329,122 @@ class ConjuntoRealTests(Ambiente, unittest.TestCase):
         with self.assertRaises(SystemExit) as stop:
             TC.exigir('1.1')
         self.assertIn('diferenças novas', str(stop.exception))
+
+    def test_automatic_set_from_a_delivered_project(self):
+        # Sem pasta configurada: a VSL sintética, entregue no app instalado, entra no conjunto e roda de verdade.
+        plan = T.load(self.case)
+        T.save(self.case, [{'id': r['id'], 'aprovado': True} for r in plan['itens'][:2]])
+        state = self.case / 'trocas/automatico.json'
+        state.write_text(json.dumps(json.loads(state.read_text()) | {'estado': 'concluido'}))
+        app = self.root / 'app instalado'
+        (app / 'plataforma/workspace').mkdir(parents=True)
+        (app / 'app.py').write_text('')
+        (app / 'plataforma/workspace/ajustes.json').write_text(json.dumps({'pastas_projetos': [str(self.root)]}))
+        del os.environ[TC.ENV_PASTA]
+        auto = self.root / 'auto'
+        with mock.patch.object(TC, 'AUTOMATICO', auto), mock.patch.object(TC, '_apps', lambda: [app]):
+            record = TC.exigir('1.0')
+            self.assertEqual(record['total'], 1)
+            self.assertTrue(record['primeira_base'])
+            self.assertTrue((auto / self.case.name / 'gabarito.json').is_file())
+            self.assertFalse((self.case / 'gabarito.json').exists())  # o projeto do editor não é tocado
+            self.assertTrue(TC.promover('1.0'))
+            self.assertEqual(TC.exigir('1.1')['total'], 1)
+
+
+def projeto(root, name, *, entregue=True, aprovadas=True):
+    folder = root / name
+    (folder / 'trocas/visuais/deteccao').mkdir(parents=True)
+    (folder / 'transcricao_bruta.json').write_text('{}')
+    (folder / '_fonte.mp4').write_bytes(b'video')
+    (folder / 'trocas/visuais/deteccao/quadro.jpg').write_bytes(b'img')
+    (folder / 'trocas/gerados').mkdir()
+    (folder / 'trocas/gerados/fala.wav').write_bytes(b'audio')
+    (folder / 'trocas/plano.json').write_text(json.dumps({'itens': [{'id': 'a', 'aprovado': aprovadas}]}))
+    (folder / 'trocas/automatico.json').write_text(json.dumps({'estado': 'concluido' if entregue else 'executando'}))
+    return folder
+
+
+class ConjuntoAutomaticoTests(Ambiente, unittest.TestCase):
+    """Sem pasta configurada, a trava monta o conjunto com as entregas do app instalado."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        self.ambiente(base / 'nada')
+        del os.environ[TC.ENV_PASTA]
+        self.app = base / 'Application Support/Ripagem Maker Electron/Aplicativo'
+        (self.app / 'plataforma/workspace/esteira').mkdir(parents=True)
+        (self.app / 'app.py').write_text('')
+        self.work = base / 'Trabalhos'
+        (self.app / 'plataforma/workspace/ajustes.json').write_text(json.dumps({'pasta_principal': str(self.work)}))
+        jobs = self.work / 'Fatiador'
+        jobs.mkdir(parents=True)
+        projeto(jobs, 'VSL entregue')
+        projeto(jobs, 'VSL aprovada no Squad')
+        projeto(jobs, 'VSL em ajustes')
+        projeto(jobs, 'VSL sem entrega', entregue=False)
+        projeto(jobs, 'VSL sem falas aprovadas', aprovadas=False)
+        demands = {'squad-1': {'pasta': 'VSL aprovada no Squad', 'squad_status': 'concluido'},
+                   'squad-2': {'pasta': 'VSL em ajustes', 'squad_status': 'em_ajustes'}}
+        (self.app / 'plataforma/workspace/esteira/demandas.json').write_text(json.dumps(demands))
+        self.auto = base / 'conjunto'
+        for patcher in (mock.patch.object(TC, 'AUTOMATICO', self.auto), mock.patch.object(TC, '_apps', lambda: [self.app])):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.results = None
+
+        def rodar(root):
+            names = [p.name for p in TC.casos(root)]
+            return self.results or [resultado(name) for name in names]
+        patcher = mock.patch.object(TC, '_rodar', rodar)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_delivered_vsls_enter_once_squad_approved_first(self):
+        self.assertEqual([p.name for p in TC.entregues()], ['VSL aprovada no Squad', 'VSL entregue'])
+        record = TC.exigir('1.0')
+        self.assertEqual(record['total'], 2)
+        self.assertTrue(record['primeira_base'])
+        copy = self.auto / 'VSL entregue'
+        self.assertEqual((copy / '_fonte.mp4').read_bytes(), b'video')
+        self.assertTrue((copy / TC.ORIGEM).is_file())
+        # Depois da cópia, o editor mexe no projeto: a cópia guarda a entrega como estava.
+        (self.work / 'Fatiador/VSL entregue/trocas/plano.json').write_text('{"itens": []}')
+        TC.montar(self.auto)
+        self.assertIn('"aprovado": true', (copy / 'trocas/plano.json').read_text())
+
+    def test_without_hard_links_copies_only_what_the_check_reads(self):
+        with mock.patch.object(TC.os, 'link', side_effect=OSError('outro disco')):
+            TC.montar(self.auto)
+        copy = self.auto / 'VSL entregue'
+        self.assertTrue((copy / '_fonte.mp4').is_file())
+        self.assertTrue((copy / 'trocas/visuais/deteccao/quadro.jpg').is_file())
+        self.assertFalse((copy / 'trocas/gerados/fala.wav').exists())
+
+    def test_new_vsl_that_does_not_run_leaves_the_set_for_good(self):
+        self.results = [resultado('VSL aprovada no Squad'), {'vsl': 'VSL entregue', 'erro': 'KeyError: x', 'igual': False}]
+        record = TC.exigir('1.0')
+        self.assertEqual(record['fora_da_base'], 1)
+        self.assertTrue((self.auto / '_fora-VSL entregue').is_dir())
+        self.assertEqual(TC.montar(self.auto), [])
+        self.assertEqual([p.name for p in TC.casos(self.auto)], ['VSL aprovada no Squad'])
+
+    def test_set_is_capped(self):
+        for i in range(TC.MAX_AUTOMATICO + 2):
+            projeto(self.work / 'Fatiador', f'Extra {i:02d}')
+        TC.montar(self.auto)
+        self.assertEqual(len(TC.casos(self.auto)), TC.MAX_AUTOMATICO)
+
+    def test_installed_app_is_found(self):
+        home = self.app.parent.parent.parent
+        (home / 'Library').mkdir()
+        (home / 'Application Support').rename(home / 'Library/Application Support')
+        with mock.patch.object(TC.Path, 'home', lambda: home), mock.patch.dict(os.environ, {'APPDATA': str(home / 'x')}):
+            found = APPS()
+        self.assertIn((home / 'Library/Application Support/Ripagem Maker Electron/Aplicativo').resolve(), found)
+        self.assertEqual(found[0], TC.ROOT)
 
 
 if __name__ == '__main__':
