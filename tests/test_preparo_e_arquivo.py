@@ -45,6 +45,26 @@ class PrepareOnArrivalTests(EsteiraCase):
         with patch.object(S, 'demands', side_effect=AssertionError('não deveria consultar')):
             self.assertEqual(E.squad_candidates(), [])
 
+    def test_batch_arrival_starts_one_per_sync_without_losing_the_rest(self):
+        E.preferences({'preparar_ao_chegar': True})
+        self.assertEqual(self.candidates(inbox()), [])
+        both = inbox(('a', 'A', 'ripagem', 'a_iniciar', '2030-01-01'), ('b', 'B', 'ripagem', 'a_iniciar', '2030-01-02'))
+        self.assertEqual(self.candidates(both), ['a'])
+        E._mark_seen('a')  # começou (squad_auto_start marca depois do início)
+        self.assertEqual(self.candidates(both), ['b'], 'a segunda task nova não vira histórico')
+        # Se o início falhar (sem marcar), tenta de novo na próxima leitura.
+        self.assertEqual(self.candidates(both), ['b'])
+
+    def test_restored_history_task_waits_for_the_click(self):
+        old = inbox(('x', 'X', 'ripagem', 'a_iniciar', '2030-01-01'))
+        with patch.object(S, 'demands', return_value=old):
+            E.dismiss_squad('x', True, 'X')
+        E.preferences({'preparar_ao_chegar': True})
+        self.assertEqual(self.candidates(old), [])
+        with patch.object(S, 'demands', return_value=old):
+            E.dismiss_squad('x', False)
+        self.assertEqual(self.candidates(old), [], 'restaurada é histórico: espera o clique')
+
     def test_due_today_starts_even_if_it_was_already_there(self):
         today = time.strftime('%Y-%m-%d')
         E.preferences({'preparar_ao_chegar': True})
@@ -118,16 +138,62 @@ class VoicesWaitTests(unittest.TestCase):
         self.assertNotEqual(E.project_state(self.out)['acao']['tipo'], 'gerar-vozes')
 
 
+class VoicesReleaseOnlyAtTheStop(VoicesWaitTests):
+    def test_retry_before_the_stop_does_not_release_voices(self):
+        state = A.load(self.out)
+        state['config'] = dict(state['config'], aguardar_vozes=True)
+        T.write(A.path(self.out), state)
+        with patch.object(A, 'submit') as submit:
+            A.release_voices(self.out)
+        submit.assert_called_once()
+        self.assertFalse(A.load(self.out).get('vozes_liberadas'), '"Tentar novamente" em outra etapa não gasta créditos de voz')
+
+    def test_archived_during_transcription_stays_paused(self):
+        config = A.load(self.out)['config']
+        with patch.object(A, 'submit') as submit:
+            A.initialize(self.out, config, 'Oldbrand', hold=True)
+        submit.assert_not_called()
+        state = A.load(self.out)
+        self.assertEqual((state['estado'], state['pausa_manual']), ('pausado', True))
+
+    def test_hold_stops_automatic_retries(self):
+        state = A.load(self.out)
+        state.update(estado='pausado', pausa_manual=False, nova_tentativa_em=time.time() - 1, falha_passageira=True)
+        T.write(A.path(self.out), state)
+        A.hold(self.out)
+        state = A.load(self.out)
+        self.assertTrue(state['pausa_manual'])
+        self.assertIsNone(state['nova_tentativa_em'])
+        with patch.object(A, 'submit') as submit:
+            A.retry_due(self.out)
+        submit.assert_not_called()
+
+
 class ArchiveTests(EsteiraCase):
+    def test_new_voice_key_does_not_resume_an_archived_vsl(self):
+        from plataforma import projetos as PROJ
+        demand = E.add(base.TASK)
+        out = self.root / 'proj'
+        out.mkdir()
+        T.write(A.path(out), {'config': {}, 'estado': 'pausado', 'fase': 'vozes', 'pausa_manual': False,
+                              'mensagem': 'A chave do serviço de voz é inválida. (HTTP 401 · invalid_api_key)'})
+        E.update(demand['id'], arquivada=True)
+        with patch.object(E, 'project_dir', side_effect=lambda d: out), \
+             patch.object(PROJ, 'listing', return_value=[{'caminho': str(out)}]), \
+             patch.object(A, 'submit') as submit:
+            self.assertEqual(E.resume_after_voice_key(), 0)
+            submit.assert_not_called()
+            E.update(demand['id'], arquivada=False)
+            self.assertEqual(E.resume_after_voice_key(), 1)
+
     def test_archive_from_home_hides_pauses_and_restores(self):
         demand = E.add(base.TASK)
         out = self.root / 'proj'
         out.mkdir()
         E.update(demand['id'], pasta=out.name)
-        with patch.object(E, 'project_dir', return_value=out), patch.object(A, 'active', return_value=object()), \
-             patch.object(A, 'pause') as pause:
+        with patch.object(E, 'project_dir', return_value=out), patch.object(A, 'hold') as hold:
             E.act(demand['id'], 'arquivar', {'valor': True})
-        pause.assert_called_once_with(out)
+        hold.assert_called_once_with(out)
         card = next(c for c in E.board()['itens'] if c['id'] == demand['id'])
         self.assertTrue(card['arquivada'])
         self.assertNotIn(demand['id'], E.auto_candidates())

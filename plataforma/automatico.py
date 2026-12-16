@@ -68,15 +68,29 @@ def validate(config, prices):
             'aguardar_vozes': config.get('aguardar_vozes') is True}
 
 
-def initialize(out, config, product):
+def initialize(out, config, product, hold=False):
     if config.get('forma_produto'):
         from . import forma_video as FVID
         form = config.get('forma') or {}
         FVID.choose(out, {'original': form.get('origem') if form.get('ativo') else config['forma_produto'], 'novo': config['forma_produto']})
     with T.LOCK:
-        T.write(path(out), {'config': config, 'produto': product or '', 'estado': 'preparando',
-                            'fase': 'textos', 'mensagem': 'Transcrição concluída.', 'textos': False})
-    return submit(out)
+        T.write(path(out), {'config': config, 'produto': product or '', 'estado': 'pausado' if hold else 'preparando',
+                            'fase': 'textos', 'textos': False, 'pausa_manual': bool(hold),
+                            'mensagem': 'Arquivada. Restaure e clique em Continuar para seguir.' if hold else 'Transcrição concluída.'})
+    return view(out) if hold else submit(out)
+
+
+def hold(out):
+    """VSL arquivada: para o que estiver rodando e impede retomadas sozinhas (novas tentativas, chave nova)."""
+    if active(out):
+        pause(out)
+    with T.LOCK:
+        state = load(out)
+        if state and state.get('estado') != 'concluido':
+            state.update(pausa_manual=True, nova_tentativa_em=None, falha_passageira=False)
+            if state.get('estado') in ('preparando', 'executando') and not active(out):
+                state['estado'] = 'pausado'
+            T.write(path(out), state)
 
 
 def jobs_for(out, kind=None):
@@ -154,7 +168,8 @@ def release_voices(out):
     """O editor pediu as vozes: libera e continua da etapa em que parou."""
     with T.LOCK:
         state = load(out)
-        if state and waiting_voices(state):
+        # Só no ponto de parada: um "Tentar novamente" de outra etapa não libera créditos de voz.
+        if state and state.get('preparada') and waiting_voices(state):
             state['vozes_liberadas'] = True
             state.pop('preparada', None)
             T.write(path(out), state)
@@ -387,6 +402,7 @@ def run(job, out):
         checkpoint(name, message, pausa_manual=False, nova_tentativa_em=None, falha_passageira=False)
 
     try:
+        state.pop('preparada', None)  # volta a valer só se a execução parar de novo antes das vozes
         phase('textos', 'Preparando as falas a partir da transcrição')
         prices = OT.active(out)
         # Ficha da equipe dos dois produtos (grafias já aprendidas, modo de uso): sem rede, segue com a local.

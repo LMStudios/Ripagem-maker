@@ -1,5 +1,11 @@
 # Notas de versão
 
+## 3.38.1
+- Preparar sozinho: quando chegam várias tasks juntas, cada uma começa na sua vez (antes, só a primeira começava). Uma task restaurada de "Não vou fazer" espera o seu clique.
+- As vozes só são liberadas pelo seu clique em "Gerar vozes e continuar". Um "Tentar novamente" de outra etapa não gasta créditos de voz.
+- VSL arquivada não volta a andar sozinha: nem quando termina uma transcrição que estava em andamento, nem com nova tentativa automática, nem quando você salva uma chave de voz nova.
+- "Recebidas do Squad" tira da lista a task que já começou sozinha. Dispensar uma task que já tinha começado também arquiva a VSL.
+
 ## 3.38.0
 - Nova opção em Ajustes → Ao receber uma demanda: "Preparar sozinho quando a task chega do Squad". Vem desligada. Ligada, a task nova de ripagem ou otimização atribuída a você já baixa a VSL, transcreve, prepara as falas e faz a leitura do produto antigo no vídeo, com a tela inicial aberta. Para antes das vozes: a VSL aparece como "Preparada" com o botão "Gerar vozes e continuar". A transcrição respeita os limites de minutos.
 - As tasks que já estavam na caixa quando a opção foi ligada esperam o seu clique, menos as que entregam de ontem a amanhã. Task em edição, ML e task que você tirou da tela nunca começam sozinhas.

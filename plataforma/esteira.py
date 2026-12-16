@@ -163,16 +163,17 @@ def preferences(changes=None):
             value = _clean_pref(key, value)
             turned_on |= key == 'preparar_ao_chegar' and value and not current[key]
             current[key] = value
-        if turned_on:
-            # Ao ligar, o que já está na caixa do Squad é histórico: só a task que chegar depois começa sozinha.
-            with LOCK:
-                local = _read(_squad_file(), {})
-                local.pop('vistas', None)
-                _write(_squad_file(), local)
-            _SQUAD_AUTO['at'] = 0.0
         cfg['esteira'] = current
         STORAGE.write_config(cfg)
-        return current
+    if turned_on:
+        # Ao ligar, o que já está na caixa do Squad é histórico: só a task que chegar depois começa sozinha.
+        # Fora do STORAGE.LOCK: open_demand segura LOCK e depois lê os ajustes (mesma ordem sempre).
+        with LOCK:
+            local = _read(_squad_file(), {})
+            local.pop('vistas', None)
+            _write(_squad_file(), local)
+        _SQUAD_AUTO['at'] = 0.0
+    return current
 
 
 def _clean_pref(key, value):
@@ -562,15 +563,20 @@ def squad_candidates(now=None):
         inbox = squad_inbox()['demandas']
     except (SquadError, OSError, ValueError, KeyError):
         return []
+    startable = lambda t: t.get('tipo_trabalho') in ('ripagem', 'otimizacao') and t.get('status') == 'a_iniciar'
     with LOCK:
         local = _read(_squad_file(), {})
         first = 'vistas' not in local
         seen = set(local.get('vistas') or [])
-        fresh = [t for t in inbox if str(t['id']) not in seen]
-        local['vistas'] = sorted(seen | {str(t['id']) for t in inbox})[-2000:]
+        ids = {str(t['id']) for t in inbox}
+        hidden = set(local.get('dispensadas') or {})
+        fresh = [t for t in inbox if str(t['id']) not in seen and not first]
+        # Vistas: tudo na primeira leitura (histórico); depois, só o que nunca vai começar sozinho.
+        # Task nova que ficou para a próxima leitura (limite de inícios) continua nova até começar.
+        marked = ids if first else {str(t['id']) for t in fresh if not startable(t)}
+        local['vistas'] = sorted(((seen | marked) & (ids | hidden)) | (hidden if first else set()))
         _write(_squad_file(), local)
-    eligible = [t for t in inbox if t.get('tipo_trabalho') in ('ripagem', 'otimizacao') and t.get('status') == 'a_iniciar'
-                and ((t in fresh and not first) or _due_soon({'prazo': t.get('prazo')}))]
+    eligible = [t for t in inbox if startable(t) and (t in fresh or _due_soon({'prazo': t.get('prazo')}))]
     running = 0
     for did, demand in load().items():
         try:
@@ -581,13 +587,22 @@ def squad_candidates(now=None):
     return [t['id'] for t in eligible[:max(0, min(AUTO_STARTS_PER_SYNC, MAX_RUNNING_STARTS - running))]]
 
 
+def _mark_seen(task_id):
+    with LOCK:
+        local = _read(_squad_file(), {})
+        if 'vistas' in local:
+            local['vistas'] = sorted(set(local['vistas']) | {str(task_id)})
+            _write(_squad_file(), local)
+
+
 def squad_auto_start(task_ids, profile=None):
     """Prepara a task do Squad sem o clique: baixa, transcreve e adianta falas e leitura do vídeo."""
     for task_id in task_ids:
         try:
             start_squad(task_id, profile, preparo=True)
-        except Exception:  # noqa: BLE001 - a task continua na caixa do Squad para o clique do editor
+        except Exception:  # noqa: BLE001 - a task continua na caixa do Squad; tenta na próxima leitura
             continue
+        _mark_seen(task_id)
 
 
 def dismiss_squad(task_id, value=True, titulo=None):
@@ -602,8 +617,14 @@ def dismiss_squad(task_id, value=True, titulo=None):
             hidden[task_id] = {'titulo': str(titulo or '')[:200], 'quando': _now()}
         else:
             hidden.pop(task_id, None)
+            if 'vistas' in local:  # restaurada volta para a caixa e espera o clique
+                local['vistas'] = sorted(set(local['vistas']) | {task_id})
         local['dispensadas'] = hidden
         _write(_squad_file(), local)
+        imported = 'squad-' + task_id in load()
+    if imported:
+        # Já tinha começado (ex.: preparada sozinha): arquiva a VSL também, o que pausa o trabalho.
+        archive('squad-' + task_id, value)
     return {'dispensadas': dismissed_squad()}
 
 
@@ -751,8 +772,7 @@ def archive(did, value=True):
     if out:
         from . import automatico as AUTO
         try:
-            if AUTO.active(out):
-                AUTO.pause(out)
+            AUTO.hold(out)
         except (OSError, ValueError):
             pass
     return demand
@@ -1358,12 +1378,15 @@ def pause(did):
 def resume_after_voice_key():
     """Chave de voz nova salva em Ajustes: retoma sozinho as VSLs que pararam por recusa da conta (chave, créditos)."""
     from . import automatico as AUTO, projetos as PROJ
-    # VSL arquivada não volta a andar sozinha.
-    folders = {project_dir(d) for d in load().values() if not d.get('arquivada')}
+    # VSL arquivada não volta a andar sozinha (nem pela lista de projetos, que inclui as da esteira).
+    demands = load().values()
+    folders = {project_dir(d) for d in demands if not d.get('arquivada')}
     try:
         folders |= {Path(p['caminho']) for p in PROJ.listing() if not PROJ.read_meta(Path(p['caminho'])).get('arquivado')}
     except (OSError, ValueError, KeyError):
         pass
+    archived = {Path(out).resolve() for out in (project_dir(d) for d in demands if d.get('arquivada')) if out}
+    folders = {out for out in folders if out and Path(out).resolve() not in archived}
     resumed = 0
     for out in folders:
         if not out:
@@ -2497,7 +2520,10 @@ def act(card_id, action, body=None, profile=None):
             AUTO.pause(out)
         elif action == 'arquivar':
             from . import projetos as PROJ
-            PROJ.write_meta(out, arquivado=body.get('valor', True) is not False)
+            value = body.get('valor', True) is not False
+            PROJ.write_meta(out, arquivado=value)
+            if value:
+                AUTO.hold(out)
         else:
             raise ValueError('Ação indisponível para este projeto.')
         return detail(card_id)

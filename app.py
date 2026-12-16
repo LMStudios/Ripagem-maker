@@ -1063,7 +1063,9 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
             DV.write(out, DV.load(out) | {'auto_erro': redact(str(visual_error))})
         if prod and prod.get('automatico'):
             from plataforma import automatico as AUTO
-            try:AUTO.initialize(out, prod['automatico'], prod.get('product'))
+            # Arquivada durante a transcrição: o projeto fica pausado, sem seguir para as vozes.
+            held = bool(prod.get('esteira')) and bool((ESTEIRA.load().get(prod['esteira']) or {}).get('arquivada'))
+            try:AUTO.initialize(out, prod['automatico'], prod.get('product'), hold=held)
             except (OSError, ValueError):
                 # A transcrição e a configuração já foram salvas. O projeto pode retomar pela interface.
                 pass

@@ -199,7 +199,7 @@
   const count = $('#rm-all-count', view);
   if (count) count.textContent = data.itens.filter(i => !i.arquivada).length;
   const all = $('#rm-all', view);
-  if (all) all.hidden = !data.itens.length;
+  if (all) all.hidden = !(data.itens.length || (state.dismissed || []).length);
   open.forEach(g => { const d = list.querySelector(`details[data-group="${g}"]`); if (d) d.open = true; });
   const warn = $('#rm-vsl-warning', view);
   if (warn) { warn.hidden = !data.aviso; warn.textContent = data.aviso || ''; }
@@ -252,6 +252,7 @@
   // Arquivar e restaurar direto da tela inicial. Os botões ficam dentro do link da VSL: o clique não abre a VSL.
   const redraw = () => { if (state.data) { drawToday(state.data); drawBoard(state.data); } };
   const setArchived = async (button, id, value) => {
+   state.changes = (state.changes || 0) + 1;  // uma leitura que já estava a caminho não desfaz o clique
    button.disabled = true;
    try {
     await act(id, 'arquivar', {valor: value});
@@ -273,6 +274,7 @@
    e.preventDefault(); e.stopPropagation();
    if (b.dataset.unarchive) return setArchived(b, b.dataset.unarchive, false);
    b.disabled = true;
+   state.changes = (state.changes || 0) + 1;
    try {
     state.dismissed = (await post('/api/esteira/squad/dispensar', {id: b.dataset.undismiss, valor: false})).dispensadas;
     toast('A task voltou para Recebidas do Squad.');
@@ -290,7 +292,15 @@
   };
   const refresh = async () => {
    if (!routeIs('/')) return stop();
-   try { state.data = await api('/api/esteira'); notifyChanges(state.data); drawToday(state.data); drawBoard(state.data); }
+   try {
+    const changes = state.changes || 0, data = await api('/api/esteira');
+    if (changes === (state.changes || 0)) { state.data = data; notifyChanges(state.data); drawToday(state.data); drawBoard(state.data); }
+    // Task do Squad que já começou (sozinha ou em outra aba) sai de "Recebidas do Squad".
+    const started = new Set((state.data?.itens || []).map(i => i.id));
+    document.querySelectorAll('#rm-squad-inbox [data-start-squad]').forEach(b => { if (started.has('squad-' + b.dataset.startSquad)) b.closest('li').remove(); });
+    const inbox = $('#rm-squad-inbox');
+    if (inbox && !inbox.hidden && inbox.querySelector('ul') && !inbox.querySelector('li')) inbox.hidden = true;
+   }
    catch (error) { const g = $('#rm-today'); if (g && !state.data) { $('#rm-today-title').textContent = 'Não foi possível carregar as demandas'; g.innerHTML = `<div class="banner err" role="alert">${esc(error.message)}</div>`; } }
    if (!routeIs('/')) return;
    const busy = (state.data?.itens || []).some(i => RUNNING.has(i.status));
@@ -323,7 +333,8 @@
     if (dismiss) {
      dismiss.disabled = true;
      try {
-      state.dismissed = (await post('/api/esteira/squad/dispensar', {id: dismiss.dataset.dismissSquad, valor: true, titulo: dismiss.dataset.titulo})).dispensadas;
+      state.changes = (state.changes || 0) + 1;
+     state.dismissed = (await post('/api/esteira/squad/dispensar', {id: dismiss.dataset.dismissSquad, valor: true, titulo: dismiss.dataset.titulo})).dispensadas;
       dismiss.closest('li').remove();
       if (!inbox.querySelector('li')) inbox.hidden = true;
       toast('Tirada da tela inicial. Está em Todas as demandas → Histórico arquivado.');
