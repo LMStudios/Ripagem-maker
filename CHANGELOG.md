@@ -1,5 +1,8 @@
 # Notas de versão
 
+## 3.38.4
+- Corrige a confirmação de pendências na tela da VSL. Depois de resolver os trechos, o editor consegue salvar o XML direto nessa tela.
+
 ## 3.38.3
 - Pendências de modo de uso e menções ao produto antigo aparecem na tela da própria VSL. Ouça o original e escolha corrigir ali mesmo ou manter o trecho com uma justificativa.
 

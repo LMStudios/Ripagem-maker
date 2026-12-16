@@ -1914,7 +1914,7 @@ def decide_delivery_audit(out, body):
             raise ValueError('A pendência mudou. Atualize a VSL.')
         plan = T.load(out)
         review = delivery_audit_review(out, state.get('mensagem', ''), plan)
-        if not review or review['itens'][0]['id'] != body.get('id'):
+        if not review or review['itens'][0]['id'] != body.get('pendencia'):
             raise ValueError('A pendência mudou. Atualize a VSL.')
         card = review['itens'][0]
         usage = review['categoria'] == 'uso'

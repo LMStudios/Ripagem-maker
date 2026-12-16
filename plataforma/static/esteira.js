@@ -1036,7 +1036,7 @@
     }
     if (kind === 'pendencia-entrega' || kind === 'manter-pendencia-entrega') {
      const manter = kind === 'manter-pendencia-entrega';
-     body = {id: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'corrigir',
+     body = {pendencia: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'corrigir',
       motivo: container.querySelector('[data-audit-reason]')?.value.trim(),
       texto: container.querySelector('[data-audit-text]')?.value.trim(),
       speaker: container.querySelector('[data-audit-speaker]')?.value};
