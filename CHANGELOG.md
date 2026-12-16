@@ -1,5 +1,9 @@
 # Notas de versão
 
+## 3.37.0
+- Conjunto de VSLs de teste (para quem mantém o app): `python qa/conjunto_vsls.py "<pasta>"`. A pasta tem uma subpasta por VSL já aprovada (a cópia da pasta do projeto). O app refaz a busca do produto e a etapa de textos da ripagem automática e compara com o que foi aprovado: quais falas troca, o texto novo (produto, preço/kit e modo de uso) e os momentos que recebem takes. Sai um relatório "igual/diferente" por VSL, com cada diferença e o tempo na VSL.
+- Não gera voz nem altera a pasta aprovada; trabalha numa cópia. Na primeira vez guarda o aprovado em gabarito.json, e as próximas versões do app comparam com ele.
+
 ## 3.36.0
 - A voz nova soa mais como a do mesmo speaker no vídeo original. O app mede o som desse speaker nas frases originais (graves, médios e agudos, em 7 faixas) e corrige a fala nova em no máximo 6 dB por faixa, sem mudar o volume, que continua igual ao do trecho original.
 - A correção só fica se, medida de novo, a fala nova ficou mais parecida com o original; senão a fala segue como veio. O relatório da fala guarda as faixas corrigidas e a diferença antes e depois.
