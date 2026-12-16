@@ -1746,6 +1746,18 @@ def project_state(out, detailed=False):
             review = {'tipo': 'identificar', 'titulo': 'Confirme o nome do produto antigo para a busca na imagem.',
                       'produto': plan.get('produto') or raw.get('produto', ''),
                       'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', ''), 'so_visual': True}
+        if phase == 'entrega' and message.startswith('Há ') and 'do produto antigo sem substituição concluída' in message:
+            from . import trocas as T
+            saved = T.flow_state(out) if plan.get('entrega_revisao') else {}
+            if saved.get('entrega_revisao_atual'):
+                return result | {'status': 'revisao', 'fase': phase,
+                                 'mensagem': 'XML de revisão pronto. Confira as pendências marcadas no Premiere.',
+                                 'entrega': saved['entrega_revisao'],
+                                 'acao': {'tipo': 'baixar-revisao', 'rotulo': 'Salvar XML de revisão'},
+                                 'secundaria': {'tipo': 'retomar', 'rotulo': 'Tentar entrega completa'}}
+            return result | {'status': 'revisao', 'fase': phase, 'mensagem': message,
+                             'acao': {'tipo': 'xml-revisao', 'rotulo': 'Entregar com pendências marcadas'},
+                             'secundaria': {'tipo': 'retomar', 'rotulo': 'Tentar novamente'}}
         # Erros que só o editor resolve nos Ajustes: repetir sozinho dá o mesmo erro.
         account = not review and AUTO.account_error(message)
         labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Buscar menções'}
@@ -2588,6 +2600,20 @@ def act(card_id, action, body=None, profile=None):
     body = body or {}
     if action == 'regerar-vsl':
         return regenerate_vsl(card_id, body.get('modo'), profile)
+    if action == 'xml-revisao':
+        from . import automatico as AUTO, trocas as T
+        if body.get('aceita_audio_original') is not True:
+            raise ValueError('Confirme que aceita manter o áudio original nos trechos marcados.')
+        out = (STORAGE.job_folder(card_id.split(':', 1)[1]) if card_id.startswith('projeto:')
+               else project_dir(load().get(card_id) or {}))
+        if not out or not STORAGE.is_job(out):
+            raise ValueError('Projeto não encontrado.')
+        with T.LOCK:
+            if AUTO.jobs_for(out) or (project_state(out).get('acao') or {}).get('tipo') != 'xml-revisao':
+                raise ValueError('A pendência mudou. Atualize a VSL antes de exportar.')
+            T.fast_delivery_job(T.M.Job('entrega-rapida', 'XML de revisão', None), out, True,
+                                revisao_pendencias=True)
+        return detail(card_id)
     if card_id.startswith('projeto:'):
         from . import automatico as AUTO
         out = STORAGE.job_folder(card_id.split(':', 1)[1])

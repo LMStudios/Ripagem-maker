@@ -219,6 +219,9 @@ class AutomaticFlowTests(unittest.TestCase):
     def test_blocked_voice_goes_back_to_the_voice_choice(self):
         self.check_refused_voice('O ElevenLabs bloqueou esta voz. (HTTP 403 · detected_blocked_voice)', 'bloqueou')
 
+    def test_short_clone_sample_offers_voice_choice_or_original(self):
+        self.check_refused_voice('A amostra é curta demais. (HTTP 400 · voice_sample_too_short)', 'curta demais')
+
     def check_refused_voice(self, error, expected_warning):
         sample = self.out / 'trocas/amostras/b.mp3'
         sample.parent.mkdir(parents=True, exist_ok=True)

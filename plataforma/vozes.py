@@ -76,6 +76,7 @@ REFUSALS={
     'payment_required':('A conta do serviço de voz precisa de pagamento ou de um plano que permita esta voz.','conta'),
     # Voz clonada que o ElevenLabs só libera depois da verificação (captcha de voz) no site.
     'detected_captcha_voice':('Esta voz exige verificação no ElevenLabs antes de gerar falas. Verifique a voz no site ou escolha outra voz para este speaker.','voz'),
+    'voice_sample_too_short':('A amostra é curta demais para clonar esta voz no ElevenLabs. Escolha uma voz existente ou mantenha o áudio original.','voz'),
     'detected_blocked_voice':('O ElevenLabs bloqueou esta voz. Escolha outra voz autorizada para este speaker.','voz'),
     'voice_access_denied':('Esta voz exige verificação no ElevenLabs antes de gerar falas. Verifique a voz no site ou escolha outra voz para este speaker.','voz'),
     'missing_permissions':('A chave do serviço de voz não tem permissão para gerar fala. Crie uma chave com acesso a Text to Speech.','conta'),

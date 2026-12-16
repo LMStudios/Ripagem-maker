@@ -1,5 +1,9 @@
 # Notas de versão
 
+## 3.31.6
+- Na tela simplificada da VSL, use **Entregar com pendências marcadas** quando uma menção do produto antigo bloquear o XML. Confirme para manter o áudio original nesses trechos e exportar as falas prontas e os takes, com marcadores para correção no Premiere.
+- Quando a amostra de um speaker é curta demais para clonagem, o app orienta a escolher uma voz existente ou manter o áudio original.
+
 ## 3.31.5
 - A troca de modo de uso não pega mais a forma de outro remédio. "Take the pill" logo depois de falar do Viagra (ou de receita, farmácia, outro medicamento) fica como está, e trechos antes da apresentação do produto só entram quando a forma é apresentada como dele ("this capsule", "one capsule"). O mesmo vale para a conferência final e para os marcadores "FORMA ANTIGA NA IMAGEM?".
 - Sem o modo de uso do produto novo na task, o app pergunta uma vez só ("Qual é o modo de uso do produto novo?") e readapta todas as frases com a dose certa. A resposta fica guardada para as próximas VSLs do mesmo produto.

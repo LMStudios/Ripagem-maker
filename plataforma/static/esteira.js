@@ -733,7 +733,9 @@
      if (output[key]) list.push({label, href: '/media/out/' + encodeURIComponent(output[key]) + '?dl=1', download: true, ghost: !!list.length});
     }
    } else if (a.tipo === 'estudio') list.push({label: a.rotulo || 'Abrir estúdio completo', href: studio(item, a.etapa, a.corrigir_produto), kind: 'estudio'});
-   else if (a.tipo === 'baixar') {
+   else if (a.tipo === 'baixar-revisao') {
+    list.push({label: a.rotulo, href: files(item.pasta, item.entrega.xml) + '?dl=1', download: true});
+   } else if (a.tipo === 'baixar') {
     const e = item.entrega || {}, rel = e.xml || e.pacote;
     list.push(rel ? {label: e.xml ? 'Salvar XML' : a.rotulo, href: files(item.pasta, rel) + '?dl=1', download: true, xml: e.xml, kind: 'baixar'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
    } else if (a.tipo === 'ajustes') list.push({label: a.rotulo, href: '#/ajustes', kind: 'ajustes'});
@@ -924,6 +926,10 @@
      return;
     }
     let body = {}, summary = '';
+    if (kind === 'xml-revisao') {
+     if (!window.confirm('Gerar o XML com as falas prontas? Os trechos sem substituição mantêm o áudio original e ficam marcados para correção no Premiere.')) return;
+     body = {aceita_audio_original: true};
+    }
     if (kind === 'novo-speaker') {
      const speaker = item.revisao.novos_disponiveis[newSpeakers.length];
      const card = stepCards()[stepAt];

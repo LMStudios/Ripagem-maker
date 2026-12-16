@@ -429,7 +429,8 @@ def run(job, out):
             failures_by_speaker = [(r['speaker'], r.get('erro', '')) for r in result['resultados'] if r.get('speaker')]
             unverified = {sp for sp, error in failures_by_speaker if 'exige verificação' in error}
             blocked = {sp for sp, error in failures_by_speaker if 'detected_blocked_voice' in error}
-            refused = unverified | blocked
+            short_samples = {sp for sp, error in failures_by_speaker if 'voice_sample_too_short' in error}
+            refused = unverified | blocked | short_samples
             created = {sp: v for sp, v in created.items() if sp not in refused}
             if refused:
                 with T.LOCK:
@@ -457,6 +458,9 @@ def run(job, out):
                 reasons = []
                 if blocked:
                     reasons.append('O ElevenLabs bloqueou a voz de: ' + ', '.join(sorted(blocked)) + '. Escolha outra voz autorizada.')
+                if short_samples:
+                    reasons.append('A amostra é curta demais para clonar a voz de: ' + ', '.join(sorted(short_samples)) +
+                                   '. Escolha uma voz existente ou mantenha o áudio original.')
                 if unverified - blocked:
                     reasons.append('As vozes de ' + ', '.join(sorted(unverified - blocked)) +
                                    ' exigem verificação no ElevenLabs. Verifique-as no site ou escolha outras vozes.')
