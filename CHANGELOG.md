@@ -1,5 +1,13 @@
 # Notas de versão
 
+## 3.39.0
+- O app confirma o nome do produto antigo com você antes de buscar as frases. Quando a task não diz o nome, ele mostra o nome que ouviu na VSL e espera o seu "Confirmar e buscar": nada é buscado nem trocado com um nome que ninguém confirmou. Antes, um nome mal escrito pela transcrição (ex.: "Eregummy" escrito "Arigami") era aceito sozinho e a busca pegava os trechos errados.
+- Grafias da transcrição: o cartão "Confirme o produto antigo" mostra as outras formas como a transcrição escreveu o nome (ex.: Arigami, Origami, Erigami), já marcadas, e até 3 frases com o nome destacado e o tempo na VSL. Se o nome certo for outro, corrija no campo: o nome que o app ouviu aparece marcado junto das outras grafias, e todos esses trechos são encontrados. Marcar outro nome sugerido traz junto todas as grafias dele. Em "Outra grafia" dá para incluir formas em duas palavras (ex.: Eri gummy).
+- Nome da task conferido com o áudio: quando a task (ou você) informa o nome, o app confere na transcrição. Se a transcrição não escreve esse nome, ou escreve outro com muito mais frequência, o cartão avisa (ex.: "A task diz Eregummy, mas a transcrição escreveu Arigami 10 vezes") antes de buscar. Quando o nome bate, nada muda: segue sozinho como antes.
+- Vale em todos os caminhos: Nova ripagem, piloto automático, tela da VSL, tasks do Squad e "Preparar sozinho". A VSL aparece em "Hoje" com "Confirmar nome". Depois do clique, o app busca as frases e continua sozinho, sem precisar de "Continuar". A transcrição e a leitura do vídeo já ficam prontas enquanto isso.
+- A pendência fica salva no projeto: fechar o app ou reabrir o projeto mostra o mesmo cartão. As grafias confirmadas vão para a ficha do produto, e a próxima VSL dele já as reconhece.
+- Otimização de preços e kits não muda: não busca o nome do produto e não pergunta nada.
+
 ## 3.38.1
 - Preparar sozinho: quando chegam várias tasks juntas, cada uma começa na sua vez (antes, só a primeira começava). Uma task restaurada de "Não vou fazer" espera o seu clique.
 - As vozes só são liberadas pelo seu clique em "Gerar vozes e continuar". Um "Tentar novamente" de outra etapa não gasta créditos de voz.

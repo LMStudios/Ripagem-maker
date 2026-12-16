@@ -110,7 +110,7 @@
     if (reviewStatus) {
       $('sl-visual-review').closest('.card').hidden = state?.tem_video===false || !!window.SwapUX?.plan?.somente_valores;
       $('sl-visual-review').textContent = window.OldProductUX?.busy ? 'Acompanhar busca na imagem' : 'Revisar produto na imagem';
-      reviewStatus.textContent = state?.nome_confirmado===false ? 'Confirme o nome do produto em Falas para iniciar a busca.' : pending ? pending+' aparição(ões) para conferir antes de finalizar os takes.' :
+      reviewStatus.textContent = state?.nome_confirmado===false ? 'Confirme o produto antigo em Falas para iniciar a busca.' : pending ? pending+' aparição(ões) para conferir antes de finalizar os takes.' :
         window.OldProductUX?.busy ? 'Busca visual em andamento. Você pode continuar preparando os takes.' :
         state?.analise && !state.desatualizado ? 'Busca concluída. Confira os resultados e a cobertura.' :
         'Encontre aparições do produto antigo que precisam de cobertura em V2.';
@@ -167,7 +167,9 @@
   const stage33 = () => speechStage('speech-listen');
   // Próxima etapa pela barra de etapas, quando o fluxo libera e a etapa não tem botão próprio.
   const stepButton = n => { const b = nav.querySelector(`[data-flow-step="${n}"]`); return b && !b.disabled ? Object.assign(b, {slLabel: 'Continuar para ' + b.textContent.trim()}) : null; };
-  const primaryOf = {1: () => $('go'), 3: () => { const next = document.querySelector('[data-w-panel="3"] [data-w-next]'); return next && !next.hidden ? null : speechStage('speech-texts') ? $('swap-all') : speechStage('speech-generate') ? $('voice-next') : stage33() && !$('swap-approve-all-audio')?.disabled ? $('swap-approve-all-audio') : stepButton(4); }, 4: () => { const v = window.VisualUX?.state; if(v?.sem_takes)return stepButton(6); return v?.prepared && !v.issues?.length && !v.cobertura_desatualizada ? stepButton(6) : $('flow-auto-takes'); }, 5: () => $('flow-approve-preview'), 6: () => $('final-xml-files')?.querySelector('a[data-studio-xml]') || $('final-xml'), 7: () => $('final-caption-save')};
+  // Nome do produto antigo ainda não confirmado: a única ação de Falas é "Confirmar e buscar" do cartão.
+  const nameConfirm = () => { const b = document.querySelector('[data-w-panel="3"] [data-name-card] [data-name-confirm]'); return b && !b.closest('[hidden]') ? b : null; };
+  const primaryOf = {1: () => $('go'), 3: () => { const name = nameConfirm(); if (name) return name; const next = document.querySelector('[data-w-panel="3"] [data-w-next]'); return next && !next.hidden ? null : speechStage('speech-texts') ? $('swap-all') : speechStage('speech-generate') ? $('voice-next') : stage33() && !$('swap-approve-all-audio')?.disabled ? $('swap-approve-all-audio') : stepButton(4); }, 4: () => { const v = window.VisualUX?.state; if(v?.sem_takes)return stepButton(6); return v?.prepared && !v.issues?.length && !v.cobertura_desatualizada ? stepButton(6) : $('flow-auto-takes'); }, 5: () => $('flow-approve-preview'), 6: () => $('final-xml-files')?.querySelector('a[data-studio-xml]') || $('final-xml'), 7: () => $('final-caption-save')};
   const proxy = make('button', 'sl-primary'); proxy.type = 'button'; proxy.hidden = true;
   let target = null, movedRow = null, rowHome = null;
   proxy.onclick = () => {

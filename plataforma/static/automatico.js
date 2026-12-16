@@ -140,7 +140,12 @@
     $('auto-status').textContent = state.job?.passo || state.mensagem;
     $('auto-stop').hidden = !isRunning();
     $('auto-resolve').hidden = isRunning() || state.estado !== 'pausado';
-    $('auto-resume').hidden = $('auto-resolve').hidden;
+    // Esperando o nome do produto antigo: só o cartão "Confirme o produto antigo" continua (sem "Retomar").
+    $('auto-resume').hidden = $('auto-resolve').hidden || !!state.aguardando_nome;
+    if (state.aguardando_nome && state.produto_confirmar && !window.RMPendingName && typeof showNameCard === 'function') {
+      window.RMPendingName = state.produto_confirmar;
+      showNameCard(state.produto_confirmar);
+    }
     if (state.estado === 'concluido') fileLinks(state.entrega);
   }
 
@@ -186,6 +191,13 @@
   function openProductCorrection() {
     document.querySelector('[data-flow-step="3"]')?.click();
     $('speech-texts')?.click();
+    // Nome ainda não confirmado: o cartão único "Confirme o produto antigo" (o mesmo da tela da VSL).
+    const card = document.querySelector('#product-confirmation:not([hidden]) [data-name-input]');
+    if (card) {
+      card.scrollIntoView({block: 'center'});
+      card.focus({preventScroll: true});
+      return;
+    }
     const field = $('prod2');
     if (!field) return;
     const controls = field.closest('details');
@@ -204,7 +216,7 @@
   }
 
   $('auto-resolve').onclick = () => {
-    if (/produto original em Falas/i.test(current.mensagem)) {
+    if (current.aguardando_nome || /produto original em Falas/i.test(current.mensagem)) {
       openProductCorrection();
     } else if (current.fase === 'vozes') {
       document.querySelector('[data-flow-step="3"]').click();
@@ -231,6 +243,7 @@
     finally { button.disabled = false; }
   };
   document.addEventListener('ripagem:project-opened', poll);
+  document.addEventListener('ripagem:produto-confirmado', poll);
   document.addEventListener('swap:render', () => { if (current?.estado === 'concluido') poll(); });
 
   // Produto novo e original são pedidos uma vez, nos campos principais da Nova ripagem.

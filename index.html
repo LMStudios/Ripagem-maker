@@ -2,6 +2,7 @@
 <html lang="pt-BR">
 <head>
 <script src="/static/rm-core.js?v=3.26.0"></script>
+<script src="/static/nome-produto.js?v=3.39.0"></script>
 <script src="/static/tema.js?v=3.17.0"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -339,34 +340,39 @@ function renderFrases(frases,resumo,novo,det,metrics=null,rebuild=true){
   $("exp-result").innerHTML="";
   $("exp-premiere").disabled=!FR.length;
   $("fcard").classList.remove("hidden");
-  const candidates=det?[{nome:det.product,mencoes:det.mencoes},...(det.alternativas||[])]:[];
-  const detBox=$("det");
-  detBox.innerHTML=det?(det.confirmar?"Confirme o nome do produto original para buscar as menções.":`Identificado: <b>${esc(det.product)}</b>. Pode corrigir o nome abaixo.`)
-    :(resumo?"Produto informado por você. Para mudar, edite abaixo e clique em Buscar de novo.":"Não consegui identificar o produto sozinho. Digite o nome abaixo e clique em Buscar de novo.");
-  for(const a of candidates){
-    const b=document.createElement('button');b.type='button';b.className='ghost';b.style.marginLeft='6px';
-    b.textContent=a.nome;b.onclick=()=>useAlt(a.nome);detBox.append(b);
-  }
+  // Nome do produto antigo ainda não confirmado: um cartão só, igual ao da tela da VSL (nome-produto.js).
+  const pending=window.RMPendingName||null;
+  $("det").textContent=pending?"Confirme o nome do produto antigo para o app buscar as frases.":(resumo?"Para mudar o produto, use Ajustar produto e refazer a busca.":"Escreva o nome do produto em Ajustar produto e refazer a busca.");
   $('troca-metrics').innerHTML=metrics&&metrics.primeira_mencao_ms!==null?[['Primeira menção',fmt(metrics.primeira_mencao_ms)],['Janela de troca até o final',fmt(metrics.janela_troca_ms)],['Áudio das frases a substituir',fmt(metrics.soma_frases_ms||0)]].map(([title,value])=>`<div class="card" style="flex:1;min-width:170px;margin:0"><div class="meta">${title}</div><strong style="font-size:24px">${value}</strong></div>`).join(''):'';
-  let confirmation=$('product-confirmation');
-  if(!confirmation){
-    confirmation=document.createElement('section');confirmation.id='product-confirmation';confirmation.className='card';
-    $('wizard-slot-3').prepend(confirmation);
-  }
-  confirmation.hidden=!det;
-  if(det){
-    confirmation.innerHTML=`<h3>Produto antigo</h3><p>${det.confirmar?'Confira a sugestão antes de buscar as menções.':'Confirme o nome sugerido para iniciar a busca na imagem.'} <strong>${esc(det.product)}</strong></p>${(det.exemplos||[]).map(e=>`<p class="meta">${fmt(e.inicio_ms)} · ${esc(e.texto)}</p>`).join('')}`;
-    for(const candidate of candidates){
-      const button=document.createElement('button');button.type='button';button.className='ghost';button.textContent=candidate.nome===det.product?'Confirmar '+candidate.nome:candidate.nome;
-      button.onclick=()=>useAlt(candidate.nome);confirmation.append(button);
-    }
-    const edit=document.createElement('button');edit.type='button';edit.className='ghost';edit.textContent='Corrigir nome';edit.onclick=()=>editOriginalProduct(edit,det.product);confirmation.append(edit);
-  }
+  if(pending||$('product-confirmation'))showNameCard(pending);
   $("resumo").textContent=resumo||"";
   $("flist").innerHTML="";
   $("cpNew").classList.toggle("hidden",!novo||!FR.length);
-  if($("prod2").value.trim())return window.loadSwapPlan?.(rebuild);
+  if(!pending&&$("prod2").value.trim())return window.loadSwapPlan?.(rebuild);
 
+}
+function showNameCard(pending){
+  let box=$('product-confirmation');
+  if(!box){box=document.createElement('section');box.id='product-confirmation';$('wizard-slot-3').prepend(box);}
+  box.hidden=!pending;
+  if(!pending){box.innerHTML='';return;}
+  box.innerHTML=window.RMNomeProduto.html(pending);
+  const button=box.querySelector('[data-name-confirm]'),status=box.querySelector('[data-name-status]');
+  button.onclick=async()=>{
+    let chosen;try{chosen=window.RMNomeProduto.read(box);}catch(e){status.textContent=e.message;return;}
+    window.Telemetria?.evento('produto_confirmado',{origem:pending.origem||'',corrigido:chosen.nome!==pending.nome});
+    button.disabled=true;status.textContent='Buscando as frases de '+chosen.nome+'…';
+    try{
+      const r=await fetch('/fatiador/produto/confirmar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder,...chosen})});
+      const d=await r.json();if(!r.ok)throw Error(d.erro||'Não foi possível confirmar o nome.');
+      window.RMPendingName=null;
+      $("prod2").value=d.produto;$("alias2").value=d.produto_aliases||'';if(d.produto_novo)$("novo2").value=d.produto_novo;
+      // Piloto automático: o servidor já refez o plano e continuou sozinho. Sem ele, o plano é montado aqui.
+      await renderFrases(d.frases,d.resumo,$("novo2").value,null,d.metricas,!d.automatico_retomado);
+      window.OldProductUX?.refresh(true);
+      document.dispatchEvent(new CustomEvent('ripagem:produto-confirmado',{detail:d}));
+    }catch(e){status.textContent=e.message;button.disabled=false;}
+  };
 }
 function focusOriginalProduct(){
   const step=document.querySelector('[data-flow-step="3"]');
@@ -379,6 +385,9 @@ function focusOriginalProduct(){
 }
 // Caixa de correção no próprio lugar do botão: não depende de abrir outra etapa ou painel recolhido.
 function editOriginalProduct(anchor,suggestion){
+  // Nome ainda não confirmado: o cartão "Confirme o produto antigo" já é o lugar da correção.
+  const pendingCard=document.querySelector('#product-confirmation:not([hidden]) [data-name-input]');
+  if(pendingCard){const step=document.querySelector('[data-flow-step="3"]');if(step)step.click();else wizardStep(3);pendingCard.scrollIntoView({block:'center'});pendingCard.focus({preventScroll:true});return;}
   if(!anchor)return focusOriginalProduct();
   let box=anchor.nextElementSibling?.classList?.contains('product-fix')?anchor.nextElementSibling:null;
   if(box){box.querySelector('input').focus();return;}
@@ -404,7 +413,7 @@ $("redo").onclick=async()=>{
   if(!$("prod2").value.trim()){alert("Digite o nome do produto.");$("redo").disabled=false;$("redo").textContent="Buscar de novo";return}
   const before=new Map((window.SwapUX?.plan?.itens||[]).map(row=>[row.id,row]));
   try{const r=await fetch("/frases",{method:"POST",body:JSON.stringify({folder,product:$("prod2").value,aliases:$("alias2").value,novo:$("novo2").value,cut:$("cutp").checked})});
-    const d=await r.json(); if(!r.ok)throw new Error(d.erro); await renderFrases(d.frases,d.resumo,$("novo2").value,null,d.metricas);
+    const d=await r.json(); if(!r.ok)throw new Error(d.erro); window.RMPendingName=null; await renderFrases(d.frases,d.resumo,$("novo2").value,null,d.metricas,!d.automatico_retomado);
     window.OldProductUX?.refresh(true);
     const current=window.SwapUX?.plan?.itens;
     if(before.size&&current){
@@ -568,7 +577,8 @@ function showProject(s){
   });
   $("utts").innerHTML=s.clips.map(c=>`<div class="utt" data-k="${esc(c.speaker)}"><div class="t">${fmt(c.start)}</div>
     <div>${tag(c.speaker)}<p>${esc(c.text)}</p><span data-audio-placeholder="${url(c.file)}"></span></div></div>`).join("");
-  $("prod2").value=s.produto||$("prod").value;$("alias2").value=s.produto_aliases||$("alias").value;$("novo2").value=s.produto_novo||$("novo").value;
+  window.RMPendingName=s.produto_confirmar||null;
+  $("prod2").value=s.produto||(window.RMPendingName?'':$("prod").value);$("alias2").value=s.produto_aliases||(window.RMPendingName?'':$("alias").value);$("novo2").value=s.produto_novo||$("novo").value;
   renderFrases(s.frases,s.resumo_frases,s.produto_novo,s.detectado?{...s.detectado}:null,s.metricas,false);
   $("tcard").classList.remove("hidden");$("tres").innerHTML="";
   $("pcard").classList.remove("hidden");$("pdet").innerHTML="";$("pres").innerHTML="";$("pdetect").disabled=false;$("pdetect").textContent="Detectar preços e kits";PD=null;PR=[];PIGN=new Set();
@@ -695,7 +705,7 @@ initWizard();
 <script src="/static/entrega-identidade.js?v=3.16.30"></script>
 <script src="/static/primeiro-acesso.js?v=3.31.5"></script>
 <script src="/static/fluxo-pratico.js?v=3.25.0"></script>
-<script src="/static/deteccao-visual.js?v=3.16.29"></script>
+<script src="/static/deteccao-visual.js?v=3.39.0"></script>
 <script src="/static/legendas.js?v=3.10.1"></script>
 <script src="/static/legendas-video.js?v=1"></script>
 <script src="/static/otimizacao.js?v=3.24.0"></script>
@@ -704,7 +714,7 @@ initWizard();
 <script src="/static/fatiador-projeto.js?v=3.10.16"></script>
 <script src="/static/graphite.js?v=3.28.0"></script>
 <script src="/static/finalizacao.js?v=3.25.0"></script>
-<script src="/static/automatico.js?v=3.30.11"></script>
+<script src="/static/automatico.js?v=3.39.0"></script>
 <script src="/static/fluxo-guiado.js?v=3.30.11"></script>
 <script src="/static/audio-frase.js?v=3.16.24-r1"></script>
 <script src="/static/falas-visuais.js?v=3.31.15"></script>
@@ -720,7 +730,7 @@ initWizard();
 <link rel="stylesheet" href="/static/falas-layout.css?v=3.23.1">
 <link rel="stylesheet" href="/static/tema-squad.css?v=3.17.0">
 <link rel="stylesheet" href="/static/otimizacao-simples.css?v=1">
-<link rel="stylesheet" href="/static/design.css?v=3.31.18">
+<link rel="stylesheet" href="/static/design.css?v=3.39.0">
 <script src="/static/telemetria.js?v=3.23.1"></script>
 <script src="/static/shell.js?v=3.31.0"></script>
 <script src="/static/novidades.js?v=1"></script>
@@ -729,6 +739,6 @@ initWizard();
 <script src="/static/demonstracao.js?v=3.31.17"></script>
 <script src="/static/acoes-rapidas.js?v=3.25.0"></script>
 <script src="/static/ajuda.js?v=3.29.0"></script>
-<script src="/static/studio-layout.js?v=3.31.17"></script>
+<script src="/static/studio-layout.js?v=3.39.0"></script>
 </body>
 </html>

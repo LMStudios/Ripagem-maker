@@ -1528,11 +1528,12 @@ def pause(did):
         return view(did)
 
 
-def initialize_transcribed(did, out, config, product):
+def initialize_transcribed(did, out, config, product, name_pending=False):
     from . import automatico as AUTO
     with LOCK:
         demand = load().get(did) or {}
-        AUTO.initialize(out, config, product, paused=bool(demand.get('pausa_manual')), hold=bool(demand.get('arquivada')))
+        AUTO.initialize(out, config, product, paused=bool(demand.get('pausa_manual')), hold=bool(demand.get('arquivada')),
+                        name_pending=name_pending)
         if demand:
             update(did, pasta=out.name)
 
@@ -1875,9 +1876,35 @@ def _auto_retry(out, raw, auto, message):
     return None
 
 
+NAME_TITLE = 'Confirme o nome do produto antigo antes de o app buscar as frases.'
+
+
+def _name_review(out, plan, raw, *, so_visual=False):
+    """Cartão único 'Confirme o produto antigo' (mesmo desenho da tela manual)."""
+    from . import automatico as AUTO, nome_produto as NP, projetos as PROJ
+    suggestion = NP.public(out)
+    new = (suggestion or {}).get('novo') or plan.get('produto_novo') or PROJ.read_meta(out).get('produto_novo', '')
+    if suggestion:
+        return suggestion | {'tipo': 'identificar', 'titulo': NAME_TITLE, 'confirmar_nome': True, 'novo': new}
+    if AUTO.waiting_name(raw):
+        # Sugestão perdida (arquivo apagado): o mesmo cartão, com o nome em branco.
+        return {'tipo': 'identificar', 'titulo': NAME_TITLE, 'confirmar_nome': True, 'origem': 'detectado', 'nome': '',
+                'grafias': [], 'opcoes': [], 'exemplos': [], 'novo': new}
+    name = plan.get('produto') or (raw or {}).get('produto', '')
+    spellings = NP.clean_spellings(plan.get('produto_aliases', ''), name)
+    review = {'tipo': 'identificar', 'titulo': 'Confirme o nome do produto antigo para a busca na imagem.' if so_visual
+              else 'Confira o nome do produto na VSL.', 'nome': name, 'origem': 'atual', 'grafias': spellings,
+              'opcoes': [{'texto': s, 'marcada': True} for s in spellings], 'exemplos': [], 'novo': new,
+              # Campos antigos: telas abertas antes da atualização continuam funcionando.
+              'produto': name, 'aliases': plan.get('produto_aliases', '')}
+    if so_visual:
+        review['so_visual'] = True
+    return review
+
+
 def project_state(out, detailed=False):
     """Estado de um projeto (com ou sem demanda): andamento real e a única próxima ação."""
-    from . import automatico as AUTO
+    from . import automatico as AUTO, nome_produto as NP
     out = Path(out)
     raw = AUTO.load(out)
     auto = AUTO.view(out) if raw else {'ativo': False}
@@ -1886,6 +1913,12 @@ def project_state(out, detailed=False):
     result = {'pasta': out.name, '_out': out, 'etapas': rows, 'progresso': _progress(rows), 'automatico': auto.get('ativo', False)}
     if detailed:
         result['estimativa'] = estimates(out, plan)
+    if (NP.pending(out) or AUTO.waiting_name(raw)) and not auto.get('job'):
+        # Antes de buscar as frases, o editor confirma o nome (vale para projetos com ou sem piloto automático).
+        review = _name_review(out, plan, raw)
+        return result | {'status': 'revisao', 'fase': 'textos', 'mensagem': review.pop('titulo'), 'retomavel': False,
+                         'aguardando_nome': True, 'revisao': review, 'secundaria': None,
+                         'acao': {'tipo': 'identificar', 'rotulo': 'Confirmar e buscar'}}
     if auto.get('ativo'):
         phase = auto.get('fase') or 'textos'
         if auto['estado'] in ('preparando', 'executando') and auto.get('job'):
@@ -1942,13 +1975,9 @@ def project_state(out, detailed=False):
                         review['originais'] = _original_kits(source, source.stat().st_mtime_ns)
                 if not review and not plan.get('somente_valores') and (
                         'produto original em falas' in message.lower() or 'nenhuma fala para trocar' in message.lower()):
-                    review = {'tipo': 'identificar', 'titulo': 'Confira o nome do produto na VSL.',
-                              'produto': plan.get('produto') or raw.get('produto', ''),
-                              'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', '')}
+                    review = _name_review(out, plan, raw)
         if not review and phase == 'takes' and 'produto original em falas' in message.lower() and not plan.get('somente_valores'):
-            review = {'tipo': 'identificar', 'titulo': 'Confirme o nome do produto antigo para a busca na imagem.',
-                      'produto': plan.get('produto') or raw.get('produto', ''),
-                      'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', ''), 'so_visual': True}
+            review = _name_review(out, plan, raw, so_visual=True)
         if phase == 'entrega' and message.startswith('Há ') and 'do produto antigo sem substituição concluída' in message:
             from . import trocas as T
             saved = T.flow_state(out) if plan.get('entrega_revisao') else {}
@@ -1963,7 +1992,7 @@ def project_state(out, detailed=False):
                              'secundaria': {'tipo': 'retomar', 'rotulo': 'Tentar novamente'}}
         # Erros que só o editor resolve nos Ajustes: repetir sozinho dá o mesmo erro.
         account = not review and AUTO.account_error(message)
-        labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Buscar menções'}
+        labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Confirmar e buscar'}
         action = ({'tipo': 'takes', 'rotulo': 'Escolher takes'} if takes_folder else
                   {'tipo': 'ajustes', 'rotulo': 'Abrir Ajustes → Integrações'} if account else
                   {'tipo': 'regenerar', 'rotulo': 'Regenerar trecho'} if review and review['tipo'] == 'falha-voz' else
@@ -2326,8 +2355,19 @@ def _apply_review(out, action, body):
             else:
                 _resolve_script_alert(out, body)
     elif action == 'identificar':
-        from . import deteccao_visual as visual, otimizacao
+        from . import deteccao_visual as visual, nome_produto as NP, otimizacao, projetos as PROJ
+        if NP.pending(out) or AUTO.waiting_name(AUTO.load(out)):
+            # Nome sugerido pelo app (ou da task sem confirmação na transcrição): a mesma confirmação da tela manual.
+            # Ela busca as frases, refaz o plano e continua sozinha (arquivada ou pausada por você continua parada).
+            NP.confirm(out, body.get('nome') or body.get('produto'),
+                       body['grafias'] if 'grafias' in body else body.get('aliases', ''), body.get('novo') or None)
+            return
+        if 'nome' in body:
+            body = {'produto': NP.clean_name(body.get('nome')), 'novo': body.get('novo') or '',
+                    'aliases': ', '.join(NP.clean_spellings(body.get('grafias') or [], body.get('nome')))}
         product, aliases, new = (str(body.get(k) or '').strip() for k in ('produto', 'aliases', 'novo'))
+        # O produto novo vem da demanda ou do projeto: o cartão não pede esse nome de novo.
+        new = new or _plan(out).get('produto_novo') or PROJ.read_meta(out).get('produto_novo', '')
         if not product or not new or product.casefold() == new.casefold() or max(map(len, (product, aliases, new))) > 400:
             raise ValueError('Confira os nomes original e novo.')
         with T.LOCK:
