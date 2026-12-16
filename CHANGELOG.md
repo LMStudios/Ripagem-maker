@@ -1,5 +1,11 @@
 # Notas de versão
 
+## 3.35.0
+- A música de fundo não cai mais nas falas novas. O app separa a música do vídeo original só na janela de cada troca (25% maior que a frase, para caber a fala nova mais longa) e mantém a música por baixo da voz nova. Roda no próprio computador, enquanto os takes são preparados; para 20 trocas leva menos de um minuto a mais.
+- No XML, a música vai numa trilha de áudio própria ("MÚSICA SOB A FALA"), alinhada com a fala nova: baixe o volume ou desligue no Premiere se preferir. O áudio da montagem e o vídeo renderizado já saem com ela.
+- Nada piora: sem música no trecho, ou se a transcrição ainda ouvir a fala antiga na música separada, aquela troca fica como antes. Com a trilha separada do editor, a função não é usada.
+- Na primeira vez, o app baixa o separador de música (cerca de 67 MB), uma vez só.
+
 ## 3.34.0
 - Light leak na entrada e na saída de cada bloco de takes. Takes encostados um no outro formam um bloco só; a transição dura menos de 1 segundo, centrada no corte, numa trilha de vídeo acima dos takes no XML (mova ou apague no Premiere). Também entra no vídeo renderizado.
 - Dois light leaks muito perto um do outro (menos de meio segundo) ficam só no primeiro.

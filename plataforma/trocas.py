@@ -744,6 +744,13 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         start=MT.shift(a,layout['changes']);original_clip=clip(cuts if disabled else original,src,start,start+b-a,a,'audio','original-audio-'+str(i),not disabled)
         if not disabled and any(x<=a and b<=y for x,y in review_intervals):
             original_clip.find('name').text='PENDÊNCIA DE ÁUDIO · '+src.name
+    from . import trilha_continua as TC
+    music_state=TC.load(out);beds=[(e,TC.bed(out,e['row'],music_state)) for e in layout['changes']];beds=[(e,b) for e,b in beds if b]
+    music_track=ET.SubElement(audio,'track') if beds else None
+    for i,(e,item) in enumerate(beds):
+        # A4: a música original separada, por baixo da fala nova. Baixe ou desligue no Premiere se preferir.
+        c=clip(music_track,Path(out)/item['arquivo'],e['start'],e['end'],0,'audio','trilha-fala-'+str(i))
+        c.find('name').text='MÚSICA SOB A FALA · '+Path(item['arquivo']).name
     for i,e in enumerate(layout['changes']):
         a,b,row=e['start'],e['end'],e['row']
         clip(replacement,Path(out)/row['audio']['fit'],a,b,0,'audio','novo-'+str(i))
@@ -889,7 +896,9 @@ def mix(job,out):
     if plan.get('modo_duracao')=='expandir' or MT.margin_ms() or plan.get('trilha',{}).get('modo')=='separada':
         return MT.audio_mix(job,out,rows,info,dst)
     cmd=[M.FFMPEG,'-y','-v','error','-i',str(src)]
-    for row in rows:cmd+=['-i',str(Path(out)/row['audio']['fit'])]
+    from . import trilha_continua as TC
+    music=TC.load(out)
+    for row in rows:cmd+=['-i',str(TC.voice_file(out,row,music))]
     mute='+'.join(f"between(t,{r['inicio_ms']/1000:.6f},{r['fim_ms']/1000:.6f})" for r in rows)
     fc=[f"[0:a:0]aresample=48000,aformat=channel_layouts=stereo,volume=0:enable='{mute}'[base]"]
     for i,row in enumerate(rows,1):fc.append(f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,adelay={row['inicio_ms']}:all=1[a{i}]")

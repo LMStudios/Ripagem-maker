@@ -111,6 +111,8 @@ def parts(job,out,rows,visuals,info,leaks_on=True):
     return {'changes':changes,'video':video,'visuals':overlays,'avatares':avatars,'light_leaks':leaks,'frames':frames+offset,'extra_frames':offset}
 
 def audio_mix(job,out,rows,info,target):
+    from . import trilha_continua as TC
+    music=TC.load(out)
     changes=edits(out,rows,info);pieces=[];cursor=0;removed=0;frames=round(info['duration']*info['fps']);fps=info['fps']
     for i,e in enumerate(changes,1):
         left=mute_start(e['a'],max(cursor,e['price_start_frame']),fps)
@@ -135,7 +137,7 @@ def audio_mix(job,out,rows,info,target):
         for kind,a,b in pieces:
             if kind=='silence':args=[];chain=f'anullsrc=r=48000:cl=stereo,atrim=duration={b/fps:.9f}'
             elif kind=='old':args=['-ss',f'{a/fps:.9f}','-t',f'{(b-a)/fps:.9f}','-i',str(wav)];chain=f'[{n}:a]atrim=duration={(b-a)/fps:.9f}'
-            else:args=['-i',str(Path(out)/rows[a-1]['audio']['fit'])];chain=f'[{n}:a]apad,atrim=duration={b/fps:.9f}'
+            else:args=['-i',str(TC.voice_file(out,rows[a-1],music))];chain=f'[{n}:a]apad,atrim=duration={b/fps:.9f}'
             if args and len(subprocess.list2cmdline(inputs+args))>_ARGS_LIMIT:
                 parts.append(Path(temp)/f'lote{len(parts)}.wav');mix(inputs,chains,parts[-1],M.aac_args('x.wav'))
                 inputs=[];chains=[];n=0;chain=re.sub(r'^\[\d+:a\]','[0:a]',chain)

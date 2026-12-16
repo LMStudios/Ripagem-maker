@@ -248,6 +248,18 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(tracks[2].findtext('clipitem/file/media/audio/layout'), 'stereo')
         self.assertEqual(tracks[0].findtext('clipitem/file/media/audio/layout'), 'mono')
         self.assertEqual(tracks[1].findtext('clipitem/enabled'),'FALSE');self.assertEqual(tracks[2].findtext('clipitem/enabled'),'TRUE')
+        # Música separada pronta para a fala: entra como A4, alinhada com a fala nova de A3.
+        from plataforma import trilha_continua as TC
+        folder=TC.folder(self.out);folder.mkdir(parents=True,exist_ok=True)
+        for name in ('trilha_x.wav','fala_x.wav'):
+            subprocess.run([M.FFMPEG,'-y','-v','error','-f','lavfi','-i','anoisesrc=d=3:a=0.02',str(folder/name)],check=True)
+        row=T.load(self.out)['itens'][0]
+        T.write(TC.state_path(self.out),{'itens':{row['id']:{'status':'ok','arquivo':'trocas/trilha/trilha_x.wav','mix':'trocas/trilha/fala_x.wav','fit':row['audio']['fit'],'texto_hash':row['audio']['texto_hash']}}})
+        result=T.export_xml(self.out);tracks=ET.parse(self.out/result['xml']).findall('.//sequence/media/audio/track')
+        self.assertEqual(len(tracks),4)
+        self.assertTrue(tracks[3].findtext('clipitem/name').startswith('MÚSICA SOB A FALA'))
+        self.assertEqual([tracks[3].findtext('clipitem/start'),tracks[3].findtext('clipitem/end')],[tracks[2].findtext('clipitem/start'),tracks[2].findtext('clipitem/end')])
+        self.assertEqual(TC.voice_file(self.out,row),folder/'fala_x.wav')
         (self.out/'precos_TROCA.json').write_text(json.dumps({'mapa_qtd':{'1|frascos':'3'}}))
         with self.assertRaises(ValueError):T.export_xml(self.out)
 

@@ -123,6 +123,14 @@ def deliver(job, out, sem_previa=False, assinatura=None, automatic_job=None):
     current = state(out, automatic_job)
     if not current['pronto']: raise ValueError('Entrega incompleta: ' + ' '.join(current['pendencias']))
     sub = current['legenda']
+    # Música por baixo das falas novas: pronta na automática; aqui só completa o que faltar.
+    from . import trilha_continua as TC
+    try:
+        TC.prepare(job, out)
+    except Exception as error:  # noqa: BLE001 - sem a música separada, a entrega segue como antes
+        from . import ml_core as M
+        if isinstance(error, M.Cancelled):
+            raise
     # Mantém todas as verificações existentes de áudios, takes e assinatura.
     if sem_previa:
         result = T.fast_delivery_job(job, out, True, persist=False)
