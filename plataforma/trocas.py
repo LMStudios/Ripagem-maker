@@ -558,6 +558,7 @@ _AUDIO_PENDING_REASONS = {
     'sem_audio': 'Áudio ainda não preparado.',
     'audio_desatualizado': 'Áudio desatualizado.',
     'audio_nao_aprovado': 'Áudio ainda não aprovado.',
+    'modo_uso_pendente': 'Adaptação do modo de uso ainda não confirmada.',
     'audio_pendente_revisao': 'Outro ponto desta fala está pendente de revisão.',
 }
 
@@ -573,8 +574,14 @@ def _review_audio(out, plan, fps):
     if not coverage.get('ignorado') and review.get('resquicios') and review.get('assinatura') == preview_signature(out):
         raise ValueError('Revise os marcadores da conferência do áudio final antes de gerar o XML de revisão.')
 
-    selected = approved(plan) if any(r.get('aprovado') for r in plan['itens']) else []
+    # Adaptação sem confirmação não impede a revisão: o trecho segue com o áudio original e sai marcado.
+    waiting = [r for r in plan['itens'] if r.get('aprovado') and r.get('forma_pendente') and not r.get('forma_confirmada')]
+    ready = dict(plan, itens=[r for r in plan['itens'] if r not in waiting])
+    selected = approved(ready) if any(r.get('aprovado') for r in ready['itens']) else []
     pending = coverage['pendencias']
+    known = {p['id_fala'] for p in pending}
+    pending += [{'id': r['id'], 'id_fala': r['id'], 'status': 'modo_uso_pendente', 'inicio_ms': r['inicio_ms'],
+                 'fim_ms': r['fim_ms'], 'texto': r['original']} for r in waiting if r['id'] not in known]
     flagged = {p['id_fala'] for p in pending}
     omitted = set()
     rows = []
@@ -636,6 +643,7 @@ def organize_premiere_project(root, sequence, project_name):
         ('03 · Falas novas', ('novo-',)),
         ('04 · B-roll', ('broll-',)),
         ('05 · Trilha', ('trilha-',)),
+        ('06 · Efeitos sonoros', ('whoosh-',)),
     )
     root.remove(sequence)
     project = ET.SubElement(root, 'project')
@@ -819,6 +827,16 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             X.audio_level(c,10**(music.get('ganho_db',-18)/20))
             position=stop;index+=1
             if not music.get('repetir'):break
+    if layout.get('light_leaks') and not visual_only:
+        # Última trilha de áudio: um whoosh por light leak, no mesmo tempo. Baixe ou desligue no Premiere se preferir.
+        from . import light_leaks as LL
+        sound=LL.whoosh(job or M.Job('whoosh','Preparar whoosh',None));effects=ET.SubElement(audio,'track')
+        limit=math.floor(metadata(sound)['duration']*fps+1e-6)
+        for i,leak in enumerate(layout['light_leaks']):
+            stop=min(leak['end'],leak['start']+limit-leak['in'])
+            if stop<=leak['start']:continue
+            c=clip(effects,sound,leak['start'],stop,leak['in'],'audio','whoosh-'+str(i))
+            c.find('name').text='WHOOSH · light leak';X.audio_level(c,LL.WHOOSH_GAIN)
     from . import fechamento as FC
     skipped = []
     if not visual_only:
@@ -871,6 +889,9 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         identity['nome_sequencia'] = 'REVISÃO DE ÁUDIO - ' + identity['nome_sequencia']
         review_info = {'revisao_pendencias': True, 'completa': False, 'pendencias': coverage['pendencias'],
                        'total_pendencias': len(coverage['pendencias'])}
+    # Vermelho: trechos que ficaram com o áudio original e ainda precisam da mão do editor.
+    red=[*review_intervals,*((round(r['inicio_ms']*fps/1000),round(r['fim_ms']*fps/1000)) for r in skipped)]
+    X.paint(seq,[(lo,hi) for lo,hi in ((FC.position(MT.shift(a,layout['changes']),closures),FC.position(MT.shift(b,layout['changes']),closures)) for a,b in red) if hi>lo])
     organize_premiere_project(root, seq, identity['nome_sequencia'])
     dst=write_xml(root,Path(out)/'trocas',label,'Takes visuais' if visual_only else 'Troca de potes',sequence_name=identity['nome_sequencia'])
     manifest=dst.with_suffix('.json');write(manifest,{'nomenclatura':identity,'produto':plan['produto'],'produto_novo':plan['produto_novo'],'itens':rows,'visuais_v2':visuals,'broll_v3':[{k:b.get(k) for k in ('frase','arquivo','inicio_ms','fim_ms','texto','status','candidato')} for b in brolls],'avatar_heygen':[{'fala':t['row']['id'],'speaker':t['row']['speaker'],'arquivo':Path(t['path']).relative_to(out).as_posix() if Path(t['path']).is_relative_to(out) else str(t['path']),'inicio_frame':t['start'],'fim_frame':t['end'],'inicio_final':FC.position(t['start'],closures),'fim_final':FC.position(t['end'],closures),'video_id':t.get('video_id'),'motor':t.get('motor'),'sincronia_ms':t.get('sincronia_ms'),'marcador':'AVATAR HEYGEN · Speaker '+t['row']['speaker']} for t in layout.get('avatares',[])],'ajustes_manuais_autorizados':VIS.load(out).get('manual_markers',[]) if VIS.path(out).exists() else [],'produto_antigo_na_imagem':[{k:r.get(k) for k in ('inicio_ms','fim_ms','motivo','antes_da_mencao','motivos','origem')} for r in old_product],'pendencias_visuais':[{'inicio_ms':m['start'],'fim_ms':m['end'],'premiere_inicio_s':m.get('premiere_inicio_s'),'premiere_fim_s':m.get('premiere_fim_s'),'aparicoes':m.get('aparicoes',[]),'marcador':'PENDÊNCIA VISUAL · produto antigo'} for m in visual_pending],'modo_duracao':plan.get('modo_duracao','fixo'),'margem_fala_ms':MT.margin_ms(),'trilha':music,'expansao_frames':layout['extra_frames'],'margens_removidas_frames':closed_frames,'deslocamentos':[{'inicio_original':e['a'],'fim_original':e['b'],'inicio_final':FC.position(e['start'],closures),'fim_final':FC.position(e['end'],closures),'acrescimo_frames':e['extra']} for e in layout['changes']],'referencia':'VSL preservada; quando a fala é maior, o restante é deslocado e o espaço extra recebe um zoom suave na última imagem (antes da apresentação) ou uma imagem do produto com zoom (depois dela). A1 mantém o restante original; A2 contém os trechos originais substituídos, desativados; A3 contém as novas falas correspondentes.','arquivo':str(dst.relative_to(out))})
@@ -1102,9 +1123,50 @@ def _same_audio_bytes(first, second):
     with first.open('rb') as previous, second.open('rb') as prepared:
         return all(chunk == prepared.read(len(chunk)) for chunk in iter(lambda: previous.read(1024**2), b''))
 
+def restore_full_sentences(out):
+    """Falas que versões anteriores reduziram à quantidade ("One gummy."): volta a frase inteira e pede voz nova."""
+    from . import formas as F
+    with LOCK:
+        if not plan_path(out).exists():return []
+        plan=load(out);config=plan.get('forma') or {}
+        if not config.get('ativo') or not F.bare_dose(config.get('uso_novo',''),config):return []
+        short=F.finish(config['uso_novo']).casefold();changed=[]
+        for row in plan['itens']:
+            if row['novo'].strip().casefold()!=short or len(row['original'].split())<=len(short.split())+1:continue
+            text,notes=F.adapt(row.get('forma_sem_adaptacao') or row['original'],config)
+            if text.strip().casefold()==short:continue
+            row.update(novo=text,base_novo=text,forma_avisos=notes,forma_pendente=F.pending(notes),forma_confirmada=False)
+            row['forma_residuos']=form_residue(row,text,config)
+            if row.get('audio'):row.setdefault('historico_audio',[]).append(row.pop('audio'))
+            changed.append(row['id'])
+        if changed:
+            # Na mesma volta, refaz as falas em que a conferência não ouviu o nome do produto ("Origami").
+            from . import conferencia_falas as CFA, editorial as E
+            name=plan.get('produto_novo','')
+            if E.split_name(name) and not plan.get('editorial',{}).get('pronuncia','').strip():
+                for row in plan['itens']:
+                    audio=row.get('audio') or {};heard=(audio.get('conferencia') or {}).get('ouvido')
+                    if audio.get('texto_enviado') and heard and re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',row['novo'],re.I) and not CFA.sounds_like(heard,name):
+                        row.setdefault('historico_audio',[]).append(row.pop('audio'))
+            plan['revisao']=None;plan.pop('previa',None);write(plan_path(out),plan)
+        return changed
+
+def reopen_reduced_delivery(out):
+    """VSL concluída com falas reduzidas: volta para a revisão e para antes das vozes, sem gastar créditos sozinha."""
+    from . import automatico as AUTO
+    with LOCK:
+        state=AUTO.load(out)
+        if state.get('estado')!='concluido' or AUTO.jobs_for(out) or not restore_full_sentences(out):return False
+        state['config']['aguardar_vozes']=True;state.pop('vozes_liberadas',None)
+        state.update(estado='pausado',fase='textos',entrega=None,pausa_manual=False,falas_regeradas_conferencia=[],
+                     mensagem='Há adaptações de modo de uso pendentes. Algumas falas tinham perdido parte da frase e foram refeitas: confira e continue.')
+        write(AUTO.path(out),state)
+        return True
+
 def fast_delivery_job(job,out,autorizado=False,preparar_apenas=False,*,persist=True,revisao_pendencias=False):
     """Autorização explícita em lote, sem visualização e sem chamar serviços de voz."""
     if autorizado is not True:raise ValueError('Autorize explicitamente a entrega sem conferir a prévia.')
+    restore_full_sentences(out)
     if revisao_pendencias is True:
         if preparar_apenas:
             raise ValueError('Gere o XML de revisão diretamente para marcar as pendências.')

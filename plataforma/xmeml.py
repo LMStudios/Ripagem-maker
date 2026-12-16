@@ -117,6 +117,34 @@ def master_clipitem(track, master_id, kind, media_file):
     return item
 
 
+# O Premiere grava e lê o nome em inglês em qualquer idioma. "Rose" (Rosa) é o vermelho da paleta padrão.
+REVIEW_LABEL = 'Rose'
+
+
+def paint(sequence, intervals, color=REVIEW_LABEL):
+    """Corta vídeo e áudio originais nos limites dos trechos a revisar e colore só essas partes."""
+    from copy import deepcopy
+    points = sorted({p for pair in intervals for p in pair})
+    for track in (sequence.find('media/video/track'), sequence.find('media/audio/track')):
+        for clip in list(track.findall('clipitem')) if track is not None and points else []:
+            start, end, ins, outs = (int(clip.findtext(k)) for k in ('start', 'end', 'in', 'out'))
+            if not any(a < end and b > start for a, b in intervals):
+                continue
+            bounds = [start, *[p for p in points if start < p < end], end]
+            index = list(track).index(clip)
+            track.remove(clip)
+            scale = (outs - ins) / (end - start)
+            for n, (a, b) in enumerate(zip(bounds, bounds[1:])):
+                part = deepcopy(clip)
+                if len(bounds) > 2:
+                    part.set('id', clip.get('id') + '-parte-' + str(n))
+                for key, number in (('start', a), ('end', b), ('in', ins + round((a - start) * scale)), ('out', ins + round((b - start) * scale))):
+                    part.find(key).text = str(number)
+                if any(x <= a and b <= y for x, y in intervals):
+                    value(ET.SubElement(part, 'labels'), 'label2', color)
+                track.insert(index + n, part)
+
+
 def source_track(clip, kind, index=1):
     st = ET.SubElement(clip, 'sourcetrack')
     value(st, 'mediatype', kind)

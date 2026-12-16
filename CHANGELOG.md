@@ -1,5 +1,27 @@
 # Notas de versão
 
+## 3.39.1
+- Junta a confirmação do nome do produto (3.39.0) com as correções da 3.38.2 à 3.38.6: falas inteiras, rótulo Rosa nos trechos a revisar, whoosh nos light leaks e pendências resolvidas na tela da VSL.
+
+## 3.39.0
+- O app confirma o nome do produto antigo com você antes de buscar as frases. Quando a task não diz o nome, ele mostra o nome que ouviu na VSL e espera o seu "Confirmar e buscar": nada é buscado nem trocado com um nome que ninguém confirmou. Antes, um nome mal escrito pela transcrição (ex.: "Eregummy" escrito "Arigami") era aceito sozinho e a busca pegava os trechos errados.
+- Grafias da transcrição: o cartão "Confirme o produto antigo" mostra as outras formas como a transcrição escreveu o nome (ex.: Arigami, Origami, Erigami), já marcadas, e até 3 frases com o nome destacado e o tempo na VSL. Se o nome certo for outro, corrija no campo: o nome que o app ouviu aparece marcado junto das outras grafias, e todos esses trechos são encontrados. Marcar outro nome sugerido traz junto todas as grafias dele. Em "Outra grafia" dá para incluir formas em duas palavras (ex.: Eri gummy).
+- Nome da task conferido com o áudio: quando a task (ou você) informa o nome, o app confere na transcrição. Se a transcrição não escreve esse nome, ou escreve outro com muito mais frequência, o cartão avisa (ex.: "A task diz Eregummy, mas a transcrição escreveu Arigami 10 vezes") antes de buscar. Quando o nome bate, nada muda: segue sozinho como antes.
+- Vale em todos os caminhos: Nova ripagem, piloto automático, tela da VSL, tasks do Squad e "Preparar sozinho". A VSL aparece em "Hoje" com "Confirmar nome". Depois do clique, o app busca as frases e continua sozinho, sem precisar de "Continuar". A transcrição e a leitura do vídeo já ficam prontas enquanto isso.
+- A pendência fica salva no projeto: fechar o app ou reabrir o projeto mostra o mesmo cartão. As grafias confirmadas vão para a ficha do produto, e a próxima VSL dele já as reconhece.
+- Otimização de preços e kits não muda: não busca o nome do produto e não pergunta nada.
+
+## 3.38.6
+- Trechos que ficaram com o áudio original e ainda precisam de revisão saem com o rótulo Rosa (o vermelho da paleta padrão do Premiere) no vídeo e no áudio, cortados no ponto exato, além do marcador.
+- VSL já concluída com falas reduzidas à quantidade ("One gummy.") volta para a revisão ao ser aberta, com a frase inteira refeita. As falas em que a conferência não ouviu o nome do produto também pedem voz nova. O app para antes das vozes e só gasta créditos com o seu clique; os áudios antigos continuam guardados.
+- O XML de revisão aceita adaptações de modo de uso ainda não confirmadas: o trecho sai com o áudio original e marcado.
+
+## 3.38.5
+- Corrige falas que saíam quase mudas. Quando o modo de uso informado era só a quantidade ("One gummy"), o app trocava a frase inteira por ele e o resto virava silêncio. Agora troca a forma e a quantidade dentro da frase e mantém o restante. Frequência ou efeito do produto antigo continuam pedindo a sua conferência.
+- Nomes colados a uma palavra comum, como EREGUMMY, vão separados para o serviço de voz ("Ere Gummy"), para não saírem como "Origami". A pronúncia escrita pelo editor continua valendo. A legenda e o texto aprovado não mudam.
+- A conferência das falas ficou mais rigorosa com esses nomes ("eRegime" e "Eric Gummy" não passam mais) e avisa quando a fala nova ocupa menos da metade do trecho.
+- Cada light leak ganha um whoosh, numa trilha de áudio própria no XML. Abaixe ou desligue no Premiere se preferir.
+
 ## 3.38.4
 - Corrige a confirmação de pendências na tela da VSL. Depois de resolver os trechos, o editor consegue salvar o XML direto nessa tela.
 

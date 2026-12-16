@@ -246,7 +246,8 @@ class VisualTests(unittest.TestCase):
         audio=T.fit(self.job(),self.out,row,raw);T.record_audio(self.out,row['id'],audio);T.save(self.out,[{'id':row['id'],'aprovado':True}]);T.approve_audio(self.out,row['id'],audio['texto_hash'])
         result=T.export_xml(self.out);xml=ET.parse(self.out/result['xml'])
         self.assertEqual(len(xml.findall('.//sequence/media/video/track')),3)
-        tracks=xml.findall('.//sequence/media/audio/track');self.assertEqual(len(tracks),3)
+        tracks=xml.findall('.//sequence/media/audio/track');self.assertEqual(len(tracks),4)  # A4: whoosh dos light leaks
+        self.assertTrue(all(c.get('id').startswith('whoosh-') for c in tracks[3].findall('clipitem')))
         self.assertEqual(tracks[2].findtext('clipitem/file/media/audio/layout'), 'stereo')
         self.assertEqual(tracks[0].findtext('clipitem/file/media/audio/layout'), 'mono')
         self.assertEqual(tracks[1].findtext('clipitem/enabled'),'FALSE');self.assertEqual(tracks[2].findtext('clipitem/enabled'),'TRUE')
@@ -258,7 +259,7 @@ class VisualTests(unittest.TestCase):
         row=T.load(self.out)['itens'][0]
         T.write(TC.state_path(self.out),{'itens':{row['id']:{'status':'ok','arquivo':'trocas/trilha/trilha_x.wav','mix':'trocas/trilha/fala_x.wav','fit':row['audio']['fit'],'texto_hash':row['audio']['texto_hash']}}})
         result=T.export_xml(self.out);tracks=ET.parse(self.out/result['xml']).findall('.//sequence/media/audio/track')
-        self.assertEqual(len(tracks),4)
+        self.assertEqual(len(tracks),5)  # A5: whoosh
         self.assertTrue(tracks[3].findtext('clipitem/name').startswith('MÚSICA SOB A FALA'))
         self.assertEqual([tracks[3].findtext('clipitem/start'),tracks[3].findtext('clipitem/end')],[tracks[2].findtext('clipitem/start'),tracks[2].findtext('clipitem/end')])
         self.assertEqual(TC.voice_file(self.out,row),folder/'fala_x.wav')

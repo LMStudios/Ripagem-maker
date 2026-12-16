@@ -25,7 +25,7 @@
   const anchor=$('practical-take-config');anchor?host.insertBefore(panel,anchor):host.append(panel);
   // Atalho na etapa Falas: a leitura não depende das vozes e pode correr enquanto elas são geradas.
   const early=document.createElement('div');early.className='card';early.id='old-product-early';
-  early.innerHTML='<b>Busca automática do produto antigo na imagem</b><p class="meta">A leitura de quadros começa junto da transcrição. A busca pelo produto começa ao confirmar o nome original em Falas. Continue preparando as falas; confira as sugestões em Takes.</p><label class="op-auto-choice"><input type="checkbox" id="op-auto-early" checked> Buscar automaticamente neste projeto</label><button class="ghost" id="op-run-early">Refazer busca</button><p class="meta" id="op-mini" role="status"></p><button class="ghost" id="op-open-takes">Ver busca visual em Takes</button>';
+  early.innerHTML='<b>Busca automática do produto antigo na imagem</b><p class="meta">A leitura de quadros começa junto da transcrição. A busca pelo produto começa quando você confirma o produto antigo em Falas. Continue preparando as falas; confira as sugestões em Takes.</p><label class="op-auto-choice"><input type="checkbox" id="op-auto-early" checked> Buscar automaticamente neste projeto</label><button class="ghost" id="op-run-early" disabled>Refazer busca</button><p class="meta" id="op-mini" role="status"></p><button class="ghost" id="op-open-takes">Ver busca visual em Takes</button>';
   $('wizard-slot-3')?.append(early);
   const choice=document.createElement('label');choice.className='op-auto-choice card';choice.innerHTML='<input type="checkbox" id="op-auto-upload" checked> Procurar automaticamente o produto antigo nas imagens desde o início <span class="meta">Leitura local em segundo plano. Desmarque apenas se este projeto não precisar da busca visual.</span>'; $('go')?.before(choice);
   $('op-auto-early').onchange=async()=>{const checked=$('op-auto-early').checked;try{const d=await post('automatico',{automatico:checked});state=d.estado;render();if(d.job&&!running)start(d.job,false);}catch(e){$('op-error').textContent=e.message;$('op-auto-early').checked=!checked;}};
@@ -52,10 +52,10 @@
   function showSearchedProduct(){
     const names=[state?.nome,...(state?.aliases||'').split(/[,;\n]/)].map(name=>name?.trim()).filter(Boolean);
     $('op-search-name').textContent=state?.nome_confirmado===false
-      ? 'Confirme o nome original em Falas. A leitura de quadros pode continuar em segundo plano.'
+      ? 'Confirme o produto antigo em Falas. A leitura de quadros continua em segundo plano.'
       : names.length
       ? (running?'Buscando ':'Nome pesquisado: ')+[...new Set(names)].join(' · ')+(running?' na imagem.':'.')
-      : 'Confirme o nome do produto antigo em Falas para identificar as aparições.';
+      : 'Confirme o produto antigo em Falas para identificar as aparições.';
   }
   $('op-open-takes').onclick=()=>{
     const step=document.querySelector('[data-flow-step="4"]');
@@ -94,7 +94,7 @@
     $('op-auto-early').checked=state.automatico!==false;
     const items=state.intervalos||[],pend=pendingOf(items),ok=items.filter(i=>i.status==='aprovado'),off=items.filter(i=>i.status==='descartado'),fala=items.filter(i=>i.status==='sugerido'&&i.coberto_pela_fala);
     const loose=(state.falas_sem_troca||[]).length;
-    $('op-mini').textContent=state.nome_confirmado===false?'Aguardando a confirmação do nome original em Falas.':state.analise&&!state.desatualizado?`Busca feita · ${pend.length} trecho(s) para revisar na etapa Takes${loose?` · ${loose} possível(is) fala(s) com o nome antigo sem troca`:''}.`:state.automatico===false?'Busca automática desativada neste projeto.':state.auto_erro||'Leitura em segundo plano. Continue com as falas.';
+    $('op-mini').textContent=state.nome_confirmado===false?'Aguardando você confirmar o produto antigo em Falas.':state.analise&&!state.desatualizado?`Busca feita · ${pend.length} trecho(s) para revisar na etapa Takes${loose?` · ${loose} possível(is) fala(s) com o nome antigo sem troca`:''}.`:state.automatico===false?'Busca automática desativada neste projeto.':state.auto_erro||'Leitura em segundo plano. Continue com as falas.';
     const a=state.analise;$('op-chip').textContent=a?`· ${pend.length} para revisar · ${ok.length} aprovado(s)`:'· procurar aparições sem menção falada';
     $('op-summary').innerHTML=a?`${state.desatualizado?'<b>'+esc(state.desatualizado)+'</b><br>':''}${items.length} trecho(s) com o nome antigo: ${pend.length} para revisar, ${ok.length} aprovado(s), ${off.length} descartado(s), ${fala.length} já coberto(s) pelas falas trocadas. Analisado de ${clock(a.inicio_s*1000)} a ${clock(a.fim_s*1000)} em ${Math.round(a.tempo_s)} s${a.minutos_reaproveitados?` (${a.minutos_reaproveitados} de ${a.minutos} min reaproveitados)`:''}.${loose?`<br><b style="color:var(--err)">${loose} trecho(s) em que a legenda gravada mostra o nome sem fala trocada</b> — o narrador pode estar dizendo o nome antigo. Confira os marcados como “Nome falado sem troca?”.`:''}${state.origem_primeira_mencao==='legenda'?`<br>1ª menção considerada: ${clock(state.primeira_mencao_efetiva_ms)}, pela legenda gravada (a transcrição só encontrou em ${clock(state.primeira_mencao_ms)}).`:''}`:items.length?`${items.length} aparição(ões) marcada(s) pelo editor. Procure no vídeo para encontrar as demais.`:'Nenhuma análise ainda.';
     if(a?.fases_s){const names={leitura:'leitura',refino:'conferência dos rótulos',referencias:'referências',limites:'bordas',miniaturas:'miniaturas'};const parts=Object.entries(a.fases_s).filter(([,v])=>v>=1).map(([k,v])=>`${names[k]||k} ${Math.round(v)} s`);if(parts.length)$('op-summary').insertAdjacentHTML('beforeend',`<br>Tempo por etapa: ${esc(parts.join(' · '))}.`);}
@@ -152,7 +152,7 @@
     finally{render();}
     if(window.VisualUX?.state?.prepared)$('op-summary').insertAdjacentHTML('beforeend','<br><b>Prepare os takes novamente para aplicar a cobertura atualizada.</b>');
   });
-  $('op-run-early').onclick=()=>act(async()=>{if(!state)state=await post('estado');const job=await post('analisar',{nome:state.nome,aliases:state.aliases,janela:state.janela||'apos_mencao'});start(job);});
+  $('op-run-early').onclick=()=>act(async()=>{if(!scope)throw Error('Abra um trabalho primeiro.');if(!state)state=await post('estado');const job=await post('analisar',{nome:state.nome,aliases:state.aliases,janela:state.janela||'apos_mencao'});start(job);});
   $('op-cancel').onclick=()=>running&&fetch('/api/ml/job/'+running+'/cancelar',{method:'POST'});
   function start(job,foreground=true){running=job.id;showSearchedProduct();store('dr.op.job',JSON.stringify({id:job.id,folder:scope}));$('op-progress').hidden=false;$('op-step').textContent='Aguardando início…';$('op-bar').removeAttribute('value');if(foreground)panel.open=true;lock(busy);poll();}
   function partial(items=[]){
@@ -189,7 +189,7 @@
     }catch(e){$('op-step').textContent='Não foi possível consultar: '+e.message;timer=setTimeout(poll,3000);}
   }
   async function refresh(force=false){
-    if(!folder||scope===folder&&state&&!force)return;const changed=scope!==folder;scope=folder;if(changed){partial();state=null;running=null;clearTimeout(timer);$('op-progress').hidden=true;$('op-error').textContent='';$('op-filter').value=read('rm.op.filtro.'+scope)||'';}
+    if(!folder||scope===folder&&state&&!force)return;const changed=scope!==folder;scope=folder;if(changed){$('op-run-early').disabled=true;partial();state=null;running=null;clearTimeout(timer);$('op-progress').hidden=true;$('op-error').textContent='';$('op-filter').value=read('rm.op.filtro.'+scope)||'';}
     const work=scope;try{const auto=await post('automatico');if(work!==scope)return;state=auto.estado;render();if(auto.aviso&&!state.desatualizado)$('op-summary').insertAdjacentHTML('afterbegin','<b>'+esc(auto.aviso)+'</b><br>');const pending=JSON.parse(read('dr.op.job')||'null');const next=auto.job||state.tarefa;
       if(next&&next.id!==running){clearTimeout(timer);$('op-error').textContent='';start(next,false);}
       else if(!running&&pending?.folder===scope&&auto.situacao!=='aguardando_nome'&&!next)start(pending,false);}catch(e){$('op-summary').textContent='';$('op-error').textContent=e.message;}
@@ -198,6 +198,8 @@
   if(nextStep)new MutationObserver(()=>{$('op-open-takes').disabled=nextStep.disabled;})
     .observe(nextStep,{attributes:true,attributeFilter:['disabled']});
   RM.on('plano:carregado',()=>refresh());
+  // Projeto aberto sem plano (nome do produto ainda não confirmado): o estado vem mesmo assim.
+  document.addEventListener('ripagem:project-opened',()=>refresh(true));
   window.OldProductUX={refresh,render,set,post,file,clock,parse,start,act,
     get scope(){return scope;},get state(){return state;},set state(v){state=v;},get busy(){return busy||!!running;},
     analyze:()=>analyze($('op-window').value),open(){panel.open=true;panel.scrollIntoView({block:'start',behavior:'smooth'});},

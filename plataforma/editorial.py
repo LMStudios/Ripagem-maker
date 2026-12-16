@@ -32,10 +32,27 @@ def pronunciation(plan,text):
     if not value or not name:return str(text)
     return re.sub(r'(?<!\w)'+re.escape(name)+r'(?!\w)',lambda _:value,str(text),flags=re.I)
 
+# Nome inventado colado a uma palavra comum ("EREGUMMY"): junto e em maiúsculas, o serviço de voz lê outra palavra ("Origami").
+NAME_ENDINGS=('gummies','gummy','capsules','drops','patch','spray','powder')
+def split_name(name):
+    """(início, final conhecido) de um nome de uma palavra só; None quando não há o que separar."""
+    word=str(name).strip()
+    if not word.isalpha():return None
+    ending=next((e for e in NAME_ENDINGS if word.casefold().endswith(e) and len(word)-len(e)>=3),None)
+    return (word[:-len(ending)],word[-len(ending):]) if ending else None
+
+def spoken_name(plan,text):
+    """Sem pronúncia definida pelo editor, separa o final conhecido do nome ("Ere Gummy")."""
+    name=plan.get('produto_novo','').strip()
+    if plan.get('editorial',{}).get('pronuncia','').strip():return pronunciation(plan,text)
+    parts=split_name(name)
+    if not parts:return str(text)
+    return re.sub(r'(?<!\w)'+re.escape(name)+r'(?!\w)',' '.join(p.capitalize() for p in parts),str(text),flags=re.I)
+
 def speakable(plan,text):
     """Texto que vai ao serviço de voz: pronúncia do produto e valores por extenso ("$294" vira "two hundred ninety-four dollars")."""
     from .fala_texto import speakable as spell
-    return spell(pronunciation(plan,text))
+    return spell(spoken_name(plan,text))
 
 def settings(out,body):
     value=str(body.get('pronuncia','')).strip()

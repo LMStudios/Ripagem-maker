@@ -54,6 +54,12 @@ class AudioReviewDeliveryTests(unittest.TestCase):
         clip = next(c for c in a1.findall('clipitem') if 'PENDÊNCIA DE ÁUDIO' in c.findtext('name'))
         self.assertEqual((clip.findtext('enabled'), clip.findtext('in'), clip.findtext('out')), ('TRUE', '125', '175'))
         self.assertEqual([c.findtext('name') for c in a3.findall('clipitem')], ['ready.mp3'])
+        for track in (a1, seq.find('media/video/track')):
+            red = [(c.findtext('start'), c.findtext('end')) for c in track.findall('clipitem') if c.findtext('labels/label2') == 'Rose']
+            self.assertEqual(red, [('125', '175')])
+            clips = track.findall('clipitem')
+            self.assertEqual(len({c.get('id') for c in clips}), len(clips))
+            self.assertTrue(all(int(c.findtext('end')) - int(c.findtext('start')) == int(c.findtext('out')) - int(c.findtext('in')) for c in clips))
         data = json.loads((self.out / result['json']).read_text())
         self.assertEqual(data['pendencias'], result['pendencias'])
         self.assertEqual(data['conferencia_mencoes']['verificacao_xml']['mencoes_verificadas'], 1)

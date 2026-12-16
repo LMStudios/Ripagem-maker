@@ -14,6 +14,7 @@ from . import fechamento as FC, ml_core as M, trocas as T
 LEAK_S = .8
 MIN_GAP_S = .5
 BRIDGE_S = .1
+WHOOSH_GAIN = .35  # cerca de -9 dB: acompanha a luz sem cobrir a fala
 VERSION = 'leak-2'
 FOLDER = re.compile(r'(?:light[ _-]?leaks?|leaks?|transi(?:c|ç)(?:ao|ão|oes|ões)|transitions?)', re.I)
 VIDEO = {'.mov', '.mp4', '.m4v', '.webm', '.mkv', '.avi'}
@@ -91,6 +92,27 @@ def builtin(job, info, index):
         _ffmpeg(job, ['-f', 'lavfi', '-i', f'color=black:s=480x270:r={fps}:d={d:.6f},format=rgba', '-vf',
                       f'{geq},scale={w}:{h}:flags=bicubic,gblur=sigma=8,format=yuva444p10le', '-frames:v', str(frames),
                       '-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le', '-an', str(tmp)])
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return target
+
+
+def whoosh(job):
+    """Whoosh curto feito no próprio computador (ruído filtrado, sobe e desce), no mesmo tempo do light leak."""
+    folder = M.WS / 'componentes' / 'light_leaks'
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / 'whoosh-1.wav'
+    if target.is_file():
+        return target
+    tmp = target.with_name('whoosh-1.tmp.wav')
+    # Três faixas de ruído com picos em tempos diferentes: grave, médio e agudo passam como um movimento.
+    bands = ((1, 'highpass=f=120,lowpass=f=500', .30, .9), (2, 'highpass=f=500,lowpass=f=1800', .40, .8), (3, 'highpass=f=1800,lowpass=f=6500', .46, .35))
+    chains = [f"anoisesrc=r=48000:c=pink:a=0.8:d={LEAK_S}:s={seed},{band},volume='{gain}*exp(-pow((t-{peak})/0.13,2))*min(1,({LEAK_S}-t)/0.12)*min(1,t/0.05)':eval=frame[w{seed}]"
+              for seed, band, peak, gain in bands]
+    graph = ';'.join(chains) + ";[w1][w2][w3]amix=inputs=3:normalize=0,volume=4.5,alimiter=limit=0.9:level=0,aformat=channel_layouts=stereo[a]"
+    try:
+        _ffmpeg(job, ['-filter_complex', graph, '-map', '[a]', '-t', str(LEAK_S), '-c:a', 'pcm_s16le', str(tmp)])
         tmp.replace(target)
     finally:
         tmp.unlink(missing_ok=True)

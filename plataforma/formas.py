@@ -262,7 +262,7 @@ def match(text,config):
                 or label or implicit_usage(text,config)
                 or (config.get('uso_original') and config['uso_original'].casefold() in text.casefold()))
 
-def lexical(text,config,*,lang_hint=''):
+def lexical(text,config,*,lang_hint='',keep_take=False):
     if not config.get('ativo') or not source_label(text,config):return text,[]
     notes=[];original=signals.surface(text)
     locations={m.span() for m in pattern(config).finditer(signals.product_text(original,config['origem']))}
@@ -285,7 +285,7 @@ def lexical(text,config,*,lang_hint=''):
     target=FORMS[config['destino']]
     en='|'.join(re.escape(w) for w in set(target['en']))
     pt='|'.join(re.escape(w) for w in set(target['pt']))
-    text=re.sub(r'\b(?:take|swallow|drink|apply|wear|mix)\b(?=\s+(?:(?:a|an|the|your|this|one|single|two|three)\s+)?(?:'+en+r')\b)','use',text,flags=re.I)
+    text=re.sub(r'\b(?:'+('' if keep_take else 'take|')+r'swallow|drink|apply|wear|mix)\b(?=\s+(?:(?:a|an|the|your|this|one|single|two|three)\s+)?(?:'+en+r')\b)','use',text,flags=re.I)
     text=re.sub(r'\ban\s+(?=(?:'+en+r')\b)','a ',text,flags=re.I)
     if config['destino'] in ('powder','liquid'):text=re.sub(r'\ba\s+(?=(?:'+en+r')\b)','the ',text,flags=re.I)
     first=source_label(original,config);lang=language(original,first[0],lang_hint)
@@ -483,11 +483,28 @@ def advantage(config,state):
     if state is not None:state['vantagens_usadas']=used+1
     return options[used%len(options)]
 
+INLINE='Forma e quantidade trocadas dentro da frase, mantendo o restante da fala original. Confira a frequência e a aplicação.'
+INLINE_WORDS=10
+def bare_dose(usage,config):
+    """"One gummy" é só a quantidade, não uma instrução: nunca pode virar a fala inteira."""
+    return bool(re.fullmatch(r'(?:(?:'+QUANTITY+r'|an?)\s+)?(?:[\w-]+\s+)?(?:'+FORMS[config['destino']]['pattern']+r')\s*[.!]?',str(usage).strip(),re.I))
+
+def inline_usage(sentence,config,lang_hint=''):
+    """Troca a forma (e a quantidade confirmada) sem perder o resto da frase."""
+    amount=re.search(r'(?<!\w)'+QUANTITY+r'\s+(?:'+FORMS[config['destino']]['pattern']+r')(?!\w)',config.get('uso_novo',''),re.I)
+    text=signals.surface(sentence)
+    if amount:
+        def replace(m):
+            value=amount[0].lower()
+            return value[0].upper()+value[1:] if m[0][0].isupper() else value
+        text=re.sub(r'(?<!\w)(?:'+QUANTITY+r'|an?)\s+(?:(?:small|tiny|little|easy|simple|single|quick)\s+)?(?:'+FORMS[config['origem']]['pattern']+r')(?!\w)',replace,text,flags=re.I)
+    return lexical(text,config,lang_hint=lang_hint,keep_take=True)[0]
+
 def adapt(text,config,state=None,*,brands=None,lang_hint=''):
     if not config.get('ativo'):return text,[]
     from . import papeis as P
     # Frases inteiras são substituídas por orientações confirmadas, sem herdar dose/rota antigas.
-    parts=re.split(r'(?<!\b[Dd][Rr]\.)(?<!\b[Ss][Rr]\.)(?<!\b[A-Z]\.)(?<=[.!?])\s+',text);result=[];notes=[];flagged=[]
+    parts=re.split(r'(?<!\b[Dd][Rr]\.)(?<!\b[Ss][Rr]\.)(?<!\b[A-Z]\.)(?<=[.!?])\s+',text);result=[];notes=[];flagged=[];inline=[]
     rivals=(state or {}).get('rivais') or ()
     for sentence in parts:
         if ' '.join(sentence.split()) in rivals:result.append(sentence);notes.append(RIVAL_KEPT);continue
@@ -550,6 +567,16 @@ def adapt(text,config,state=None,*,brands=None,lang_hint=''):
             scientific=bool(re.search(r'transderm|absorp|absor[çc]|absorb|bloodstream|corrente sangu|bypass|digestiv|nicotin|hormon|slow.release',sentence,re.I))
             replacement=description if scientific or incompatible or (mechanism and not has_instruction) else usage
             if replacement==description and not incompatible:replacement=advantage(config,state) or description
+            if replacement and replacement==usage:
+                # Frase com mais conteúdo que a instrução (ou instrução que é só a quantidade): substituir tudo
+                # apagaria o argumento e deixaria segundos de silêncio no lugar da fala.
+                words=len(sentence.split());bare=bare_dose(usage,config)
+                if bare or label and words>=INLINE_WORDS and len(usage.split())*2<words:
+                    changed=inline_usage(sentence,config,lang_hint) if label else sentence
+                    inline.append(len(result));result.append(changed)
+                    if changed!=sentence:notes.append(INLINE)
+                    if changed==sentence or mechanism or residue(changed,config) or rewrite_issue(sentence,changed,config):notes.append(PENDING)
+                    continue
             if replacement:
                 kind='a descrição confirmada' if replacement==description else 'o modo de uso confirmado' if replacement==usage else 'uma vantagem confirmada'
                 result.append(finish(replacement));notes.append('Frase inteira reescrita com '+kind+' do produto novo. A dose, frequência e aplicação antigas não foram reaproveitadas.')
@@ -562,6 +589,7 @@ def adapt(text,config,state=None,*,brands=None,lang_hint=''):
             # A troca de palavra não pode produzir uma instrução híbrida (ex.: "two quick capsules").
             flagged.append(len(result));result.append(sentence);notes.append(RESIDUE_PENDING);continue
         result.append(changed);notes.extend(local_notes)
+    if inline and any(i not in inline and r==s and followup(s,config) for i,(s,r) in enumerate(zip(parts,result))):notes.append(PENDING)
     return _drop_continuations(parts,result,notes,config,flagged)
 
 CONTINUATION='Continuação da instrução antiga retirada: o modo de uso confirmado já cobre esta parte.'
