@@ -172,6 +172,23 @@ class ProjectProgressTests(unittest.TestCase):
         self.assertEqual(second['usuario'], self.owner['id'])
         auth._report_payload(second, second['projeto_id'])
 
+    def test_review_return_after_delivery_updates_quality_and_requeues(self):
+        from plataforma import ciclo_revisao as CR
+        out = self.project()
+        reports.progress(out, self.owner)
+        CR.record_decision(out, 'modo-uso')
+        studio = {'medicao_encerrada': True, 'completa': True, 'app_min': 3, 'xml_de_revisao': False, 'xml_salvo': 'trocas/A.xml'}
+        reports.saved(out, self.owner, studio, 'EV08')
+        first = json.loads((out / reports.REPORT).read_text())['resumo']
+        self.assertEqual(first['qualidade'], {'paradas': 0, 'decisoes': 1, 'retornos': 0, 'alteracoes': 0})
+        CR.record_return(out, {'status': 'em_ajustes', 'review_note': 'Volume da voz baixo', 'comments_count': 2})
+        second = json.loads((out / reports.REPORT).read_text())
+        self.assertEqual(second['resumo']['qualidade']['alteracoes'], 2)
+        self.assertEqual(second['resumo']['qualidade']['audio'], 1)
+        self.assertEqual(second['resumo']['revisao'], first['revisao'] + 1)
+        self.assertEqual(self.queued()[-1]['qualidade']['retornos'], 1)
+        auth._report_payload(second['resumo'], second['resumo']['projeto_id'])
+
     def test_backfill_respects_limit_author_and_runs_once(self):
         mine = [self.project('meu%d' % n) for n in range(3)]
         other = self.project('outro', projeto_id=str(uuid4()), criado_por=self.colleague['id'])

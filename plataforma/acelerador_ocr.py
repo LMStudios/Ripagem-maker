@@ -32,9 +32,14 @@ def active():
     return kind() if value.get('ativo') and value.get('tipo') == kind() else None
 
 
-def args():
+PARALLEL_CPU = 2  # com mais processos que isto, a CPU em paralelo lê mais rápido que o CoreML (medido em 10 min de vídeo: ~80 s contra ~113 s)
+
+
+def args(processes=1):
     """Argumentos dos processos de leitura: vazio quando a CPU é usada."""
     accelerator = active()
+    if accelerator == 'coreml' and processes > PARALLEL_CPU:
+        return []
     return ['--acelerador', accelerator] if accelerator else []
 
 

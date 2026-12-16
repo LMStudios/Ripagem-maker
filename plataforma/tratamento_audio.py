@@ -246,3 +246,202 @@ def standalone_job(job, files, options, folder):
     job.step = 'Tratamento concluído'
     from . import armazenamento as S
     return {'pasta': str(folder), 'relativo': S.tool_relative(folder), 'arquivos': done}
+
+
+# ── Volume da fala nova igual ao do trecho original ─────────────────────────────────────────
+# Revisão: "os áudios dos cortes baixam muito". A voz gerada vem com o volume do serviço;
+# o trecho original tem o volume da VSL. O ganho é aplicado ao encaixar, sem nenhuma tela.
+MAX_GAIN_DB = 12.0   # aumentar mais que isso só sobe o ruído do serviço de voz
+MIN_GAIN_DB = -24.0  # baixar é seguro
+
+
+def _segment(path, start=None, duration=None):
+    import numpy as np
+    cmd = [M.FFMPEG, '-v', 'error']
+    if start is not None:
+        cmd += ['-ss', f'{max(0.0, start):.3f}']
+    cmd += ['-i', str(path)]
+    if duration is not None:
+        cmd += ['-t', f'{max(0.05, duration):.3f}']
+    cmd += ['-vn', '-ac', '1', '-ar', str(RATE), '-f', 'f32le', '-']
+    raw = subprocess.run(cmd, capture_output=True, check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    return np.frombuffer(raw, dtype=np.float32)
+
+
+def speech_level(path, start=None, duration=None):
+    """Nível médio da fala em dBFS: só os quadros de 50 ms com voz (até 20 dB abaixo dos mais fortes)."""
+    return _level(_segment(path, start, duration))
+
+
+def _level(x):
+    import numpy as np
+    size = RATE // 20
+    n = len(x) // size
+    if n < 4:
+        return None
+    frames = x[:n * size].reshape(n, size).astype(np.float64)
+    db = 10 * np.log10(np.mean(frames ** 2, axis=1) + 1e-12)
+    top = float(np.percentile(db, 95))
+    if top < -60:
+        return None  # trecho em silêncio: não há referência
+    active = db[db > top - 20]
+    return float(10 * np.log10(np.mean(10 ** (active / 10))))
+
+
+def level_gain(reference, candidate):
+    """Ganho em dB para a fala nova soar como a referência (de -24 a +12 dB; diferenças < 1 dB ficam como estão)."""
+    if reference is None or candidate is None:
+        return 0.0
+    gain = max(MIN_GAIN_DB, min(MAX_GAIN_DB, reference - candidate))
+    return round(gain, 1) if abs(gain) >= 1 else 0.0
+
+
+def original_gain(out, row, raw, shift=0.0):
+    """Ganho que iguala o áudio novo ao trecho original da fala. Qualquer falha de leitura deixa o áudio como veio.
+
+    `shift` é quanto o ajuste de timbre já muda o nível da fala nova (dB), para o volume final continuar igual ao original."""
+    from . import trocas as T
+    try:
+        start = row['inicio_ms'] / 1000
+        duration = max(.2, (row['fim_ms'] - row['inicio_ms']) / 1000)
+        candidate = speech_level(raw)
+        return level_gain(speech_level(T.source(out), start, duration), None if candidate is None else candidate + shift)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        return 0.0
+
+
+def gain_filter(gain):
+    """Filtro FFmpeg do ganho, com limitador para o ganho positivo nunca estourar."""
+    if not gain:
+        return ''
+    return f'volume={gain:.1f}dB,' + ('alimiter=limit=0.95:level=false,' if gain > 0 else '')
+
+
+# ------------------------------------------------------------------ timbre da voz original
+# A voz do serviço sai "limpa" demais perto da gravação original e a emenda aparece. O app mede o desenho do
+# som (7 faixas de oitava) do mesmo speaker no vídeo original e corrige a fala nova, no máximo 6 dB por faixa.
+# A correção só fica se, medida de novo, a fala nova ficou mais parecida com o original.
+TIMBRE_VERSION = 'timbre-1'
+TIMBRE_BANDS = (125, 250, 500, 1000, 2000, 4000, 8000)
+TIMBRE_MAX_DB = 6.0
+TIMBRE_MIN_DB = 1.5
+TIMBRE_GAIN_S = .5     # melhora mínima (dB de distância) para valer a pena mudar
+TIMBRE_REF_S = 20.0
+_TIMBRE_CACHE = {}
+
+
+def band_profile(x):
+    """Nível (dB) de cada faixa de oitava nos quadros com voz; None sem voz suficiente."""
+    import numpy as np
+    size, hop = 2048, 1024
+    if x is None or len(x) < size * 8:
+        return None
+    count = 1 + (len(x) - size) // hop
+    index = np.arange(size)[None, :] + hop * np.arange(count)[:, None]
+    window = np.hanning(size).astype(np.float32)
+    power = np.abs(np.fft.rfft(x[index] * window, axis=1)) ** 2
+    energy = 10 * np.log10(power.sum(axis=1) + 1e-12)
+    top = float(np.percentile(energy, 95))
+    active = power[energy > top - 15]
+    if top < 0 or len(active) < 8:
+        return None
+    mean = active.mean(axis=0)
+    freqs = np.fft.rfftfreq(size, 1 / RATE)
+    profile = []
+    for center in TIMBRE_BANDS:
+        band = mean[(freqs >= center / math.sqrt(2)) & (freqs < center * math.sqrt(2))]
+        profile.append(float(10 * np.log10(band.mean() + 1e-12)) if band.size else -120.0)
+    return profile
+
+
+TIMBRE_RANGE_DB = 40.0  # faixa muito abaixo da mais forte não tem voz para corrigir
+TIMBRE_MIN_BANDS = 4
+
+
+def _valid(a, b):
+    return [i for i in range(len(a)) if a[i] > max(a) - TIMBRE_RANGE_DB and b[i] > max(b) - TIMBRE_RANGE_DB]
+
+
+def _shape(profile, bands):
+    mean = sum(profile[i] for i in bands) / len(bands)
+    return [profile[i] - mean for i in bands]
+
+
+def timbre_distance(a, b):
+    """Diferença média (dB) entre os desenhos de som, sem contar o volume geral."""
+    bands = _valid(a, b) or list(range(len(a)))
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(_shape(a, bands), _shape(b, bands))) / len(bands))
+
+
+def timbre_gains(reference, candidate):
+    """Ganho por faixa para a fala nova ter o desenho do original, sem mudar o volume geral."""
+    bands = _valid(reference, candidate)
+    gains = [0.0] * len(reference)
+    if len(bands) < TIMBRE_MIN_BANDS:
+        return gains  # som sem voz espalhada pelas faixas (tom, ruído estreito): nada a igualar
+    for i, r, c in zip(bands, _shape(reference, bands), _shape(candidate, bands)):
+        g = max(-TIMBRE_MAX_DB, min(TIMBRE_MAX_DB, r - c))
+        gains[i] = round(g, 1) if abs(g) >= TIMBRE_MIN_DB else 0.0
+    return gains
+
+
+def timbre_chain(gains):
+    return ','.join(f'equalizer=f={c}:t=o:w=1:g={g:.1f}' for c, g in zip(TIMBRE_BANDS, gains) if g)
+
+
+def _filtered(path, chain):
+    import numpy as np
+    cmd = [M.FFMPEG, '-v', 'error', '-i', str(path), '-vn', '-af', chain, '-ac', '1', '-ar', str(RATE), '-f', 'f32le', '-']
+    raw = subprocess.run(cmd, capture_output=True, check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    return np.frombuffer(raw, dtype=np.float32)
+
+
+def speaker_reference(out, speaker):
+    """Desenho do som do speaker no vídeo original, a partir das frases dele (até 20 s), guardado por projeto."""
+    import numpy as np
+    from . import trocas as T
+    plan = T.load(out)
+    rows = sorted((r for r in plan.get('itens', []) if r.get('speaker') == speaker and r.get('fim_ms', 0) > r.get('inicio_ms', 0)),
+                  key=lambda r: r['fim_ms'] - r['inicio_ms'], reverse=True)
+    picked, total = [], 0.0
+    for row in rows:
+        if total >= TIMBRE_REF_S:
+            break
+        length = min((row['fim_ms'] - row['inicio_ms']) / 1000, TIMBRE_REF_S - total)
+        picked.append((row['inicio_ms'] / 1000, length))
+        total += length
+    source = T.source(out)
+    key = T.digest([TIMBRE_VERSION, *T.source_identity(source), speaker, picked])
+    if key not in _TIMBRE_CACHE:
+        parts = [_segment(source, start, length) for start, length in picked]
+        _TIMBRE_CACHE[key] = band_profile(np.concatenate(parts)) if parts and total >= 2 else None
+    return _TIMBRE_CACHE[key]
+
+
+def timbre_match(out, row, raw):
+    """(filtro FFmpeg, registro, mudança de nível em dB) que aproxima a fala nova do timbre do speaker original.
+
+    Qualquer falha deixa a fala como veio: ('', {}, 0.0)."""
+    try:
+        reference = speaker_reference(out, row.get('speaker'))
+        samples = _segment(raw)
+        candidate = band_profile(samples)
+        if not reference or not candidate:
+            return '', {}, 0.0
+        gains = timbre_gains(reference, candidate)
+        chain = timbre_chain(gains)
+        if not chain:
+            return '', {}, 0.0
+        before = timbre_distance(reference, candidate)
+        filtered = _filtered(raw, chain)
+        after_profile = band_profile(filtered)
+        after = timbre_distance(reference, after_profile) if after_profile else before
+        record = {'faixas_hz': list(TIMBRE_BANDS), 'ganhos_db': gains, 'distancia_antes_db': round(before, 1),
+                  'distancia_depois_db': round(after, 1)}
+        if after > before - TIMBRE_GAIN_S:
+            return '', {'timbre': dict(record, aplicado=False)}, 0.0
+        old, new = _level(samples), _level(filtered)
+        shift = new - old if old is not None and new is not None else 0.0
+        return chain + ',', {'timbre': dict(record, aplicado=True)}, shift
+    except (ImportError, OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        return '', {}, 0.0

@@ -1,5 +1,7 @@
 """Fluxo opt-in por projeto. Reusa o motor manual e deixa pendências recuperáveis."""
 import json
+import socket
+import threading
 import time
 import re
 from pathlib import Path
@@ -62,18 +64,36 @@ def validate(config, prices):
     product_form = form['destino'] if form.get('ativo') else parsed.get('forma_produto')
     return {**extra, **({'forma_produto': product_form} if product_form else {}), 'avisos_demanda': parsed['avisos'],
             'pasta': '' if optional else str(Path(root).resolve()), 'demanda': demand, 'forma': form,
-            'vozes': voices, 'autoriza': True, 'fluxo_squad': config.get('fluxo_squad') is True, 'renderizar_video': config.get('renderizar_video') is True}
+            'vozes': voices, 'autoriza': True, 'fluxo_squad': config.get('fluxo_squad') is True, 'renderizar_video': config.get('renderizar_video') is True,
+            'aguardar_vozes': config.get('aguardar_vozes') is True}
 
 
-def initialize(out, config, product):
+def initialize(out, config, product, *, paused=False, hold=False):
     if config.get('forma_produto'):
         from . import forma_video as FVID
         form = config.get('forma') or {}
         FVID.choose(out, {'original': form.get('origem') if form.get('ativo') else config['forma_produto'], 'novo': config['forma_produto']})
+    state = {'config': config, 'produto': product or '', 'estado': 'preparando',
+             'fase': 'textos', 'mensagem': 'Transcrição concluída.', 'textos': False}
+    if paused or hold:
+        message = 'Arquivada. Restaure e clique em Continuar para seguir.' if hold else 'Execução pausada por você.'
+        state.update(estado='pausado', pausa_manual=True, mensagem=message)
     with T.LOCK:
-        T.write(path(out), {'config': config, 'produto': product or '', 'estado': 'preparando',
-                            'fase': 'textos', 'mensagem': 'Transcrição concluída.', 'textos': False})
-    return submit(out)
+        T.write(path(out), state)
+    return None if paused or hold else submit(out)
+
+
+def hold(out):
+    """VSL arquivada: para o que estiver rodando e impede retomadas sozinhas (novas tentativas, chave nova)."""
+    if active(out):
+        pause(out)
+    with T.LOCK:
+        state = load(out)
+        if state and state.get('estado') != 'concluido':
+            state.update(pausa_manual=True, nova_tentativa_em=None, falha_passageira=False)
+            if state.get('estado') in ('preparando', 'executando') and not active(out):
+                state['estado'] = 'pausado'
+            T.write(path(out), state)
 
 
 def jobs_for(out, kind=None):
@@ -139,9 +159,36 @@ def pause(out):
     return view(out)
 
 
+PREPARED_MESSAGE = 'Preparada: transcrição, falas e leitura do vídeo prontas. Confira e gere as vozes para continuar.'
+
+
+def waiting_voices(state):
+    """Preparada sozinha ao chegar: as vozes (créditos) esperam o clique do editor."""
+    return bool((state.get('config') or {}).get('aguardar_vozes')) and not state.get('vozes_liberadas')
+
+
+def release_voices(out):
+    """O editor pediu as vozes: libera e continua da etapa em que parou."""
+    with T.LOCK:
+        state = load(out)
+        # Só no ponto de parada: um "Tentar novamente" de outra etapa não libera créditos de voz.
+        if state and state.get('preparada') and waiting_voices(state):
+            state['vozes_liberadas'] = True
+            state.pop('preparada', None)
+            T.write(path(out), state)
+    return submit(out)
+
+
 def resume_on_edit(out, action):
     state = load(out)
     if state.get('estado') != 'pausado' or state.get('pausa_manual') or any(job.kind not in VISUAL_READS for job in jobs_for(out)):
+        return
+    if state.get('preparada') and action in ('preferencias-voz-salvar', 'aprovar-audio'):
+        # Mexer nas vozes no estúdio é o editor presente pedindo as vozes.
+        try:
+            release_voices(out)
+        except ValueError:
+            pass
         return
     triggers = {
         'textos': {'salvar', 'speaker-confirmar', 'forma', 'ofertas-adaptar', 'plano'},
@@ -176,6 +223,63 @@ ACCOUNT_ERRORS = ('chave do serviço de voz', 'créditos do serviço de voz', 'c
 
 def account_error(text):
     return any(k in str(text or '') for k in ACCOUNT_ERRORS)
+
+
+# Falhas passageiras (internet caiu, serviço instável, limite momentâneo): o app tenta de novo sozinho,
+# com espera crescente, antes de mostrar qualquer coisa ao editor. Só depois da última tentativa a VSL para.
+RETRY_DELAYS_S = (30, 120, 300)
+_TRANSIENT_TEXT = re.compile(
+    r'HTTP (429|5\d\d)|instável|ocupado ou instável|limite de uso .* no momento|tempo esgotado|timed? ?out|'
+    r'conex[aã]o (caiu|recusada|perdida|interrompida)|sem conex[aã]o|sem internet|temporariamente indispon|'
+    r'connection (reset|aborted|refused|error)|name resolution|max retries exceeded', re.I)
+
+
+def transient(error):
+    """Verdadeiro para falhas que podem dar certo sozinhas daqui a pouco. Nunca para recusas da conta."""
+    text = str(error or '')
+    if account_error(text):
+        return False
+    if isinstance(error, BaseException):
+        from . import vozes as V
+        if isinstance(error, (V.Transient, ConnectionError, TimeoutError, socket.timeout)):
+            return True
+        try:
+            import requests
+            if isinstance(error, (requests.ConnectionError, requests.Timeout)):
+                return True
+        except ImportError:
+            pass
+        import urllib.error
+        if isinstance(error, urllib.error.URLError) and not isinstance(error, urllib.error.HTTPError):
+            return True
+        if isinstance(error, urllib.error.HTTPError) and (error.code == 429 or error.code >= 500):
+            return True
+    return bool(_TRANSIENT_TEXT.search(text))
+
+
+def _wait_text(seconds):
+    return f'{round(seconds)} s' if seconds < 60 else f'{round(seconds / 60)} min'
+
+
+def later(delay, fn):
+    timer = threading.Timer(delay, fn)
+    timer.daemon = True
+    timer.start()
+
+
+def retry_due(out, now=None):
+    """Dispara a nova tentativa marcada, se já passou da hora (também depois de reabrir o app)."""
+    out = Path(out)
+    state = load(out)
+    due = state.get('nova_tentativa_em')
+    if (not due or state.get('estado') != 'pausado' or state.get('pausa_manual')
+            or (now or time.time()) < due or jobs_for(out)):
+        return False
+    try:
+        submit(out)
+    except ValueError:
+        return False
+    return True
 
 
 def pending_voice_failures(out, plan, failures):
@@ -229,19 +333,81 @@ def verify_offer_audio(job, out):
         return Counter(VAL.price_key(match) for match in VAL.RX_PRICE.finditer(text))
 
     tmap = L.TimeMap(out)
+    missing = []
     for item, heard in zip(tmap.replaced(), L.clip_words(job, out, tmap), strict=True):
-        expected = amounts(item['row']['novo'])
-        spoken = amounts(' '.join(word['w'] for word in heard))
-        if expected - spoken:
-            timestamp = round(item['inicio'])
-            raise ValueError(f'Não consegui confirmar todos os preços no áudio em {timestamp // 60:02d}:{timestamp % 60:02d}. '
-                             'Confira o áudio e a legenda antes de retomar.')
+        row = item['row']
+        audio = row.get('audio') or {}
+        # O editor já ouviu esta fala e confirmou o preço: não pergunta de novo.
+        if audio.get('preco_conferido') and audio.get('preco_conferido') == audio.get('texto_hash'):
+            continue
+        expected = amounts(row['novo'])
+        spoken = ' '.join(word['w'] for word in heard)
+        if expected - amounts(spoken):
+            missing.append((row.get('id', ''), round(item['inicio']), spoken))
+    with T.LOCK:
+        plan = T.load(out)
+        flagged = {rid: text for rid, _, text in missing}
+        for row in plan['itens']:
+            audio = row.get('audio')
+            if isinstance(audio, dict):
+                if row['id'] in flagged:
+                    audio['preco_ouvido'] = flagged[row['id']][:300]
+                else:
+                    audio.pop('preco_ouvido', None)
+        T.write(T.plan_path(out), plan)
+    if missing:
+        timestamp = missing[0][1]
+        raise ValueError(f'Não consegui confirmar todos os preços no áudio em {timestamp // 60:02d}:{timestamp % 60:02d}. '
+                         'Confira o áudio e a legenda antes de retomar.')
+
+
+def _visual_read(job, out, prices):
+    """Busca do produto antigo na imagem. Não depende das vozes: roda também na preparação ao chegar."""
+    from . import deteccao_visual as DV
+    visual = DV.view(out)
+    if not prices and visual.get('automatico') and visual.get('tem_video'):
+        if visual.get('nome_confirmado') is False:
+            raise ValueError('Confirme o nome do produto original em Falas antes da busca visual.')
+        # Busca visual aberta pelo estúdio: espera terminar em vez de pausar a esteira.
+        waited = 0
+        while visual.get('tarefa') and waited < 3600:
+            if job.cancel:
+                raise M.Cancelled()
+            job.step = 'Aguardando a busca do produto antigo na imagem'
+            time.sleep(2)
+            waited += 2
+            visual = DV.view(out)
+        if visual.get('tarefa'):
+            raise ValueError('A busca visual está em andamento. Retome quando ela terminar.')
+        if not visual.get('analise') or visual.get('desatualizado'):
+            DV.yield_early(out)
+            while jobs_for(out, 'deteccao_preparacao'):
+                if job.cancel:
+                    raise M.Cancelled()
+                job.step = 'Reaproveitando a leitura visual já iniciada'
+                time.sleep(.25)
+            DV.analyze_job(job, out)
+            visual = DV.view(out)
+        # Takes sem gargalo: toda aparição provável do produto antigo é coberta. Cobrir a mais só põe um take;
+        # deixar de cobrir mostraria o produto antigo. Ficam marcadas como automáticas no relatório.
+        suggested = [r for r in visual['intervalos'] if r['status'] == 'sugerido' and not r['coberto_pela_fala']]
+        if suggested:
+            DV.review(out, {'itens': [{'id': r['id'], 'status': 'aprovado'} for r in suggested]})
+            with T.LOCK:
+                detection = DV.load(out)
+                chosen = {r['id'] for r in suggested}
+                for item in detection.get('intervalos', []):
+                    if item['id'] in chosen:
+                        item['aprovacao_automatica'] = True
+                DV.write(out, detection)
+    return visual
 
 
 def run(job, out):
-    from . import credenciais as C, deteccao_visual as DV, editorial as E, experiencia as X
+    from . import credenciais as C, editorial as E, experiencia as X
     from . import finalizacao as F, legendas as L, legendas_video as LV, otimizacao as OT, valores as VAL
     from . import visuais as VIS, vozes as V, workflow as W
+    from . import conferencia_falas as CFA
 
     out = Path(out)
     state = load(out)
@@ -255,11 +421,23 @@ def run(job, out):
     def phase(name, message):
         if job.cancel:
             raise M.Cancelled()
-        checkpoint(name, message, pausa_manual=False)
+        checkpoint(name, message, pausa_manual=False, nova_tentativa_em=None, falha_passageira=False)
 
     try:
+        state.pop('preparada', None)  # volta a valer só se a execução parar de novo antes das vozes
         phase('textos', 'Preparando as falas a partir da transcrição')
         prices = OT.active(out)
+        # Ficha da equipe dos dois produtos (grafias já aprendidas, modo de uso): sem rede, segue com a local.
+        from . import fichas as FI
+        new_product = (T.load(out).get('produto_novo') if T.plan_path(out).exists() else '') or ''
+        for name in {state.get('produto') or '', new_product} - {''}:
+            FI.sync(name)
+        form = config.get('forma') or {}
+        if not state['textos'] and form.get('ativo') and not form.get('uso_novo') and new_product:
+            known = {k: v for k, v in FI.usage_for(new_product, form['destino']).items() if not form.get(k)}
+            if known.get('uso_novo'):
+                config['forma'] = FORMS.normalize({**form, **known})
+                T.write(path(out), state)
         if not T.plan_path(out).exists():
             if not state['produto']:
                 raise ValueError('Informe o produto original em Falas e busque os trechos.')
@@ -303,6 +481,20 @@ def run(job, out):
         CO.require(out, plan)
         X.cached_pitch(out)
 
+        if waiting_voices(state):
+            # Preparada ao chegar: adianta o que não gasta créditos e para antes das vozes.
+            if job.cancel:
+                raise M.Cancelled()
+            try:
+                _visual_read(job, out, prices)
+            except M.Cancelled:
+                raise
+            except Exception:  # noqa: BLE001 - a busca visual roda de novo na etapa Takes
+                pass
+            checkpoint('vozes', PREPARED_MESSAGE, 'pausado', preparada=True, pausa_manual=False,
+                       nova_tentativa_em=None, falha_passageira=False)
+            return {'preparada': True, 'fase': 'vozes'}
+
         phase('vozes', 'Verificando vozes e gerando os áudios que faltam')
         retry = state.pop('repetir_fala', None)
         # Falhas antigas por chave ou créditos não prendem trechos: a geração tenta de novo com a conta atual.
@@ -321,9 +513,16 @@ def run(job, out):
             if retry in state['falhas_voz']:
                 options['row_ids'] = [retry]
             rows = V.selected_rows(T.load(out), options, out)
-            mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items() if voice.strip()}
-            missing = sorted({r['speaker'] for r in rows if not mapping.get(r['speaker'], '').strip()})
-            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and V.voice_id_problem(mapping.get(sp))}
+            mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items()
+                                         if voice.strip() and speaker not in (config.get('clone_recusado') or [])}
+            # Speakers marcados para clonar usam a amostra do próprio speaker: sem ID para copiar.
+            samples = T.load(out).get('samples') or {}
+            clone = {sp for sp in (config.get('clonar') or [])
+                     if (samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file()}
+            for sp in clone:
+                mapping.pop(sp, None)
+            missing = sorted({r['speaker'] for r in rows if r['speaker'] not in clone and not mapping.get(r['speaker'], '').strip()})
+            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and sp not in clone and V.voice_id_problem(mapping.get(sp))}
             if missing or invalid:
                 T.sample_job(job, out)
                 why = ''.join(f' O speaker {sp}: {reason}.' for sp, reason in invalid.items())
@@ -331,18 +530,56 @@ def run(job, out):
                                  ' em Gerar falas por speaker. As amostras locais estão disponíveis.' + why +
                                  (' Copie o Voice ID da voz no serviço de voz (no ElevenLabs, em My Voices, 20 caracteres).' if invalid else ''))
             options['voices'] = mapping
+            if clone:
+                options['autoriza_clonagem'] = True
             key = V.validate(out, options)
             T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
-            # Voz inexistente na conta ou recusada pelo serviço: repetir não adianta. Volta para a escolha da voz do speaker.
-            refused = {}
-            for r in result['resultados']:
-                if r.get('speaker') and V.unusable_voice(r.get('erro')):
-                    refused.setdefault(r['speaker'], r['erro'])
+            created = result.get('vozes_criadas') or {}
+            failures_by_speaker = [(r['speaker'], r.get('erro', '')) for r in result['resultados'] if r.get('speaker')]
+            unverified = {sp for sp, error in failures_by_speaker if 'exige verificação' in error}
+            blocked = {sp for sp, error in failures_by_speaker if 'detected_blocked_voice' in error}
+            short_samples = {sp for sp, error in failures_by_speaker if 'voice_sample_too_short' in error or 'amostra é curta demais' in error}
+            refused = unverified | blocked | short_samples
+            created = {sp: v for sp, v in created.items() if sp not in refused}
             if refused:
-                why = ' '.join(sorted({re.sub(r'\s*\(HTTP[^)]*\)\s*$', '', error).strip() for error in refused.values()}))
+                with T.LOCK:
+                    saved = load(out)
+                    for target in [config] + ([saved['config']] if saved else []):
+                        target['vozes'] = {sp: v for sp, v in target['vozes'].items() if sp not in refused}
+                        target['clonar'] = sorted(set(target.get('clonar') or []) - refused)
+                        target['clone_recusado'] = sorted(set(target.get('clone_recusado') or []) | refused)
+                    if saved:
+                        T.write(path(out), saved)
+            if created:
+                # A voz clonada fica salva no projeto: uma nova tentativa usa a mesma voz, sem clonar de novo.
+                config['vozes'] = dict(config.get('vozes') or {}, **created)
+                config['clonar'] = sorted(set(config.get('clonar') or []) - set(created))
+                with T.LOCK:
+                    saved = load(out)
+                    if saved:
+                        saved['config']['vozes'] = dict(saved['config'].get('vozes') or {}, **created)
+                        saved['config']['clonar'] = config['clonar']
+                        T.write(path(out), saved)
+            # Voz inexistente na conta: repetir não adianta. Volta para a escolha da voz do speaker.
+            wrong = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and
+                            r['speaker'] not in refused and V.unusable_voice(r.get('erro'))})
+            if refused:
+                reasons = []
+                if blocked:
+                    reasons.append('O ElevenLabs bloqueou a voz de: ' + ', '.join(sorted(blocked)) + '. Escolha outra voz autorizada.')
+                if short_samples:
+                    reasons.append('A amostra é curta demais para clonar a voz de: ' + ', '.join(sorted(short_samples)) +
+                                   '. Escolha uma voz existente ou mantenha o áudio original.')
+                if unverified - blocked:
+                    reasons.append('As vozes de ' + ', '.join(sorted(unverified - blocked)) +
+                                   ' exigem verificação no ElevenLabs. Verifique-as no site ou escolha outras vozes.')
                 raise ValueError('Defina a voz para speaker ' + ', '.join(sorted(refused)) +
-                                 ' em Gerar falas por speaker. ' + why + ' Cole o ID de outra voz de My Voices.')
+                                 ' em Gerar falas por speaker. ' + ' '.join(reasons))
+            if wrong:
+                raise ValueError('Defina a voz para speaker ' + ', '.join(wrong) +
+                                 ' em Gerar falas por speaker. O serviço de voz não encontrou o Voice ID salvo. '
+                                 'Copie o ID em My Voices e cole aqui.')
             account = next((r['erro'] for r in result['resultados'] if account_error(r.get('erro'))), None)
             if account:
                 raise ValueError(account)
@@ -360,8 +597,17 @@ def run(job, out):
                 error = next((r['erro'] for r in result['resultados'] if 'erro' in r), None)
                 if error:
                     raise ValueError(error)
+            # Fala gerada com número, moeda ou nome diferente do texto: gera de novo uma vez, sem perguntar.
+            problems = CFA.check(job, out)
+            again = [rid for rid in problems if rid not in state.get('falas_regeradas_conferencia', [])]
+            if again:
+                state['falas_regeradas_conferencia'] = state.get('falas_regeradas_conferencia', []) + again
+                checkpoint('vozes', 'Gerando de novo falas que não bateram com o texto aprovado')
+                V.generate(job, out, options | {'row_ids': again, 'regenerar': True, 'somente_pendentes': False}, key)
         if job.cancel:
             raise M.Cancelled()
+        # Só o que continuar divergente depois da nova tentativa chega ao editor, como "Ouça esta fala".
+        CFA.flag(out, CFA.check(job, out))
         with T.LOCK:
             plan = T.load(out)
             for row in T.approved(plan):
@@ -377,42 +623,10 @@ def run(job, out):
             T.write(T.plan_path(out), plan)
 
         phase('takes', 'Procurando o produto antigo e preparando os takes')
-        visual = DV.view(out)
-        if not prices and visual.get('automatico') and visual.get('tem_video'):
-            if visual.get('nome_confirmado') is False:
-                raise ValueError('Confirme o nome do produto original em Falas antes da busca visual.')
-            # Busca visual aberta pelo estúdio: espera terminar em vez de pausar a esteira.
-            waited = 0
-            while visual.get('tarefa') and waited < 3600:
-                if job.cancel:
-                    raise M.Cancelled()
-                job.step = 'Aguardando a busca do produto antigo na imagem'
-                time.sleep(2)
-                waited += 2
-                visual = DV.view(out)
-            if visual.get('tarefa'):
-                raise ValueError('A busca visual está em andamento. Retome quando ela terminar.')
-            if not visual.get('analise') or visual.get('desatualizado'):
-                DV.yield_early(out)
-                while jobs_for(out, 'deteccao_preparacao'):
-                    if job.cancel:
-                        raise M.Cancelled()
-                    job.step = 'Reaproveitando a leitura visual já iniciada'
-                    time.sleep(.25)
-                DV.analyze_job(job, out)
-                visual = DV.view(out)
-            # Takes sem gargalo: toda aparição provável do produto antigo é coberta. Cobrir a mais só põe um take;
-            # deixar de cobrir mostraria o produto antigo. Ficam marcadas como automáticas no relatório.
-            suggested = [r for r in visual['intervalos'] if r['status'] == 'sugerido' and not r['coberto_pela_fala']]
-            if suggested:
-                DV.review(out, {'itens': [{'id': r['id'], 'status': 'aprovado'} for r in suggested]})
-                with T.LOCK:
-                    detection = DV.load(out)
-                    chosen = {r['id'] for r in suggested}
-                    for item in detection.get('intervalos', []):
-                        if item['id'] in chosen:
-                            item['aprovacao_automatica'] = True
-                    DV.write(out, detection)
+        # A música por baixo das falas novas é separada enquanto os takes andam.
+        from . import trilha_continua as TC
+        music_ready = TC.prepare_later(out)
+        _visual_read(job, out, prices)
         visual_plan = VIS.load(out)
         if prices and config.get('fluxo_squad') and not visual_plan.get('root') and not config['pasta']:
             # A otimização da task altera a locução dos preços e preserva a imagem existente por padrão.
@@ -424,10 +638,17 @@ def run(job, out):
         if not visual_plan.get('sem_takes'):
             if not (visual_plan.get('root') or config['pasta']):
                 raise ValueError('Escolha a pasta dos takes deste produto para montar as sobreposições.')
-            if prices and not visual_plan.get('mentions'):
+            if prices and (not visual_plan.get('mentions') or not VIS.basis_ok(out, visual_plan.get('basis'))):
                 prepare_offer_mentions(out, T.approved(T.load(out)))
-            VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6))
+            VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6), redo_mentions=True)
 
+        music_ready.wait(timeout=1800)
+        try:
+            TC.prepare(job, out)
+        except M.Cancelled:
+            raise
+        except Exception:  # noqa: BLE001 - sem a música separada, a entrega segue como antes
+            pass
         if not CAPTIONS:
             # Legendas desativadas: a automática entrega só o XML, como o botão "Gerar XML para o Premiere".
             phase('entrega', 'Conferindo e exportando o XML para o Premiere')
@@ -466,7 +687,12 @@ def run(job, out):
 
         phase('entrega', 'Exportando XML, relatório e legenda')
         result = F.deliver(job, out, sem_previa=True, automatic_job=job)
-        checkpoint('entrega', 'Entrega automática pronta.', 'concluido', entrega=result)
+        checkpoint('entrega', 'Entrega automática pronta.', 'concluido', entrega=result, novas_tentativas={})
+        from . import ciclo_revisao as CR
+        try:
+            CR.touch(out)
+        except OSError:
+            pass
         return result
     except M.Cancelled:
         checkpoint(state['fase'], 'Execução interrompida. Os materiais salvos podem ser reutilizados.', 'pausado', pausa_manual=True)
@@ -477,5 +703,20 @@ def run(job, out):
             raise M.Cancelled() from None
         from .diagnostico import redact
         message = redact(M.friendly_error(error, job))
-        checkpoint(state['fase'], message, 'pausado')
+        tries = dict(state.get('novas_tentativas') or {})
+        done = tries.get(state['fase'], 0)
+        if transient(error) and done < len(RETRY_DELAYS_S):
+            delay = RETRY_DELAYS_S[done]
+            due = time.time() + delay
+            tries[state['fase']] = done + 1
+            checkpoint(state['fase'], f'{message} O app tenta de novo sozinho em {_wait_text(delay)}.', 'pausado',
+                       novas_tentativas=tries, nova_tentativa_em=due, falha_passageira=True)
+            later(delay + 1, lambda: retry_due(out))
+            return {'pendencia': message, 'fase': state['fase'], 'nova_tentativa_em': due}
+        checkpoint(state['fase'], message, 'pausado', nova_tentativa_em=None, falha_passageira=False)
+        from . import ciclo_revisao as CR
+        try:
+            CR.record_stop(out, state['fase'], message)
+        except OSError:
+            pass
         return {'pendencia': message, 'fase': state['fase']}

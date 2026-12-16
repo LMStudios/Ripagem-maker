@@ -29,7 +29,7 @@ class OptimizationTakesTests(unittest.TestCase):
   state=V.load(self.out);state.update(modo_takes='inteiro',ajustar_janela=True);V.write(self.out,state)
   with patch.object(V,'first_product_mention',side_effect=AssertionError('Otimização não procura produto')),patch('plataforma.deteccao_visual.coverage_rows',side_effect=AssertionError('Não cobrir produto antigo')):
    V.automatic(self.job(),self.out,str(self.assets));segments=V.valid_prepared(self.out);result=T.fast_delivery_job(self.job(),self.out,True)
-  xml=ET.parse(self.out/result['xml']);tracks=xml.findall('.//sequence/media/video/track');self.assertEqual(len(tracks),2);self.assertGreater(len(tracks[1].findall('clipitem')),0);self.assertEqual(result['trechos'],2);self.assertGreater(len(segments),0)
+  xml=ET.parse(self.out/result['xml']);tracks=xml.findall('.//sequence/media/video/track');self.assertEqual(len(tracks),3);self.assertTrue(all(c.get('id').startswith('light-leak') for c in tracks[2].findall('clipitem')));self.assertGreater(len(tracks[1].findall('clipitem')),0);self.assertEqual(result['trechos'],2);self.assertGreater(len(segments),0)
   state=V.load(self.out);self.assertFalse(state.get('coverage_markers'));self.assertEqual(state['coverage_policy']['escopo'],'somente_valores');self.assertEqual({r['kit'] for r in state['mentions']},{1,3})
  def test_prices_without_takes_preserves_v1_and_exports_xml(self):
   V.save(self.out,{'sem_takes':True})

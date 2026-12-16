@@ -200,7 +200,8 @@ class VisualTests(unittest.TestCase):
         for s in segments:
             metadata=T.probe(self.out/s['file'],False);self.assertFalse(metadata['has_audio']);self.assertAlmostEqual(metadata['fps'],25,places=4);self.assertEqual((metadata['width'],metadata['height']),(160,90))
             self.assertAlmostEqual(metadata['duration'],(s['end_frame']-s['start_frame'])/25,delta=.002)
-        result=T.export_xml(self.out,visual_only=True);xml=ET.parse(self.out/result['xml']);video=xml.findall('.//sequence/media/video/track');self.assertEqual(len(video),2)
+        result=T.export_xml(self.out,visual_only=True);xml=ET.parse(self.out/result['xml']);video=xml.findall('.//sequence/media/video/track');self.assertEqual(len(video),3)
+        self.assertTrue(video[2].findall('clipitem') and all(c.get('id').startswith('light-leak') for c in video[2].findall('clipitem')))
         overlays=video[1].findall('clipitem');self.assertEqual(len(overlays),len(segments));self.assertTrue(all(c.findtext('in')=='0' for c in overlays))
         self.assertTrue(all(c.find('file/media/audio') is None for c in overlays))
         self.assertEqual(len(xml.findall('.//sequence/media/audio/track/clipitem')),1)
@@ -221,7 +222,9 @@ class VisualTests(unittest.TestCase):
         with patch.object(V, 'valid_prepared', return_value=[take]):
             result = T.export_xml(self.out, visual_only=True)
         media = ET.parse(self.out / result['xml']).find('project/children/sequence/media')
-        original, overlay = media.findall('video/track')
+        original, overlay, leaks = media.findall('video/track')
+        # Light leak na entrada e na saída do take, na trilha de cima.
+        self.assertEqual(len(leaks.findall('clipitem')), 2)
         video = overlay.find('clipitem/file')
         self.assertIsNotNone(video.find('media/video'))
         self.assertIsNone(video.find('media/audio'))
@@ -242,11 +245,23 @@ class VisualTests(unittest.TestCase):
         subprocess.run([M.FFMPEG,'-y','-v','error','-f','lavfi','-i','sine=frequency=1000:duration=2.3',str(raw)],check=True)
         audio=T.fit(self.job(),self.out,row,raw);T.record_audio(self.out,row['id'],audio);T.save(self.out,[{'id':row['id'],'aprovado':True}]);T.approve_audio(self.out,row['id'],audio['texto_hash'])
         result=T.export_xml(self.out);xml=ET.parse(self.out/result['xml'])
-        self.assertEqual(len(xml.findall('.//sequence/media/video/track')),2)
+        self.assertEqual(len(xml.findall('.//sequence/media/video/track')),3)
         tracks=xml.findall('.//sequence/media/audio/track');self.assertEqual(len(tracks),3)
         self.assertEqual(tracks[2].findtext('clipitem/file/media/audio/layout'), 'stereo')
         self.assertEqual(tracks[0].findtext('clipitem/file/media/audio/layout'), 'mono')
         self.assertEqual(tracks[1].findtext('clipitem/enabled'),'FALSE');self.assertEqual(tracks[2].findtext('clipitem/enabled'),'TRUE')
+        # Música separada pronta para a fala: entra como A4, alinhada com a fala nova de A3.
+        from plataforma import trilha_continua as TC
+        folder=TC.folder(self.out);folder.mkdir(parents=True,exist_ok=True)
+        for name in ('trilha_x.wav','fala_x.wav'):
+            subprocess.run([M.FFMPEG,'-y','-v','error','-f','lavfi','-i','anoisesrc=d=3:a=0.02',str(folder/name)],check=True)
+        row=T.load(self.out)['itens'][0]
+        T.write(TC.state_path(self.out),{'itens':{row['id']:{'status':'ok','arquivo':'trocas/trilha/trilha_x.wav','mix':'trocas/trilha/fala_x.wav','fit':row['audio']['fit'],'texto_hash':row['audio']['texto_hash']}}})
+        result=T.export_xml(self.out);tracks=ET.parse(self.out/result['xml']).findall('.//sequence/media/audio/track')
+        self.assertEqual(len(tracks),4)
+        self.assertTrue(tracks[3].findtext('clipitem/name').startswith('MÚSICA SOB A FALA'))
+        self.assertEqual([tracks[3].findtext('clipitem/start'),tracks[3].findtext('clipitem/end')],[tracks[2].findtext('clipitem/start'),tracks[2].findtext('clipitem/end')])
+        self.assertEqual(TC.voice_file(self.out,row),folder/'fala_x.wav')
         (self.out/'precos_TROCA.json').write_text(json.dumps({'mapa_qtd':{'1|frascos':'3'}}))
         with self.assertRaises(ValueError):T.export_xml(self.out)
 
@@ -281,17 +296,45 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(len(V.load(self.out)['assets']),1)
         job=self.job();job.cancel=True
         with self.assertRaises(M.Cancelled):V.automatic(job,self.out,str(self.assets))
-    def test_automatic_after_audio_review_marks_missing_material_instead_of_stopping(self):
-        # Depois da conferência dos áudios, faltar material vira marcador no XML: um clique não para a esteira.
+    def test_automatic_stops_when_no_window_has_a_take(self):
         folder=self.out/'Unsorted';folder.mkdir();shutil.copy(self.assets/'kit_1_red.mp4',folder/'take.mp4')
         from plataforma import workflow as W
         with patch.object(W,'state',return_value={'takes_liberados':True,'pendencias':[]}),patch.object(W,'require_takes'):
-            V.automatic(self.job(),self.out,str(folder))
-        s=V.load(self.out)
-        self.assertFalse(s['issues']);self.assertTrue(s['manual_markers'])
-        self.assertEqual(s['marcados_automaticamente'],[m['id'] for m in s['manual_markers']])
-        self.assertTrue(all('Premiere' in m['text'] for m in s['manual_markers']))
-        self.assertTrue(s['prepared']);self.assertTrue(s['incluir']);self.assertEqual(V.valid_prepared(self.out),[])
+            with self.assertRaisesRegex(ValueError, 'Há menções sem takes suficientes'):
+                V.automatic(self.job(),self.out,str(folder))
+        state=V.load(self.out)
+        self.assertFalse(state['segments'])
+        self.assertTrue(state['issues'])
+        self.assertFalse(state.get('marcados_automaticamente'))
+        self.assertFalse(state['prepared'])
+
+    def test_recover_legacy_marker_reuses_window_and_exports_take_in_v2(self):
+        from plataforma import workflow as W
+        V.scan(self.job(),self.out,self.assets)
+        state=V.detect(self.out)
+        row=dict(state['mentions'][0],start=1000,end=1200)
+        state.update(mentions=[row],modo_takes='inteiro',incluir=True)
+        V.write(self.out,state)
+        with patch.object(W,'require_takes'):
+            state=V.schedule(self.out,seed=19)
+            self.assertFalse(state['segments'])
+            self.assertEqual(state['issues'][0]['code'],'duracao')
+            state=V.mark_manual(self.out,[row['id']],authorized=True)
+            state['marcados_automaticamente']=[row['id']]
+            V.write(self.out,state)
+            V.prepare(self.job(),self.out)
+            with self.assertRaisesRegex(ValueError,'sem takes em V2'):
+                T.export_xml(self.out,visual_only=True)
+            self.assertTrue(V.recover_duration_markers(self.job(),self.out))
+            result=T.export_xml(self.out,visual_only=True)
+        new=V.load(self.out)
+        self.assertEqual(new['mentions'],[row])
+        self.assertEqual(new['segments'][0]['start_frame'],25)
+        self.assertEqual(new['segments'][0]['end_frame'],30)
+        self.assertFalse(new['segments'][0]['take_completo'])
+        seq=ET.parse(self.out/result['xml']).find('.//sequence')
+        self.assertEqual(len(seq.findall('media/video/track[2]/clipitem')),1)
+
     def test_single_take_replacement_preserves_other_segments(self):
         extra=self.assets/'kit_1_orange.mp4'
         subprocess.run([M.FFMPEG,'-y','-v','error','-f','lavfi','-i','color=orange:s=90x160:r=25:d=2','-an','-c:v','libx264',str(extra)],check=True)

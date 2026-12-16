@@ -292,3 +292,16 @@ test('render mostra o erro de carregamento em vez de ficar carregando', () => {
   assert.match(container.textContent, /Não foi possível carregar os relatórios: sem rede/);
   assert.doesNotMatch(container.textContent, /Carregando/i);
 });
+
+test('ciclo com a revisão: alterações por VSL, sem parada e motivos', () => {
+  const D = load();
+  const rows = [done(1, {qualidade: {paradas: 0, decisoes: 0, retornos: 0, alteracoes: 0}}),
+    done(2, {qualidade: {paradas: 1, decisoes: 2, retornos: 1, alteracoes: 3, audio: 1, imagem: 1}}),
+    done(3), open(1, {qualidade: {paradas: 1}})];
+  const q = D.compute(rows, profiles, {periodo: 7}, NOW).qualidade;
+  assert.equal(q.projetos, 2);
+  assert.equal(q.alteracoesPorVsl, 1.5);
+  assert.equal(q.decisoesPorVsl, 1);
+  assert.equal(q.semParada, 0.5);
+  same(q.motivos.map((m) => m.chave), ['audio', 'imagem']);
+});

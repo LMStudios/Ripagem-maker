@@ -9,7 +9,7 @@ outros números não são tocados; coincidências sem contexto ficam para revis�
 import re
 from decimal import Decimal
 
-from .valores import (INPUT_AMOUNT_PATTERN, INPUT_AMOUNT_VALUE, ONES, RX_PRICE, TENS, currency, format_amount,
+from .valores import (SUPPLY, supply_days, supply_kits, INPUT_AMOUNT_PATTERN, INPUT_AMOUNT_VALUE, ONES, RX_PRICE, TENS, currency, format_amount,
                       input_amount, price_key)
 
 PT_NUM = dict(zip('um uma dois duas três tres quatro cinco seis sete oito nove dez doze'.split(),
@@ -186,7 +186,7 @@ def _not_offer(text, m):
     return bool(NOT_OFFER.search(before) or GIFT_BEFORE.search(before) and FREE_AFTER.match(text[m.end():m.end() + 25]))
 
 
-def _anchors(text):
+def _anchors(text, days_per_bottle=None):
     found = []
     for m in STRONG.finditer(text):
         token = next(v for v in m.groupdict().values() if v)
@@ -202,7 +202,24 @@ def _anchors(text):
         value = _int(m['n'])
         if value and not _not_offer(text, m) and not any(a['start'] <= m.start() < a['end'] for a in found):
             found.append({'q': value, 'start': m.start(), 'end': m.end(), 'single': False, 'weak': True})
+    # "a 30-day supply for $69": o suprimento descreve o kit quando a frase não cita frascos.
+    if days_per_bottle is not False and not found:
+        for start, end, value, _days in supply_kits(text, days_per_bottle):
+            found.append({'q': value, 'start': start, 'end': end, 'single': value == 1, 'suprimento': True})
     return sorted(found, key=lambda a: a['start'])
+
+
+def days_per_bottle(sentences):
+    """Duração de um frasco quando a VSL cita frascos e suprimento na mesma frase ("6 bottles, a 180-day supply")."""
+    found = set()
+    for sentence in sentences:
+        bottles = {a['q'] for a in _anchors(sentence['text'], False) if not a.get('weak')}
+        supplies = {d for d in (supply_days(m) for m in SUPPLY.finditer(sentence['text'])) if d}
+        if len(bottles) == 1 and len(supplies) == 1:
+            q, days = next(iter(bottles)), next(iter(supplies))
+            if days % q == 0:
+                found.add(days // q)
+    return found.pop() if len(found) == 1 else None
 
 
 def _role(text, m, quantity):
@@ -227,9 +244,10 @@ def scan(sentences):
     """Cada preço da fala com o kit a que pertence (ou None), papel e contexto."""
     from .valores import offer_prices
     rows = []
+    per = days_per_bottle(sentences)
     for index, sentence in enumerate(sentences):
         text = sentence['text']
-        anchors = _anchors(text)
+        anchors = _anchors(text, per)
         prices, last_end = [], 0
         for m in offer_prices(text):
             before = [a for a in anchors if a['end'] <= m.start()]

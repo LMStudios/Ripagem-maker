@@ -56,8 +56,10 @@ def budget(tasks, background=False):
         limit = min(limit, max(1, (free - RESERVE_MB) // PROCESS_MB))
     try:
         from . import acelerador_ocr
-        if acelerador_ocr.active():
-            limit = min(limit, 2)  # a placa de vídeo é uma só: mais processos só disputariam por ela
+        # A placa de vídeo é uma só: mais processos só disputariam por ela. No Mac a leitura em paralelo
+        # fica na CPU (acelerador_ocr.args), que leu 10 minutos em ~80 s contra ~113 s do CoreML com 2 processos.
+        if acelerador_ocr.active() and acelerador_ocr.active() != 'coreml':
+            limit = min(limit, 2)
     except (ImportError, OSError, ValueError):
         pass
     processes = max(1, min(limit, usable // 2, max(1, tasks)))

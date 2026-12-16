@@ -8,7 +8,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import formas as F, papeis as P, trocas as T
+from . import formas as F, papeis as P, trocas as T, valores as VAL
 
 DERIVED = re.compile(
     r'\b(?:save|saving|savings|off|discount\w*|regular(?:ly)?|retail|normally|usually|a day|per day|daily|each day|a month|per month|'
@@ -90,7 +90,12 @@ def offer(out):
     starts = [b['start'] for b in data['blocos']]
     ends = [b['end'] for b in data['blocos']]
     return {'permitidos': allowed - {None}, 'antigos': old - allowed - {None}, 'quantidades': {k['quantidade'] for k in cfg['kits']},
-            'regiao': (min(starts) - 60000, max(ends) + 120000)}
+            'regiao': (min(starts) - 60000, max(ends) + 120000), 'dias_por_frasco': cfg.get('dias_por_frasco')}
+
+
+def stale_supply(text, prices):
+    """Suprimento ("60-day supply") de um kit que saiu da oferta nova. Vale da oferta até o fim (FAQ, garantia)."""
+    return [(days, q) for _a, _b, q, days in VAL.supply_kits(text, prices.get('dias_por_frasco')) if q not in prices['quantidades']]
 
 
 def check(out, plan=None):
@@ -142,6 +147,10 @@ def check(out, plan=None):
                 quantity = O.qty(text)
                 if quantity and quantity not in prices['quantidades'] and (0, len(text)) not in accepted_spans:
                     add('kit_antigo', sentence, f'Kit de {quantity}.')
+            if sentence['fonte'] == 'original' and sentence['inicio_ms'] >= start and (0, len(text)) not in accepted_spans:
+                supply = stale_supply(text, prices)
+                if supply and not any(i['tipo'] == 'kit_antigo' and i['inicio_ms'] == sentence['inicio_ms'] for i in issues):
+                    add('kit_antigo', sentence, f'Suprimento de {supply[0][0]} dias (kit de {supply[0][1]}).')
     pending = [i for i in issues if not i['ignorado']]
     return {'itens': issues, 'pendencias': pending, 'forma_produto': product, 'forma_antiga': old_form, 'checa_valores': bool(prices)}
 

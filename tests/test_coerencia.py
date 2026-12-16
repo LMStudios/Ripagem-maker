@@ -146,3 +146,18 @@ class VideoFormTests(Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OldFormSceneTests(Base):
+    """Troca de forma: trechos em que a fala original cita a forma antiga viram marcador para B-roll."""
+
+    def test_old_form_mentions_become_markers_even_when_the_speech_was_replaced(self):
+        from plataforma import deteccao_visual as DV
+        self.script(['This patch changed my life.', 'It works all day.', 'Then I tried other things for months.',
+                     'Apply one patch every morning.'])
+        rows = [self.row(0, 'This capsule changed my life.')]
+        plan = self.plan(rows, forma={'ativo': True, 'origem': 'patch', 'destino': 'capsule'})
+        scenes = DV.old_form_scenes(self.out, plan)
+        self.assertEqual([s['inicio_ms'] for s in scenes], [self.spans[0][0], self.spans[3][0]])
+        self.assertIn('B-roll de cápsula', scenes[0]['motivo'])
+        self.assertEqual(DV.old_form_scenes(self.out, self.plan(rows)), [])

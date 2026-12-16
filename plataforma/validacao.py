@@ -68,6 +68,11 @@ def analyze(words, aliases):
     for m in re.finditer(KIT,normalized):
         wi=next((wi for a,b,wi in ns if a<=m.start()<b),None)
         if wi is not None: kits.append((wi,m[1] in ('6','six','seis'),m[0]))
+    from .valores import supply_kits
+    for a,_b,q,_days in supply_kits(normalized):
+        wi=next((wi for x,y,wi in ns if x<=a<y),None)
+        if wi is not None and not any(k[0]==wi for k in kits): kits.append((wi,q==6,normalized[a:_b]))
+    kits.sort()
     candidates=[]
     for m in PRICE.finditer(text):
         wi=word_at(m.start())

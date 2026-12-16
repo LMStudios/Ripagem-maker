@@ -145,6 +145,17 @@ def _skeleton(word):
     return word[:1] + re.sub(r'[aeiouy]', '', word[1:])
 
 
+@lru_cache(maxsize=8192)
+def _short_key(word):
+    return _speech_key(word).replace('y', 'i').replace('c', 'k').replace('z', 's')
+
+
+def _short_sound(candidate, target):
+    """Mesmo som de uma marca curta (5 a 7 letras), começando pela mesma letra."""
+    return candidate != target and candidate[0] == target[0] and 4 <= len(candidate) <= len(target) + 3 \
+        and _short_key(candidate) == _short_key(target)
+
+
 def _compound(candidate, target, context):
     if len(candidate) != len(target) or len(target) < 2:
         return False
@@ -226,6 +237,11 @@ def spans(tokens, terms, *, approximate=True):
                 suggestions.append((i,size,.88))
                 continue
             if context and size==1 and text not in _STOP and any(text[:2] == key[:2] and _one_edit(text,key) for key in short):
+                suggestions.append((i,size,.85))
+                continue
+            # Nome curto ouvido de outro jeito ("Mitolyn" → "mito lynn", "mightolin"): mesmo som, sempre para revisão.
+            # Uma palavra só precisa de contexto de produto, como as outras variantes de uma palavra.
+            if (size==2 or (size==1 and context)) and normalized[i] not in _STOP and not is_common_speech_word(text) and any(_short_sound(text,key) for key in short):
                 suggestions.append((i,size,.85))
                 continue
             for root, suffix in roots:

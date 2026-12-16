@@ -123,6 +123,14 @@ def deliver(job, out, sem_previa=False, assinatura=None, automatic_job=None):
     current = state(out, automatic_job)
     if not current['pronto']: raise ValueError('Entrega incompleta: ' + ' '.join(current['pendencias']))
     sub = current['legenda']
+    # Música por baixo das falas novas: pronta na automática; aqui só completa o que faltar.
+    from . import trilha_continua as TC
+    try:
+        TC.prepare(job, out)
+    except Exception as error:  # noqa: BLE001 - sem a música separada, a entrega segue como antes
+        from . import ml_core as M
+        if isinstance(error, M.Cancelled):
+            raise
     # Mantém todas as verificações existentes de áudios, takes e assinatura.
     if sem_previa:
         result = T.fast_delivery_job(job, out, True, persist=False)
@@ -160,5 +168,17 @@ def deliver(job, out, sem_previa=False, assinatura=None, automatic_job=None):
         result.update(package(out, result, sub))
         plan['entrega'] = result
         T.write(T.plan_path(out), plan)
+    learn_spellings(out, plan)
     job.step = 'Entrega completa · XML, relatório e legenda conferida'
     return result
+
+
+def learn_spellings(out, plan):
+    """Grafias do produto antigo confirmadas nesta VSL vão para a ficha dele: a próxima VSL desse produto já as conhece."""
+    if plan.get('somente_valores') or not plan.get('produto'):
+        return
+    from . import conferencia_mencoes as CM, fichas as FI
+    try:
+        FI.learn_spellings(plan['produto'], CM.known_spellings(out, plan))
+    except Exception:  # noqa: BLE001 - aprender é extra: a entrega já está pronta
+        pass

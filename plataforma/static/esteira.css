@@ -226,6 +226,7 @@ html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--ac
 /* Ajustes → Automação: blocos com título, pastas com Escolher…, vozes em linhas e chaves liga/desliga. */
 .rm-auto-block{border:0;border-top:1px solid var(--line);margin:18px 0 0;padding:16px 0 4px}
 .rm-auto-block legend{font-size:13px;font-weight:650;color:var(--ink);padding:0 10px 0 0}
+.rm-auto-more>summary{font-size:13px;font-weight:650;color:var(--ink);cursor:pointer;margin-bottom:10px}
 .rm-auto-settings .f>span:first-child{font-weight:600;font-size:13px}
 .rm-auto-pick,.rm-auto-unit{display:flex;gap:6px;align-items:center}
 .rm-auto-pick input{flex:1;min-width:0}
@@ -264,5 +265,13 @@ html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--ac
 /* Previsão para o Squad, depois da transcrição */
 .rm-vsl-squad { display: flex; align-items: center; gap: 16px; justify-content: space-between; border-left: 4px solid var(--accent, #3b6ef5); }
 .rm-vsl-squad p { margin: 4px 0 0; }
+.rm-rev-why{margin:10px 0 8px}.rm-rev-why .f{margin-top:6px}
+.rm-usage-ask{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:6px 0 12px}.rm-usage-ask input{width:100%;margin-top:6px}.rm-usage-clean{display:flex;gap:8px;align-items:center;margin:4px 0 10px}
+
+/* Arquivar e restaurar direto da tela inicial: controle discreto, a ação principal da linha continua sendo uma só. */
+.rm-task-archive{opacity:.55;flex:none}
+.rm-task:hover .rm-task-archive,.rm-task-archive:focus-visible{opacity:1}
+.rm-vsl-card .rm-unarchive{align-self:flex-start;justify-self:start;width:auto;margin-top:6px}
+
 .rm-vsl-voice-refused { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); }
 .rm-vsl-review[data-review="vozes"] .rm-rev-top { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }

@@ -9,6 +9,7 @@ import subprocess
 import numpy as np
 
 SR = 16000
+FAR = 1.75   # voz mais distante que isto de todos os speakers: provavelmente outra pessoa
 _FRAME, _HOP, _NFFT, _BANDS = 400, 160, 512, 26
 
 
@@ -121,6 +122,17 @@ class Profiles:
         own = self.distance(vector, assigned)
         return any(abs(self.distance(vector, name)-own) <= .18 * max(own, .35)
                    for name in self.center if name != assigned)
+
+    def stranger(self, vector, assigned):
+        """A voz está longe do speaker atribuído e de todos os outros: pode ser outra pessoa
+        (um depoimento que a transcrição juntou com quem fala mais). Só avisa; quem confirma é o editor."""
+        if not self.ok or vector is None or assigned not in self.center:
+            return False
+        if self.distance(vector, assigned) <= 1.8 * self.spread[assigned]:
+            return False
+        # Distância na escala normalizada de todas as falas: entre speakers diferentes fica em ~1,3–2,4.
+        # Longe de todos ao mesmo tempo, a voz não é de nenhum deles.
+        return min(self.distance(vector, name) for name in self.center) > FAR
 
     def coherent(self, vector, speaker):
         """O trecho combina com a própria voz do speaker (para amostras de clonagem)."""

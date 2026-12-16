@@ -64,10 +64,16 @@ class RunManyTests(unittest.TestCase):
                 self.assertEqual(RL.budget(3), (3, 5))
 
     def test_accelerator_limits_processes(self):
-        with patch.object(RL.sys, 'platform', 'darwin'), patch.object(RL.os, 'cpu_count', return_value=16), \
-             patch.object(RL, 'available_mb', return_value=None), patch.object(AC, 'active', return_value='coreml'):
+        with patch.object(RL.sys, 'platform', 'win32'), patch.object(RL.os, 'cpu_count', return_value=16), \
+             patch.object(RL, 'available_mb', return_value=None), patch.object(AC, 'active', return_value='dml'):
             self.assertEqual(RL.budget(20), (2, 8))
 
+    def test_mac_reads_in_parallel_on_the_cpu_instead_of_coreml(self):
+        with patch.object(RL.sys, 'platform', 'darwin'), patch.object(RL.os, 'cpu_count', return_value=10), \
+             patch.object(RL, 'available_mb', return_value=None), patch.object(AC, 'active', return_value='coreml'):
+            self.assertEqual(RL.budget(62), (4, 2))
+            self.assertEqual(AC.args(4), [])
+            self.assertEqual(AC.args(1), ['--acelerador', 'coreml'])
 
 class LimitsSplitTests(unittest.TestCase):
     def test_every_chunk_gets_the_editor_references_when_any_group_needs_them(self):

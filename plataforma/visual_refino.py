@@ -147,7 +147,7 @@ def run(job, out, samples, changes, wanted, start, end, info, match, group, sour
         T.write(request, {'pontos': chunk, 'nomes': wanted, 'referencias': refs})
         requests.append(request)
         return [M.PY, str(M.BASE / 'ocr_worker.py'), str(T.source(out)), str(directory), '--ffmpeg', M.FFMPEG,
-                '--unidades', '0', '--largura', str(width), '--altura', str(height), '--threads', str(threads), '--refinar', str(request), *AC.args()]
+                '--unidades', '0', '--largura', str(width), '--altura', str(height), '--threads', str(threads), '--refinar', str(request), *AC.args(count)]
     label, phase = 'Conferindo rótulos e bordas dos takes', 'Conferindo rótulos e bordas'
     try:
         if pending:

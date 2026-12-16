@@ -291,7 +291,7 @@ def run_workers(job, out, pending, info, directory=None, extra=(), label='Lendo 
     count, threads = RL.budget(len(pending), background)
     commands = [[M.PY, str(M.BASE / 'ocr_worker.py'), str(video or T.source(out)), str(directory), '--ffmpeg', M.FFMPEG,
                  '--unidades', ','.join(f'{u:.3f}' for u in group), '--duracao', str(UNIT_S),
-                 '--largura', str(width), '--altura', str(height), '--threads', str(threads), *extra, *AC.args()]
+                 '--largura', str(width), '--altura', str(height), '--threads', str(threads), *extra, *AC.args(count)]
                 for group in RL.spread(pending, count)]
     RL.run_many(job, commands, len(pending), 'UNIDADE ', label, phase, span, background, unit=' minuto(s)')
 
@@ -651,7 +651,7 @@ def refine_limits(job, out, raws, info, wanted, changes):
             T.write(request, {'grupos': chunk, 'nomes': wanted, 'referencias': shared})
             requests.append(request)
             commands.append([M.PY, str(M.BASE / 'ocr_worker.py'), str(T.source(out)), str(directory), '--ffmpeg', M.FFMPEG, '--unidades', '0',
-                             '--largura', str(width), '--altura', str(height), '--threads', str(threads), '--limites', str(request), *AC.args()])
+                             '--largura', str(width), '--altura', str(height), '--threads', str(threads), '--limites', str(request), *AC.args(count)])
         try:
             _run_tracked(job, commands, len(pending), 'LIMITE ', 'Ajustando a entrada e a saída das aparições', 'Limites das aparições', (.9, .05))
             for request in requests:
@@ -896,7 +896,58 @@ def review_markers(out,plan):
             bounds=block['inicio_ms'],block['fim_ms']
             blocks[bounds]={'inicio_ms':bounds[0],'fim_ms':bounds[1],'tipo':'CONFERIR MODO DE USO',
                             'motivo':'Confira se a cena mostra a forma antiga, seu modo de uso ou o estudo associado.'}
+    result += old_form_scenes(out, plan, list(blocks))
     return sorted(result+list(blocks.values()),key=lambda item:item['inicio_ms'])
+
+
+def old_form_scenes(out, plan, taken=()):
+    """Troca de forma: onde a fala original cita a forma antiga, a imagem costuma mostrá-la (adesivo na pele, gotas na língua).
+
+    Vira um marcador no XML para cobrir com B-roll. Nenhuma tela nova: o editor vê o trecho no Premiere.
+    """
+    form = plan.get('forma') or {}
+    if not form.get('ativo') or not form.get('origem') or form.get('origem') == form.get('destino'):
+        return []
+    from . import falas_visuais as FV, formas as F
+    from .mencoes import transcript_words
+    try:
+        words = transcript_words(json.loads((Path(out) / 'transcricao_bruta.json').read_text()))
+    except (OSError, ValueError):
+        return []
+    # A imagem original continua a mesma mesmo onde a fala foi trocada: vale o que foi dito no original.
+    script = [{'inicio_ms': g[0]['start'], 'fim_ms': g[-1]['end'], 'texto': ' '.join(w['text'] for w in g)} for g in FV.sentences(words)]
+    rx = F.FORM_PATTERNS.get(form['origem'])
+    if not rx:
+        return []
+    new = F.FORMS.get(form.get('destino'), {}).get('pt', ('forma nova',))[0]
+    old = F.FORMS[form['origem']]['pt'][0]
+    # Só onde a forma é a do produto: depois da apresentação e sem ser de outro remédio citado ("the pill" do Viagra).
+    from . import formas_sinais as FS, visuais as V
+    texts = [x['texto'] for x in script]
+    timed = [[{'start': x['inicio_ms'], 'end': x['fim_ms']}] for x in script]
+    product = FS.name_pattern([plan.get('produto') or '', *str(plan.get('produto_aliases') or '').split(',')])
+    try:
+        first = V.first_product_mention(out, plan=plan)
+    except (OSError, ValueError):
+        first = None
+    spans = []
+    for index, sentence in enumerate(script):
+        if not rx.search(sentence['texto']):
+            continue
+        if first is not None and sentence['fim_ms'] <= first:
+            continue
+        if F.rival_reference(texts, timed, index, form, product, first):
+            continue
+        a, b = sentence['inicio_ms'], sentence['fim_ms']
+        if any(x <= a and b <= y for x, y in taken):
+            continue
+        if spans and a - spans[-1][1] <= 3000:
+            spans[-1][1] = b
+        else:
+            spans.append([a, b])
+    return [{'inicio_ms': a, 'fim_ms': b, 'tipo': 'FORMA ANTIGA NA IMAGEM?',
+             'motivo': f'A fala original cita {old} aqui. Se a imagem mostrar {old} ou o uso dele, cubra com B-roll de {new}.'}
+            for a, b in spans]
 
 
 def view(out, state=None):

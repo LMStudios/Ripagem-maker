@@ -594,6 +594,9 @@ def generate_job(job, out, config=None):
     job.step = 'Formatando a legenda nos tempos da montagem'
     job.pct = .92
     new, old_names = canonical_names(plan)
+    if old_names:
+        from . import conferencia_mencoes as CM
+        old_names = list(dict.fromkeys(old_names + [norm(n) for n in CM.known_spellings(out, plan) if norm(n) and norm(n) != norm(new)]))
     warnings = alerts(words, heard, tmap, old_names, new)
     if cut_ms and not (integral or missing_coverage):
         warnings.append({'tipo':'cobertura_parcial', 'inicio':0, 'fim':cut_final,

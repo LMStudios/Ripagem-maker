@@ -31,15 +31,23 @@ def _fresh_profile(handler):
 _AUTO = threading.Lock()
 
 
-def _auto_start_in_background(waiting, handler):
+def _auto_start_in_background(waiting, handler, squad=False):
     """Demanda nova vinda do squad começa sozinha, com as mesmas permissões do clique do editor.
-    Fora da resposta da lista: conferir a sessão online e procurar o vídeo em pastas grandes não pode travar a tela."""
+    Fora da resposta da lista: conferir a sessão online e procurar o vídeo em pastas grandes não pode travar a tela.
+    squad=True: também procura tasks novas do Squad (opção 'Preparar sozinho quando a task chega')."""
     if not _AUTO.acquire(blocking=False):
         return
 
     def run():
         try:
-            E.auto_start(waiting, _fresh_profile(handler))
+            profile = None
+            if waiting:
+                profile = _fresh_profile(handler)
+                E.auto_start(waiting, profile)
+            if squad:
+                tasks = E.squad_candidates()
+                if tasks:
+                    E.squad_auto_start(tasks, profile or _fresh_profile(handler))
         except Exception:  # noqa: BLE001 - sem sessão ativa a demanda espera o clique
             pass
         finally:
@@ -56,15 +64,23 @@ def handle(handler, method, path):
         if method == 'GET' and path == '/api/esteira':
             E.sync_sources()
             waiting = E.auto_candidates()
-            if waiting:
-                _auto_start_in_background(waiting, handler)
+            squad = E.preferences()['preparar_ao_chegar']
+            if waiting or squad:
+                _auto_start_in_background(waiting, handler, squad)
             _send(handler, 200, E.board())
+        elif method == 'GET' and path == '/api/esteira/qualidade':
+            _send(handler, 200, E.quality())
         elif method == 'GET' and path == '/api/esteira/squad':
             from .squad import SquadError
             try:
                 _send(handler, 200, E.squad_inbox())
             except SquadError as error:
                 _send(handler, 200, {'demandas': [], 'conexao': error.state})
+        elif method == 'POST' and path == '/api/esteira/squad/dispensar':
+            body = _body(handler)
+            _send(handler, 200, E.dismiss_squad(body.get('id'), body.get('valor', True) is not False, body.get('titulo')))
+        elif method == 'GET' and path == '/api/esteira/squad/dispensadas':
+            _send(handler, 200, {'dispensadas': E.dismissed_squad()})
         elif method == 'POST' and path == '/api/esteira/squad':
             body = _body(handler)
             _send(handler, 200, E.start_squad(body.get('id'), _fresh_profile(handler)))
@@ -77,6 +93,9 @@ def handle(handler, method, path):
             _send(handler, 200, E.preferences() | {'consumo_mes': E.usage()})
         elif method == 'POST' and path == '/api/esteira/ajustes':
             _send(handler, 200, E.preferences(_body(handler)) | {'consumo_mes': E.usage()})
+        elif method == 'POST' and path == '/api/esteira/projetos':
+            record = E.add_manual(_body(handler))
+            _send(handler, 200, E.detail(record['id']))
         elif method == 'POST' and path == '/api/esteira/demandas':
             body = _body(handler)
             text = body.get('texto')
@@ -87,13 +106,18 @@ def handle(handler, method, path):
         elif method == 'POST' and path == '/api/esteira/sincronizar':
             warning = E.sync_sources(force=True)
             _send(handler, 200, E.board() | {'aviso': warning})
+        elif method == 'GET' and path == '/api/esteira/vozes-conta':
+            from . import vozes as VOICES
+            provider = query.get('provider', ['elevenlabs'])[0]
+            _send(handler, 200, {'provider': provider, 'vozes': VOICES.account_voices(provider, refresh=query.get('atualizar', [''])[0] == '1')})
         elif method == 'POST' and path == '/api/esteira/original-fala':
             body = _body(handler)
             _send(handler, 200, E.reveal_original_speech(str(body.get('id', '')), str(body.get('trecho', ''))))
         elif method == 'POST' and path == '/api/esteira/acao':
             body = _body(handler)
             action = str(body.get('acao', ''))
-            if action in STARTS:
+            if action in STARTS or (action == 'retomar' and not str(body.get('id', '')).startswith('projeto:')
+                                    and not E.project_dir(E.load().get(str(body.get('id', ''))) or {})):
                 profile = _fresh_profile(handler)
             _send(handler, 200, E.act(str(body.get('id', '')), action, body, profile))
         elif method == 'POST' and path == '/api/esteira/video':

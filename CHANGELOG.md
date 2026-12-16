@@ -1,6 +1,75 @@
 # Notas de versão
 
+## 3.38.1
+- Preparar sozinho: quando chegam várias tasks juntas, cada uma começa na sua vez (antes, só a primeira começava). Uma task restaurada de "Não vou fazer" espera o seu clique.
+- As vozes só são liberadas pelo seu clique em "Gerar vozes e continuar". Um "Tentar novamente" de outra etapa não gasta créditos de voz.
+- VSL arquivada não volta a andar sozinha: nem quando termina uma transcrição que estava em andamento, nem com nova tentativa automática, nem quando você salva uma chave de voz nova.
+- "Recebidas do Squad" tira da lista a task que já começou sozinha. Dispensar uma task que já tinha começado também arquiva a VSL.
+
+## 3.38.0
+- Nova opção em Ajustes → Ao receber uma demanda: "Preparar sozinho quando a task chega do Squad". Vem desligada. Ligada, a task nova de ripagem ou otimização atribuída a você já baixa a VSL, transcreve, prepara as falas e faz a leitura do produto antigo no vídeo, com a tela inicial aberta. Para antes das vozes: a VSL aparece como "Preparada" com o botão "Gerar vozes e continuar". A transcrição respeita os limites de minutos.
+- As tasks que já estavam na caixa quando a opção foi ligada esperam o seu clique, menos as que entregam de ontem a amanhã. Task em edição, ML e task que você tirou da tela nunca começam sozinhas.
+- Arquivar direto da tela inicial: cada VSL de "Hoje" tem um botão Arquivar. Se o app estava trabalhando nela, pausa. As arquivadas ficam em Todas as demandas → Histórico arquivado, com o botão Restaurar, e a busca também as encontra.
+- Task do Squad que você não vai fazer: botão "Não vou fazer" em Recebidas do Squad. Some da tela só neste computador (no Squad nada muda) e pode voltar pelo Histórico arquivado.
+- VSL arquivada que volta da revisão pedindo ajustes reaparece sozinha na tela inicial.
+
+## 3.37.0
+- Conjunto de VSLs de teste (para quem mantém o app): `python qa/conjunto_vsls.py "<pasta>"`. A pasta tem uma subpasta por VSL já aprovada (a cópia da pasta do projeto). O app refaz a busca do produto e a etapa de textos da ripagem automática e compara com o que foi aprovado: quais falas troca, o texto novo (produto, preço/kit e modo de uso) e os momentos que recebem takes. Sai um relatório "igual/diferente" por VSL, com cada diferença e o tempo na VSL.
+- Não gera voz nem altera a pasta aprovada; trabalha numa cópia. Na primeira vez guarda o aprovado em gabarito.json, e as próximas versões do app comparam com ele.
+
+## 3.36.0
+- A voz nova soa mais como a do mesmo speaker no vídeo original. O app mede o som desse speaker nas frases originais (graves, médios e agudos, em 7 faixas) e corrige a fala nova em no máximo 6 dB por faixa, sem mudar o volume, que continua igual ao do trecho original.
+- A correção só fica se, medida de novo, a fala nova ficou mais parecida com o original; senão a fala segue como veio. O relatório da fala guarda as faixas corrigidas e a diferença antes e depois.
+- Vale para as falas geradas a partir de agora (ou ao gerar de novo). Não muda nada na tela.
+
+## 3.35.0
+- A música de fundo não cai mais nas falas novas. O app separa a música do vídeo original só na janela de cada troca (25% maior que a frase, para caber a fala nova mais longa) e mantém a música por baixo da voz nova. Roda no próprio computador, enquanto os takes são preparados; para 20 trocas leva menos de um minuto a mais.
+- No XML, a música vai numa trilha de áudio própria ("MÚSICA SOB A FALA"), alinhada com a fala nova: baixe o volume ou desligue no Premiere se preferir. O áudio da montagem e o vídeo renderizado já saem com ela.
+- Nada piora: sem música no trecho, ou se a transcrição ainda ouvir a fala antiga na música separada, aquela troca fica como antes. Com a trilha separada do editor, a função não é usada.
+- Na primeira vez, o app baixa o separador de música (cerca de 67 MB), uma vez só.
+
+## 3.34.0
+- Light leak na entrada e na saída de cada bloco de takes. Takes encostados um no outro formam um bloco só; a transição dura menos de 1 segundo, centrada no corte, numa trilha de vídeo acima dos takes no XML (mova ou apague no Premiere). Também entra no vídeo renderizado.
+- Dois light leaks muito perto um do outro (menos de meio segundo) ficam só no primeiro.
+- O app vem com três modelos de luz quente. Para usar os light leaks da equipe, crie uma subpasta "Light Leaks" (ou "Transições") na pasta de takes ou na pasta acima dela; os vídeos de lá passam a ser usados no lugar e não entram como takes.
+
+## 3.32.0
+- A ficha do produto agora é da equipe: o que um editor confirma (forma, modo de uso, preço cheio, dias por frasco, pasta de takes) vale para todos, e a próxima VSL do mesmo produto não pergunta de novo. Sem internet ou sem a conta da equipe, a ficha deste computador continua valendo e é enviada depois.
+- As grafias do nome que a transcrição ouviu e que foram confirmadas numa VSL entram na ficha. Na próxima VSL desse produto, as menções com essas grafias já são encontradas sem parar em "grafia aproximada".
+- A pasta de takes escolhida para um produto é lembrada pelo nome. Se a pasta tiver outro nome que o do produto, o app acha sozinho nas próximas.
+- Se a ficha disser uma forma e a demanda outra, o app pergunta uma vez qual vale, com dois botões, e corrige o outro lado.
+- Precisa da migração nova do banco (fichas_produto). Antes dela, a ficha fica só no computador, como antes.
+
+## 3.31.6
+- Na tela simplificada da VSL, use **Entregar com pendências marcadas** quando uma menção do produto antigo bloquear o XML. Confirme para manter o áudio original nesses trechos e exportar as falas prontas e os takes, com marcadores para correção no Premiere.
+- Quando a amostra de um speaker é curta demais para clonagem, o app orienta a escolher uma voz existente ou manter o áudio original.
+
+## 3.31.5
+- A troca de modo de uso não pega mais a forma de outro remédio. "Take the pill" logo depois de falar do Viagra (ou de receita, farmácia, outro medicamento) fica como está, e trechos antes da apresentação do produto só entram quando a forma é apresentada como dele ("this capsule", "one capsule"). O mesmo vale para a conferência final e para os marcadores "FORMA ANTIGA NA IMAGEM?".
+- Sem o modo de uso do produto novo na task, o app pergunta uma vez só ("Qual é o modo de uso do produto novo?") e readapta todas as frases com a dose certa. A resposta fica guardada para as próximas VSLs do mesmo produto.
+- Na revisão de modo de uso, os trechos com aviso vêm primeiro e os sem aviso podem ser confirmados de uma vez.
+- O painel do administrador ganhou o bloco Ciclo com a revisão: alterações e decisões por VSL, entregas sem parada e motivos de retorno. Precisa da migração nova do banco; antes dela, o app continua enviando os relatórios sem esses números.
+
+## 3.31.4
+- Quando o vídeo inteiro não cabe na janela, o preparo automático encaixa o take no tempo disponível e preserva os intervalos vizinhos.
+- O XML avisa se a montagem perder todos os takes planejados. Na entrega de revisão, o app tenta recuperar as janelas que versões anteriores deixaram apenas como marcadores, usando os materiais já salvos.
+
+## 3.31.3
+- Na revisão de modo de uso da tela da VSL, cada trecho já mostra o que o app achou (por exemplo, uma dose diferente da instrução confirmada) antes de você confirmar.
+- Se a frase estiver correta, explique por quê no campo do próprio trecho e confirme sem reescrever. O aviso diz qual trecho precisa de ajuste e abre esse trecho.
+
+## 3.31.2
+- O app confere sozinho o que mais volta da revisão. "Suprimento de 90 dias" conta como kit de 3. Preços são falados por extenso. A voz nova sai no mesmo volume da fala original. As grafias do produto que você já aprovou passam a ser reconhecidas nas próximas VSLs, também nas legendas e na conferência final.
+- Cada fala gerada é ouvida pelo app. Se o número, a moeda ou o nome do produto não bater com o texto, ela é gerada de novo uma vez. Só a que continuar diferente aparece para você ouvir, com a opção Gerar de novo.
+- Exporte o vídeo do Premiere na pasta "Exportações do Premiere" do projeto. O app confere sozinho o áudio, a imagem e a legenda e avisa quando está tudo certo. Se achar algum ponto, o botão Ver pontos mostra onde. Kits e preços antigos, moeda de outro país e a forma antiga do produto também entram nessa conferência.
+- Quando a VSL mostra a forma antiga do produto na imagem, o XML traz um marcador "FORMA ANTIGA NA IMAGEM?" no trecho. A quantidade de speakers da task do Squad já entra na transcrição.
+- Internet caiu ou o serviço ficou instável? O app tenta de novo sozinho depois de 30 s, 2 min e 5 min, sem botão. Se o app fechar no meio, a VSL continua sozinha ao abrir de novo.
+- Ajustes agora tem só três abas: Essencial, Avançado e Versão. Idioma e limites da transcrição ficam recolhidos. As Ferramentas avulsas saíram da barra lateral e ficam em Ajustes → Avançado, com a opção de mostrar na barra.
+- Quando a revisão do Squad pede ajustes, a VSL mostra o que foi pedido e o motivo (produto antigo, kits e preços, áudio, imagem, legenda, modo de uso ou speaker). Em Ajustes → Avançado, Qualidade das entregas mostra alterações e decisões por VSL, quantas saíram sem nenhuma parada e os motivos de retorno mais comuns.
+
 ## 3.31.1
+- Crie um projeto de VSL na tela inicial, com link ou vídeo do computador, sem precisar de uma demanda do Squad.
+- Interrompa o download, o preparo ou a automação pela tela da VSL. Se a transcrição já começou, use Parar após a transcrição para salvar o resultado e pausar antes das próximas etapas.
 - Voz recusada pelo ElevenLabs (ex.: "voice_sample_too_short", a voz foi criada com uma amostra curta demais): a VSL não repete mais o mesmo erro em "Tentar novamente". Ela para em "Escolha a voz do speaker", mostra o motivo e a voz recusada e gera as falas que faltam com a voz nova.
 - A voz escolhida na tela da VSL passa a valer mesmo quando o projeto tinha outra voz salva para o speaker na etapa Falas. Antes, a voz antiga continuava sendo usada.
 
@@ -12,19 +81,39 @@
 - Takes, congelamentos e imagens dos takes são gravados pela placa NVIDIA (NVENC) quando ela grava de fato. Se a placa falhar, o app volta para o processador sozinho.
 - A leitura da imagem do piloto automático e da pasta de exportações roda com prioridade baixa e deixa um núcleo livre, para o computador não travar.
 - Windows: o motor passa a ler a imagem pela placa de vídeo (DirectML, em placas NVIDIA, AMD ou Intel). O app testa a placa sozinho uma vez e só liga se a leitura sair igual e mais rápida. Ajustes → "Leitura da imagem com a placa de vídeo" mostra o resultado. Requer o instalador novo do Windows.
+- A recuperação de voz bloqueada do ElevenLabs está incluída. Escolha outra voz da conta ou mantenha o áudio original com marcador no XML.
+
+## 3.30.11
+- Se o ElevenLabs bloquear uma voz, o app continua com os outros speakers. Na tela da VSL, escolha outra voz da conta ou confirme que quer manter o áudio original. O XML marca essas falas para revisão.
+- O resultado da geração informa quantas falas ficaram pendentes.
+
+## 3.30.10
+- A preparação dos takes usa a primeira troca de produto aprovada ou uma grafia semelhante quando o nome exato não aparece na transcrição. Alterações só de preço não contam como primeira menção.
+- Falhas na conta do serviço de voz direcionam para Ajustes, sem pedir uma gravação para cada trecho afetado.
+- A previsão da demanda no Squad pode preencher a quantidade de menções com a contagem da transcrição.
+- A transcrição local roda em prioridade baixa e oferece aceleração opcional com NVIDIA no Windows, com retorno à CPU em caso de falha.
+
+## 3.30.9
+- Busca visual de takes mais rápida no Mac.
+- A revisão de vozes avisa quando uma amostra não corresponde a nenhum speaker identificado.
+
+## 3.30.8
+- Na escolha de voz de cada speaker, clone a voz a partir da amostra do próprio speaker ou escolha uma voz da sua conta pelo nome. Não é preciso copiar o ID.
+- Quando o ElevenLabs pede verificação de uma voz clonada, o app volta para a escolha de voz daquele speaker em vez de indicar chave inválida.
+- Ouça as falas de preço que o app não confirmou e marque se o preço está certo ou se a fala deve ser gerada de novo.
+- Informe a pasta de takes na tela da VSL também em projetos abertos fora das demandas.
 
 ## 3.30.7
-- Na tela da VSL, Mais ferramentas → Relatar problema copia um resumo para mandar ao suporte, no lugar do print: versão, etapa, mensagem, ação pedida, falhas de voz agrupadas e as últimas tarefas com o erro de cada uma. Não leva chaves, e-mails, caminhos de pasta nem o texto da transcrição. O texto aparece na tela antes de ir.
-- No relatório de uso da equipe, a seção "O que se repete, por versão" mostra a mesma mensagem em várias VSLs na mesma versão. Isso costuma ser defeito do app, mesmo quando aparece como parada para o editor. O atalho fica em Equipe → Relatórios.
-- No Windows, mover um projeto de pasta atualiza também os caminhos gravados com outras maiúsculas ou com nomes curtos (como RUNNER~1). A limpeza reconhece essas formas ao proteger mídias citadas em XMLs de outros projetos.
-- Sem a biblioteca de legendas no FFmpeg (libass), a prévia e o vídeo com legenda mostram o que fazer, em vez de "Invalid argument". O motor do Mac não é mais empacotado com um FFmpeg sem legendas.
-- Arquivo do tipo errado (uma foto no lugar do áudio, por exemplo) mostra a mensagem do que enviar, em vez de "falha de rede". Isso acontecia no Mac com arquivos grandes.
+- A esteira mostra a ação para resolver pendências de voz, confirmar o produto ou preparar uma nova entrega.
+- A geração valida IDs de voz antes de começar, interrompe o lote em erros definitivos do serviço e deixa as amostras visíveis na revisão de speakers.
+- A leitura visual recorre à CPU quando o CoreML fica indisponível e evita salvar leituras vazias após falhas.
+- A esteira recupera a última versão válida de arquivos locais danificados e melhora os avisos de erro e a retomada da prévia.
 
 ## 3.30.6
-- Quando a transcrição escreve o nome do produto de outro jeito, os takes não param mais em "Não localizei a primeira menção". A primeira menção vem da primeira troca do produto aprovada ou da grafia mais parecida. Trocas só de preço não contam.
-- Chave de voz inválida ou sem créditos pausa a VSL com o aviso para atualizar a chave em Ajustes → Integrações, em vez de marcar cada fala como falha. Ao salvar a chave nova, as VSLs paradas por isso continuam sozinhas.
-- Na Previsão da task do Squad, a quantidade de menções vem preenchida com a contagem feita pelo app na transcrição da VSL. Sem transcrição, o botão Transcrever e contar pelo app prepara a VSL e preenche o campo quando termina. Confira antes de enviar.
-- A transcrição local roda com prioridade baixa: os outros programas passam na frente e o computador continua respondendo. Com uma placa NVIDIA, ela pode rodar na placa de vídeo (Ajustes → Transcrição local com a placa de vídeo). Se a placa falhar, a transcrição termina no processador.
+- Os cartões das VSLs mostram a etapa atual e o progresso. As demandas recebidas do Squad usam o mesmo visual.
+- Clique na forma de onda para navegar pelo áudio durante a revisão.
+- O primeiro acesso sugere uma pasta de trabalho e mantém a opção de escolher outro local.
+- Foram ajustados o layout da revisão de falas e a apresentação dos alertas.
 
 ## 3.30.5
 - Ouça a fala original e localize o arquivo isolado na pasta pela tela de falhas de voz.

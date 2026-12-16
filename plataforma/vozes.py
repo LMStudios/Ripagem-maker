@@ -72,17 +72,21 @@ REFUSALS={
     'voice_does_not_exist':('A voz deste speaker não existe na conta do serviço de voz. Confira o Voice ID copiado em My Voices.','voz'),
     # A voz existe, mas o ElevenLabs não a usa: a amostra de áudio com que ela foi criada é curta demais.
     # Repetir com a mesma voz dá o mesmo erro; só outra voz (ou a voz recriada com amostra maior) resolve.
-    'voice_sample_too_short':('O serviço de voz recusou a voz deste speaker: a amostra de áudio usada para criar essa voz é curta demais. Escolha outra voz para o speaker ou recrie a voz com uma amostra mais longa.','voz'),
     'model_not_found':('O modelo de voz escolhido não está disponível para esta conta. Troque o modelo em Ajustes → Integrações.','conta'),
     'invalid_api_key':('A chave do serviço de voz é inválida. Atualize a chave em Ajustes → Integrações.','conta'),
     'quota_exceeded':('Os créditos do serviço de voz acabaram. Recarregue a conta e tente de novo.','conta'),
     'payment_required':('A conta do serviço de voz precisa de pagamento ou de um plano que permita esta voz.','conta'),
+    # Voz clonada que o ElevenLabs só libera depois da verificação (captcha de voz) no site.
+    'detected_captcha_voice':('Esta voz exige verificação no ElevenLabs antes de gerar falas. Verifique a voz no site ou escolha outra voz para este speaker.','voz'),
+    'voice_sample_too_short':('A amostra é curta demais para clonar esta voz no ElevenLabs. Escolha uma voz existente ou mantenha o áudio original.','voz'),
+    'detected_blocked_voice':('O ElevenLabs bloqueou esta voz. Escolha outra voz autorizada para este speaker.','voz'),
+    'voice_access_denied':('Esta voz exige verificação no ElevenLabs antes de gerar falas. Verifique a voz no site ou escolha outra voz para este speaker.','voz'),
     'missing_permissions':('A chave do serviço de voz não tem permissão para gerar fala. Crie uma chave com acesso a Text to Speech.','conta'),
 }
 
 
 # Recusas da voz de um speaker que só se resolvem trocando a voz dele (repetir dá o mesmo erro).
-UNUSABLE_VOICE=('não existe na conta','não encontrou a voz','amostra de áudio usada para criar essa voz é curta demais')
+UNUSABLE_VOICE=('não existe na conta','não encontrou a voz','amostra é curta demais', 'exige verificação no ElevenLabs', 'bloqueou esta voz')
 
 
 def unusable_voice(message):
@@ -160,6 +164,38 @@ def clone(provider,key,path,label,job=None):
     retrying(lambda:minimax_ok(requests.post('https://api.minimax.io/v1/voice_clone',headers=headers,json={'file_id':fileid,'voice_id':voice,'need_noise_reduction':False,'need_volume_normalization':False},timeout=(20,180)),key),job,'Clonagem',only_rate_limit=True)
     return voice,False
 
+ACCOUNT_CACHE={};ACCOUNT_TTL=300
+
+
+def account_voices(provider,refresh=False):
+    """Vozes da conta do serviço, para escolher pelo nome em vez de colar o ID.
+
+    Cache curto: a lista muda pouco e a tela abre várias vezes por VSL.
+    """
+    if provider not in MODELS:raise ValueError('Escolha ElevenLabs ou MiniMax.')
+    cached=ACCOUNT_CACHE.get(provider)
+    if cached and not refresh and time.time()-cached[0]<ACCOUNT_TTL:return cached[1]
+    try:key=C.key(provider)
+    except RuntimeError as error:raise ValueError(str(error)) from None
+    voices=[]
+    if provider=='elevenlabs':
+        r=retrying(lambda:response_ok(requests.get('https://api.elevenlabs.io/v1/voices',headers={'xi-api-key':key},timeout=(15,30)),key),None,'Lista de vozes',delays=(1,3))
+        for v in r.json().get('voices') or []:
+            if v.get('voice_id'):
+                voices.append({'id':v['voice_id'],'nome':str(v.get('name') or v['voice_id']).strip()[:80],
+                               'tipo':'clonada' if v.get('category') in ('cloned','professional') else 'biblioteca' if v.get('category')=='premade' else str(v.get('category') or ''),
+                               'previa':v.get('preview_url') or ''})
+    else:
+        data=retrying(lambda:minimax_ok(requests.post('https://api.minimax.io/v1/get_voice',headers={'Authorization':'Bearer '+key},json={'voice_type':'all'},timeout=(15,30)),key),None,'Lista de vozes',delays=(1,3))
+        for group,kind in (('voice_cloning','clonada'),('voice_generation','criada'),('system_voice','biblioteca')):
+            for v in data.get(group) or []:
+                if v.get('voice_id'):voices.append({'id':v['voice_id'],'nome':str(v.get('voice_name') or v['voice_id']).strip()[:80],'tipo':kind,'previa':''})
+    order={'clonada':0,'criada':1}
+    voices.sort(key=lambda v:(order.get(v['tipo'],2),v['nome'].lower()))
+    ACCOUNT_CACHE[provider]=(time.time(),voices)
+    return voices
+
+
 def delete_created(provider,key,voice):
     if provider=='elevenlabs':r=requests.delete('https://api.elevenlabs.io/v1/voices/'+voice,headers={'xi-api-key':key},timeout=(20,60));response_ok(r,key)
     else:
@@ -236,7 +272,7 @@ def submit(out,options):
 
 def generate(job,out,options,key):
     provider=options['provider'];model=options['model'];plan=T.load(out);rows=selected_rows(plan,options,out)
-    mapping={s:str(v).strip() for s,v in options.get('voices',{}).items()};created=[];results=[];warnings=[];blocked={}
+    mapping={s:str(v).strip() for s,v in options.get('voices',{}).items()};created=[];clones={};results=[];warnings=[];blocked={}
     folder=Path(out)/'trocas'/'gerados';folder.mkdir(parents=True,exist_ok=True)
     def progress(stage,row=None):
         job.pct=len(results)/len(rows)
@@ -248,8 +284,9 @@ def generate(job,out,options,key):
     try:
         for i,row in enumerate(rows):
             if job.cancel:raise M.Cancelled()
-            spoken=E.pronunciation(plan,row['novo'])
-            fingerprint=T.digest([row['novo'],spoken,row['speaker'],provider,model,options.get('voices',{}).get(row['speaker'],''),bool(options.get('autofit',True))])
+            # A assinatura segue a pronúncia (áudios antigos continuam válidos); o envio leva os valores por extenso.
+            fingerprint=T.digest([row['novo'],E.pronunciation(plan,row['novo']),row['speaker'],provider,model,options.get('voices',{}).get(row['speaker'],''),bool(options.get('autofit',True))])
+            spoken=E.speakable(plan,row['novo'])
             audio=row.get('audio',{})
             if not options.get('regenerar') and audio.get('assinatura')==fingerprint and audio.get('fit') and (Path(out)/audio['fit']).exists():
                 results.append({'id':row['id'],'status':'reutilizado'});progress('Áudio reutilizado',row);continue
@@ -264,7 +301,7 @@ def generate(job,out,options,key):
                 if not voice:
                     sample=plan['samples'][speaker];job.step='Clonando speaker '+speaker;progress('Criando voz do speaker',row)
                     voice,verification=clone(provider,key,Path(out)/sample['arquivo'],'DR Studio · Speaker '+speaker+' · '+job.id,job=job)
-                    created.append(voice);mapping[speaker]=voice
+                    created.append(voice);mapping[speaker]=voice;clones[speaker]=voice
                     if verification:
                         blocked[speaker]='Esta voz exige verificação no ElevenLabs. Confira sua conta e informe o ID de uma voz verificada.'
                         raise ValueError(blocked[speaker])
@@ -297,7 +334,7 @@ def generate(job,out,options,key):
         elif created:warnings.append('Clones criados nesta geração foram mantidos na sua conta: '+', '.join(created))
     job.step='Geração concluída — ouça e aprove os áudios' if not any('erro' in r for r in results) else 'Geração encerrada com frases pendentes — confira os erros'
     progress('Concluído' if not any('erro' in r for r in results) else 'Concluído com pendências')
-    return {'resultados':results,'avisos':warnings,'cobranca':'As gerações usam créditos da conta; novas tentativas podem ser cobradas.'}
+    return {'resultados':results,'avisos':warnings,'vozes_criadas':clones,'cobranca':'As gerações usam créditos da conta; novas tentativas podem ser cobradas.'}
 
 
 def sample(out,options):
@@ -307,7 +344,7 @@ def sample(out,options):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,256}',voice):raise ValueError('Informe um ID de voz existente para o teste de pronúncia.')
     plan=T.load(out);text=str(options.get('texto','')).strip() or plan['produto_novo']
     if len(text)>250:raise ValueError('A amostra deve ter até 250 caracteres.')
-    spoken=E.pronunciation(plan,text)
+    spoken=E.speakable(plan,text)
     try:key=C.key(provider)
     except RuntimeError as error:raise ValueError(str(error)) from None
     def run(job):

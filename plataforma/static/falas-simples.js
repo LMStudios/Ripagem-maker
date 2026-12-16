@@ -61,7 +61,14 @@
  }
  document.addEventListener('swap:state',state);document.addEventListener('swap:render',state);
  // Só a geração de falas mostra "concluído"; amostras e duração têm mensagens próprias.
- document.addEventListener('swap:finished',e=>{if(e.detail.status==='concluido'&&(e.detail.kind==='vozes'||!e.detail.kind)){$('voice-last-result').textContent='Concluído. Seus áudios foram salvos.';state();}});
+ document.addEventListener('swap:finished',e=>{
+  const {status,kind,failedCount}=e.detail;
+  if(status!=='concluido'||(kind&&kind!=='vozes'))return;
+  $('voice-last-result').textContent=failedCount
+   ? (failedCount===1?'1 fala segue sem áudio.':failedCount+' falas seguem sem áudio.')+' Confira o resultado da geração.'
+   : 'Concluído. Seus áudios foram salvos.';
+  state();
+ });
  $('swap-duration-mode').addEventListener('change',()=>{advanced.open=true;});
  $('swap-regenerate').addEventListener('change',state);$('swap-provider').addEventListener('change',state);$('swap-model').addEventListener('change',state);
  document.addEventListener('swap:step',state);document.addEventListener('ripagem:demo',state);state();

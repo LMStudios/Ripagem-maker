@@ -78,7 +78,9 @@ def visible_material(name):
     return not name.startswith(('.', '~$', '~')) and not name.lower().endswith(('.tmp','.part','.partial'))
 
 def material_dirs(parent,dirs):
-    return sorted(d for d in dirs if not d.startswith('.') and d not in {'__MACOSX','$RECYCLE.BIN','System Volume Information'} and not (Path(parent)/d).is_symlink())
+    # A subpasta de light leaks é das transições, não de takes.
+    from .light_leaks import is_leak_folder
+    return sorted(d for d in dirs if not d.startswith('.') and d not in {'__MACOSX','$RECYCLE.BIN','System Volume Information'} and not is_leak_folder(d) and not (Path(parent)/d).is_symlink())
 
 def inventory(directory):
     directory=Path(directory).resolve();result=[]
@@ -506,14 +508,14 @@ def save(out,body,*,preparar=False):
             refresh_coverage(out,state)
         write(out,state);return state
 
-def schedule(out,seed=None,job=None):
+def schedule(out,seed=None,job=None,*,fit_if_needed=False):
     with T.LOCK:
         state=refresh_coverage(out,load(out));fps=T.probe(T.source(out))['fps'];selected=covered_mentions(out,state)
         if not selected and not state.get('coverage_markers'):raise ValueError('Selecione ao menos uma menção visual.')
         if not basis_ok(out,state.get('basis')):raise ValueError('A transcrição ou as trocas de kits mudaram. Identifique as menções novamente.')
         if state.get('modo_takes') in ('inteiro','encaixar'):
             from .takes_completos import schedule as full_schedule
-            return full_schedule(out,state,seed,job)
+            return full_schedule(out,state,seed,job,fit_if_needed=fit_if_needed)
         for a,b in zip(selected,selected[1:]):
             if round(a['end']/1000*fps)>round(b['start']/1000*fps):raise ValueError('Os trechos visuais selecionados estão sobrepostos. Ajuste os tempos.')
         rng=random.Random(seed if seed is not None else uuid.uuid4().hex);bags={};last=None;segments=[];issues=[];usage={};screen_time={};fallbacks=[]
@@ -832,7 +834,38 @@ def replace_segment(out,body):
             state['prepared']=None;write(out,state)
         return state
 
-def automatic(job,out,root='',max_clip_s=6):
+def auto_duration_markers(state):
+    ids = set(state.get('marcados_automaticamente') or [])
+    return [m for m in state.get('manual_markers', []) if m['id'] in ids
+            and m.get('motivo', '').startswith('Não há combinação de vídeos completos')]
+
+
+def recover_duration_markers(job, out):
+    """Tenta preencher janelas que uma versão anterior trocou por marcadores."""
+    from .takes_completos import schedule as full_schedule
+    with T.LOCK:
+        original = load(out)
+        retry = {m['id'] for m in auto_duration_markers(original)}
+        if not retry or original.get('sem_takes') or not original.get('incluir'):
+            return False
+        if original.get('modo_takes') != 'inteiro' or not basis_ok(out, original.get('basis')):
+            return False
+        staged = copy.deepcopy(original)
+        staged['manual_markers'] = [m for m in staged['manual_markers'] if m['id'] not in retry]
+        staged['marcados_automaticamente'] = [mid for mid in staged['marcados_automaticamente'] if mid not in retry]
+        try:
+            state = full_schedule(out, staged, job=job, preserve=bool(staged['segments']), fit_if_needed=True)
+            if len(state['segments']) <= len(original['segments']) or state.get('issues'):
+                write(out, original)
+                return False
+            prepare(job, out)
+        except BaseException:
+            write(out, original)
+            raise
+        return True
+
+
+def automatic(job,out,root='',max_clip_s=6,redo_mentions=False):
     """Encadeia o preparo local; reaproveita ajustes e interrompe em pendências."""
     def phase(text):
         if job.cancel:raise M.Cancelled()
@@ -846,7 +879,8 @@ def automatic(job,out,root='',max_clip_s=6):
     if not state['assets']:raise ValueError('A pasta não contém imagens ou vídeos compatíveis.')
     phase('2/4 · Identificando as menções')
     if not basis_ok(out,state.get('basis')):
-        if state['mentions'] and not T.load(out).get('somente_valores'):raise ValueError('A transcrição ou os kits mudaram. Identifique as menções novamente antes de continuar.')
+        # Na ripagem automática as menções foram achadas pelo próprio app: ele as acha de novo em vez de parar.
+        if state['mentions'] and not redo_mentions and not T.load(out).get('somente_valores'):raise ValueError('A transcrição ou os kits mudaram. Identifique as menções novamente antes de continuar.')
         state=detect(out)
     else:
         state=correct_saved_price_mentions(out)
@@ -855,7 +889,9 @@ def automatic(job,out,root='',max_clip_s=6):
         raise ValueError('Não localizei a primeira menção ao produto. Confira o nome e suas variações em Falas antes de preparar os takes.')
     if not covered_mentions(out,state) and not state.get('coverage_markers'):raise ValueError('Selecione as falas ou identifique as menções antes de preparar os takes.')
     phase('3/4 · Distribuindo os takes sem repetição')
-    if not state.get('segments') or state.get('issues'):state=schedule(out,job=job)
+    if auto_duration_markers(state):
+        recover_duration_markers(job,out);state=load(out)
+    if not state.get('segments') or state.get('issues'):state=schedule(out,job=job,fit_if_needed=True)
     if state.get('issues'):
         # Sem nenhum take possível (nem UGC/esteira/estoque): o trecho vira marcador no XML e no relatório,
         # para conferir no Premiere, e a montagem segue. Um clique nunca para por falta de material.
@@ -863,17 +899,20 @@ def automatic(job,out,root='',max_clip_s=6):
         missing='Há menções sem takes suficientes: '+ ' · '.join(dict.fromkeys(i['error'] for i in state['issues']))
         from .workflow import state as workflow_state
         # Antes da conferência dos áudios não há montagem para marcar: mostra o que falta no material.
-        if not workflow_state(out)['takes_liberados']:raise ValueError(missing)
+        if not workflow_state(out)['takes_liberados'] or not state['segments']:raise ValueError(missing)
         with T.LOCK:
             state=load(out)
             for issue in state['issues']:
                 row=mentions.get(issue['mention'],{})
                 issue.setdefault('inicio_ms',row.get('start',0));issue.setdefault('fim_ms',row.get('end',0))
             write(out,state)
-        state=mark_manual(out,[i['mention'] for i in state['issues']],authorized=True)
+        auto_ids = [i['mention'] for i in state['issues']]
+        state=mark_manual(out,auto_ids,authorized=True)
         with T.LOCK:
-            state=load(out);state['marcados_automaticamente']=[m['id'] for m in state.get('manual_markers',[])];write(out,state)
-        if state.get('modo_takes') in ('inteiro','encaixar'):state=schedule(out,job=job)
+            state=load(out);state['marcados_automaticamente']=sorted(set(state.get('marcados_automaticamente',[])) | set(auto_ids));write(out,state)
+        if state.get('modo_takes') in ('inteiro','encaixar'):
+            from .takes_completos import schedule as full_schedule
+            state=full_schedule(out,state,job=job,preserve=True,fit_if_needed=True)
         if state.get('issues'):raise ValueError('Há menções sem takes suficientes: '+ ' · '.join(dict.fromkeys(i['error'] for i in state['issues'])))
     phase('4/4 · Preparando os takes em tela inteira')
     try:valid_prepared(out)
