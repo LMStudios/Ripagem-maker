@@ -64,7 +64,8 @@ def validate(config, prices):
     product_form = form['destino'] if form.get('ativo') else parsed.get('forma_produto')
     return {**extra, **({'forma_produto': product_form} if product_form else {}), 'avisos_demanda': parsed['avisos'],
             'pasta': '' if optional else str(Path(root).resolve()), 'demanda': demand, 'forma': form,
-            'vozes': voices, 'autoriza': True, 'fluxo_squad': config.get('fluxo_squad') is True, 'renderizar_video': config.get('renderizar_video') is True}
+            'vozes': voices, 'autoriza': True, 'fluxo_squad': config.get('fluxo_squad') is True, 'renderizar_video': config.get('renderizar_video') is True,
+            'aguardar_vozes': config.get('aguardar_vozes') is True}
 
 
 def initialize(out, config, product):
@@ -141,9 +142,35 @@ def pause(out):
     return view(out)
 
 
+PREPARED_MESSAGE = 'Preparada: transcrição, falas e leitura do vídeo prontas. Confira e gere as vozes para continuar.'
+
+
+def waiting_voices(state):
+    """Preparada sozinha ao chegar: as vozes (créditos) esperam o clique do editor."""
+    return bool((state.get('config') or {}).get('aguardar_vozes')) and not state.get('vozes_liberadas')
+
+
+def release_voices(out):
+    """O editor pediu as vozes: libera e continua da etapa em que parou."""
+    with T.LOCK:
+        state = load(out)
+        if state and waiting_voices(state):
+            state['vozes_liberadas'] = True
+            state.pop('preparada', None)
+            T.write(path(out), state)
+    return submit(out)
+
+
 def resume_on_edit(out, action):
     state = load(out)
     if state.get('estado') != 'pausado' or state.get('pausa_manual') or any(job.kind not in VISUAL_READS for job in jobs_for(out)):
+        return
+    if state.get('preparada') and action in ('preferencias-voz-salvar', 'aprovar-audio'):
+        # Mexer nas vozes no estúdio é o editor presente pedindo as vozes.
+        try:
+            release_voices(out)
+        except ValueError:
+            pass
         return
     triggers = {
         'textos': {'salvar', 'speaker-confirmar', 'forma', 'ofertas-adaptar', 'plano'},
@@ -297,8 +324,50 @@ def verify_offer_audio(job, out):
                              'Confira o áudio e a legenda antes de retomar.')
 
 
+def _visual_read(job, out, prices):
+    """Busca do produto antigo na imagem. Não depende das vozes: roda também na preparação ao chegar."""
+    from . import deteccao_visual as DV
+    visual = DV.view(out)
+    if not prices and visual.get('automatico') and visual.get('tem_video'):
+        if visual.get('nome_confirmado') is False:
+            raise ValueError('Confirme o nome do produto original em Falas antes da busca visual.')
+        # Busca visual aberta pelo estúdio: espera terminar em vez de pausar a esteira.
+        waited = 0
+        while visual.get('tarefa') and waited < 3600:
+            if job.cancel:
+                raise M.Cancelled()
+            job.step = 'Aguardando a busca do produto antigo na imagem'
+            time.sleep(2)
+            waited += 2
+            visual = DV.view(out)
+        if visual.get('tarefa'):
+            raise ValueError('A busca visual está em andamento. Retome quando ela terminar.')
+        if not visual.get('analise') or visual.get('desatualizado'):
+            DV.yield_early(out)
+            while jobs_for(out, 'deteccao_preparacao'):
+                if job.cancel:
+                    raise M.Cancelled()
+                job.step = 'Reaproveitando a leitura visual já iniciada'
+                time.sleep(.25)
+            DV.analyze_job(job, out)
+            visual = DV.view(out)
+        # Takes sem gargalo: toda aparição provável do produto antigo é coberta. Cobrir a mais só põe um take;
+        # deixar de cobrir mostraria o produto antigo. Ficam marcadas como automáticas no relatório.
+        suggested = [r for r in visual['intervalos'] if r['status'] == 'sugerido' and not r['coberto_pela_fala']]
+        if suggested:
+            DV.review(out, {'itens': [{'id': r['id'], 'status': 'aprovado'} for r in suggested]})
+            with T.LOCK:
+                detection = DV.load(out)
+                chosen = {r['id'] for r in suggested}
+                for item in detection.get('intervalos', []):
+                    if item['id'] in chosen:
+                        item['aprovacao_automatica'] = True
+                DV.write(out, detection)
+    return visual
+
+
 def run(job, out):
-    from . import credenciais as C, deteccao_visual as DV, editorial as E, experiencia as X
+    from . import credenciais as C, editorial as E, experiencia as X
     from . import finalizacao as F, legendas as L, legendas_video as LV, otimizacao as OT, valores as VAL
     from . import visuais as VIS, vozes as V, workflow as W
     from . import conferencia_falas as CFA
@@ -373,6 +442,20 @@ def run(job, out):
         from . import coerencia as CO
         CO.require(out, plan)
         X.cached_pitch(out)
+
+        if waiting_voices(state):
+            # Preparada ao chegar: adianta o que não gasta créditos e para antes das vozes.
+            if job.cancel:
+                raise M.Cancelled()
+            try:
+                _visual_read(job, out, prices)
+            except M.Cancelled:
+                raise
+            except Exception:  # noqa: BLE001 - a busca visual roda de novo na etapa Takes
+                pass
+            checkpoint('vozes', PREPARED_MESSAGE, 'pausado', preparada=True, pausa_manual=False,
+                       nova_tentativa_em=None, falha_passageira=False)
+            return {'preparada': True, 'fase': 'vozes'}
 
         phase('vozes', 'Verificando vozes e gerando os áudios que faltam')
         retry = state.pop('repetir_fala', None)
@@ -458,42 +541,7 @@ def run(job, out):
         # A música por baixo das falas novas é separada enquanto os takes andam.
         from . import trilha_continua as TC
         music_ready = TC.prepare_later(out)
-        visual = DV.view(out)
-        if not prices and visual.get('automatico') and visual.get('tem_video'):
-            if visual.get('nome_confirmado') is False:
-                raise ValueError('Confirme o nome do produto original em Falas antes da busca visual.')
-            # Busca visual aberta pelo estúdio: espera terminar em vez de pausar a esteira.
-            waited = 0
-            while visual.get('tarefa') and waited < 3600:
-                if job.cancel:
-                    raise M.Cancelled()
-                job.step = 'Aguardando a busca do produto antigo na imagem'
-                time.sleep(2)
-                waited += 2
-                visual = DV.view(out)
-            if visual.get('tarefa'):
-                raise ValueError('A busca visual está em andamento. Retome quando ela terminar.')
-            if not visual.get('analise') or visual.get('desatualizado'):
-                DV.yield_early(out)
-                while jobs_for(out, 'deteccao_preparacao'):
-                    if job.cancel:
-                        raise M.Cancelled()
-                    job.step = 'Reaproveitando a leitura visual já iniciada'
-                    time.sleep(.25)
-                DV.analyze_job(job, out)
-                visual = DV.view(out)
-            # Takes sem gargalo: toda aparição provável do produto antigo é coberta. Cobrir a mais só põe um take;
-            # deixar de cobrir mostraria o produto antigo. Ficam marcadas como automáticas no relatório.
-            suggested = [r for r in visual['intervalos'] if r['status'] == 'sugerido' and not r['coberto_pela_fala']]
-            if suggested:
-                DV.review(out, {'itens': [{'id': r['id'], 'status': 'aprovado'} for r in suggested]})
-                with T.LOCK:
-                    detection = DV.load(out)
-                    chosen = {r['id'] for r in suggested}
-                    for item in detection.get('intervalos', []):
-                        if item['id'] in chosen:
-                            item['aprovacao_automatica'] = True
-                    DV.write(out, detection)
+        _visual_read(job, out, prices)
         visual_plan = VIS.load(out)
         if prices and config.get('fluxo_squad') and not visual_plan.get('root') and not config['pasta']:
             # A otimização da task altera a locução dos preços e preserva a imagem existente por padrão.

@@ -31,15 +31,23 @@ def _fresh_profile(handler):
 _AUTO = threading.Lock()
 
 
-def _auto_start_in_background(waiting, handler):
+def _auto_start_in_background(waiting, handler, squad=False):
     """Demanda nova vinda do squad começa sozinha, com as mesmas permissões do clique do editor.
-    Fora da resposta da lista: conferir a sessão online e procurar o vídeo em pastas grandes não pode travar a tela."""
+    Fora da resposta da lista: conferir a sessão online e procurar o vídeo em pastas grandes não pode travar a tela.
+    squad=True: também procura tasks novas do Squad (opção 'Preparar sozinho quando a task chega')."""
     if not _AUTO.acquire(blocking=False):
         return
 
     def run():
         try:
-            E.auto_start(waiting, _fresh_profile(handler))
+            profile = None
+            if waiting:
+                profile = _fresh_profile(handler)
+                E.auto_start(waiting, profile)
+            if squad:
+                tasks = E.squad_candidates()
+                if tasks:
+                    E.squad_auto_start(tasks, profile or _fresh_profile(handler))
         except Exception:  # noqa: BLE001 - sem sessão ativa a demanda espera o clique
             pass
         finally:
@@ -56,8 +64,9 @@ def handle(handler, method, path):
         if method == 'GET' and path == '/api/esteira':
             E.sync_sources()
             waiting = E.auto_candidates()
-            if waiting:
-                _auto_start_in_background(waiting, handler)
+            squad = E.preferences()['preparar_ao_chegar']
+            if waiting or squad:
+                _auto_start_in_background(waiting, handler, squad)
             _send(handler, 200, E.board())
         elif method == 'GET' and path == '/api/esteira/qualidade':
             _send(handler, 200, E.quality())
@@ -67,6 +76,11 @@ def handle(handler, method, path):
                 _send(handler, 200, E.squad_inbox())
             except SquadError as error:
                 _send(handler, 200, {'demandas': [], 'conexao': error.state})
+        elif method == 'POST' and path == '/api/esteira/squad/dispensar':
+            body = _body(handler)
+            _send(handler, 200, E.dismiss_squad(body.get('id'), body.get('valor', True) is not False, body.get('titulo')))
+        elif method == 'GET' and path == '/api/esteira/squad/dispensadas':
+            _send(handler, 200, {'dispensadas': E.dismissed_squad()})
         elif method == 'POST' and path == '/api/esteira/squad':
             body = _body(handler)
             _send(handler, 200, E.start_squad(body.get('id'), _fresh_profile(handler)))

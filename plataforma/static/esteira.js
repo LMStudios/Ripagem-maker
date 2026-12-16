@@ -87,6 +87,7 @@
    ${meta ? `<div class="rm-vsl-meta">${meta}</div>` : ''}
    ${pending ? `<p class="rm-vsl-pending">${esc(item.mensagem)}</p>` : RUNNING.has(item.status) ? `<p class="rm-vsl-step">${esc(item.mensagem || '')}</p>` : ''}
    <div class="rm-vsl-progress"><div class="bar"><i style="width:${item.progresso || 0}%"></i></div><span>${item.progresso || 0}%</span></div>
+   ${item.arquivada ? `<button type="button" class="btn ghost sm rm-unarchive" data-unarchive="${esc(item.id)}" data-ajuda="Devolve esta VSL para a tela inicial.">Restaurar</button>` : ''}
   </a>`;
  }
 
@@ -111,6 +112,7 @@
  const byDay = (a, b) => (ORDER[a.status] ?? 4) - (ORDER[b.status] ?? 4) || (a.prazo_dias ?? 99) - (b.prazo_dias ?? 99);
  function todoOf(item) {
   if (item.status === 'nova') return {texto: 'Clique em Começar. O app baixa a VSL e faz o resto sozinho.', botao: 'Começar', ajuda: HELP.action.abrir};
+  if (item.preparada) return {texto: item.mensagem || 'Preparada. Confira e gere as vozes para continuar.', botao: 'Gerar vozes', ajuda: 'O app já transcreveu e preparou as falas sozinho. As vozes gastam créditos: abra, confira e gere.'};
   if (item.status === 'erro') return {texto: 'Parou com erro: ' + (item.mensagem || 'abra para ver o motivo.'), botao: 'Ver o problema', ajuda: HELP.status.erro};
   if (NEEDS_YOU.has(item.status)) return {texto: item.mensagem || 'O app precisa de uma decisão sua para continuar.', botao: 'Resolver', ajuda: HELP.status[item.status]};
   if (item.status === 'concluida') return {texto: 'Pronta. Abra para baixar o XML e a legenda.', botao: 'Ver entrega', ajuda: HELP.status.concluida, leve: true};
@@ -141,6 +143,7 @@
     ${taskTrack(item)}
    </div>
    ${todo.botao ? `<span class="btn ${todo.leve ? '' : 'pri'} rm-task-go">${esc(todo.botao)}</span>` : ''}
+   <button type="button" class="btn ghost sm rm-task-archive" data-archive="${esc(item.id)}" aria-label="Arquivar ${esc(item.titulo || 'VSL')}" data-ajuda="Tira esta VSL da tela inicial e pausa o que o app estiver fazendo nela. Ela fica em Todas as demandas → Histórico arquivado, de onde volta com Restaurar.">Arquivar</button>
   </a>`;
  }
  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
@@ -153,9 +156,10 @@
   const working = rows.filter(i => RUNNING.has(i.status)).length;
   const head = $('#rm-today-title'), sub = $('#rm-today-sub');
   if (!all.length) {
-   head.textContent = 'Nenhuma demanda ainda';
-   sub.textContent = '';
-   box.innerHTML = emptyHTML(data);
+   const archived = data.itens.length;
+   head.textContent = archived ? 'Nada para fazer hoje' : 'Nenhuma demanda ainda';
+   sub.textContent = archived ? 'As arquivadas ficam em Todas as demandas → Histórico arquivado.' : '';
+   box.innerHTML = archived ? '' : emptyHTML(data);
    return;
   }
   if (rows.length) {
@@ -178,7 +182,10 @@
   if (!list) return;
   const q = norm(state.filter);
   const items = data.itens.filter(i => !i.arquivada && (!q || norm([i.titulo, i.produto_novo, i.demanda, i.squad, i.produto_antigo].join(' ')).includes(q)));
-  const archived = data.itens.filter(i => i.arquivada);
+  const archived = data.itens.filter(i => i.arquivada && (!q || norm([i.titulo, i.produto_novo, i.demanda, i.squad, i.produto_antigo].join(' ')).includes(q)));
+  const dismissed = (state.dismissed || []).filter(t => !q || norm(t.titulo).includes(q));
+  const dismissedHTML = dismissed.map(t => `<div class="rm-vsl-card" data-status="nova"><div class="rm-vsl-card-top"><strong>${esc(t.titulo)}</strong><span class="chip">Squad · não vou fazer</span></div>
+   <button type="button" class="btn ghost sm rm-unarchive" data-undismiss="${esc(t.id)}" data-ajuda="Devolve esta task para Recebidas do Squad.">Restaurar</button></div>`).join('');
   const html = GROUPS.map(([key, title, test]) => {
    const rows = items.filter(i => test(i.status));
    if (!rows.length) return '';
@@ -186,7 +193,7 @@
    return key === 'concluidas'
     ? `<details class="rm-vsl-group" data-group="${key}"><summary><h2>${title}</h2><span class="rm-vsl-count">${rows.length}</span></summary>${body}</details>`
     : `<section class="rm-vsl-group" data-group="${key}"><h2>${title} <span class="rm-vsl-count">${rows.length}</span></h2>${body}</section>`;
-  }).join('') + (archived.length && !q ? `<details class="rm-vsl-group" data-group="arquivadas"><summary><h2>Histórico arquivado</h2><span class="rm-vsl-count">${archived.length}</span></summary><div class="rm-vsl-grid">${archived.map(card).join('')}</div></details>` : '');
+  }).join('') + (archived.length + dismissed.length ? `<details class="rm-vsl-group" data-group="arquivadas"${q ? ' open' : ''}><summary><h2>Histórico arquivado</h2><span class="rm-vsl-count">${archived.length + dismissed.length}</span></summary><div class="rm-vsl-grid">${archived.map(card).join('')}${dismissedHTML}</div></details>` : '');
   const open = new Set([...list.querySelectorAll('details[open]')].map(d => d.dataset.group));
   list.innerHTML = html || (data.itens.length ? `<div class="empty">Nenhuma demanda encontrada para “${esc(state.filter)}”.</div>` : '');
   const count = $('#rm-all-count', view);
@@ -242,6 +249,37 @@
   </div>`;
   $('#rm-vsl-new').onclick = () => { const box = $('#rm-vsl-paste'); box.hidden = !box.hidden; if (!box.hidden) $('#rm-vsl-text').focus(); };
   $('#rm-vsl-search').oninput = e => { state.filter = e.target.value; if (state.data) drawBoard(state.data); };
+  // Arquivar e restaurar direto da tela inicial. Os botões ficam dentro do link da VSL: o clique não abre a VSL.
+  const redraw = () => { if (state.data) { drawToday(state.data); drawBoard(state.data); } };
+  const setArchived = async (button, id, value) => {
+   button.disabled = true;
+   try {
+    await act(id, 'arquivar', {valor: value});
+    const item = state.data?.itens.find(i => i.id === id);
+    if (item) item.arquivada = value;
+    toast(value ? 'Arquivada. Está em Todas as demandas → Histórico arquivado.' : 'Restaurada na tela inicial.');
+    redraw();
+   } catch (error) { toast(error.message, true); button.disabled = false; }
+  };
+  $('#rm-today').addEventListener('click', e => {
+   const b = e.target.closest('[data-archive]');
+   if (!b) return;
+   e.preventDefault(); e.stopPropagation();
+   setArchived(b, b.dataset.archive, true);
+  });
+  $('#rm-vsl-groups').addEventListener('click', async e => {
+   const b = e.target.closest('[data-unarchive], [data-undismiss]');
+   if (!b) return;
+   e.preventDefault(); e.stopPropagation();
+   if (b.dataset.unarchive) return setArchived(b, b.dataset.unarchive, false);
+   b.disabled = true;
+   try {
+    state.dismissed = (await post('/api/esteira/squad/dispensar', {id: b.dataset.undismiss, valor: false})).dispensadas;
+    toast('A task voltou para Recebidas do Squad.');
+    redraw(); loadInbox();
+   } catch (error) { toast(error.message, true); b.disabled = false; }
+  });
+  api('/api/esteira/squad/dispensadas').then(d => { state.dismissed = d.dispensadas || []; if (state.data) drawBoard(state.data); }).catch(() => {});
   $('#rm-vsl-add').onclick = async e => {
    const text = $('#rm-vsl-text').value.trim(); const status = $('#rm-vsl-paste-status');
    if (!text) { status.textContent = 'Cole o texto da task.'; return; }
@@ -277,9 +315,22 @@
    inbox.innerHTML = `<h2>Recebidas do Squad</h2><ul>${data.demandas.map(task => `<li class="rm-task" data-status="nova">
     <div class="rm-task-main"><div class="rm-task-top"><span class="rm-task-when today">Nova do Squad</span><strong>${esc(task.titulo || 'VSL')}</strong></div><span class="rm-task-sub">${esc(task.tipo || '')}${task.prazo ? ' · ' + esc(task.prazo) : ''}</span></div>
     <button class="btn pri rm-task-go" type="button" data-start-squad="${esc(task.id)}">Iniciar edição</button>
+    <button class="btn ghost sm rm-task-archive" type="button" data-dismiss-squad="${esc(task.id)}" data-titulo="${esc(task.titulo || '')}" data-ajuda="Tira esta task da tela inicial só neste computador. No Squad nada muda. Ela fica em Todas as demandas → Histórico arquivado.">Não vou fazer</button>
    </li>`).join('')}</ul><p role="alert" data-squad-error></p>`;
    inbox.hidden = false;
    inbox.onclick = async event => {
+    const dismiss = event.target.closest('[data-dismiss-squad]');
+    if (dismiss) {
+     dismiss.disabled = true;
+     try {
+      state.dismissed = (await post('/api/esteira/squad/dispensar', {id: dismiss.dataset.dismissSquad, valor: true, titulo: dismiss.dataset.titulo})).dispensadas;
+      dismiss.closest('li').remove();
+      if (!inbox.querySelector('li')) inbox.hidden = true;
+      toast('Tirada da tela inicial. Está em Todas as demandas → Histórico arquivado.');
+      if (state.data) drawBoard(state.data);
+     } catch (error) { toast(error.message, true); dismiss.disabled = false; }
+     return;
+    }
     const button = event.target.closest('[data-start-squad]');
     if (!button) return;
     button.disabled = true;
@@ -1114,6 +1165,7 @@
    </fieldset>
    <fieldset class="rm-auto-block"><legend>Ao receber uma demanda</legend>
     ${toggle('iniciar_automaticamente', 'Começar sozinho', 'Ligado: a demanda que chega já baixa a VSL e começa. Desligado: espera você abrir e pedir.', 'Baixa a VSL e começa assim que a demanda for aberta.')}
+    ${toggle('preparar_ao_chegar', 'Preparar sozinho quando a task chega do Squad', 'Ligado: a task nova de ripagem ou otimização atribuída a você já baixa a VSL, transcreve e prepara as falas e a leitura do vídeo, com a tela inicial aberta. As vozes gastam créditos e esperam o seu clique. A transcrição respeita os limites acima. Desligado: espera você clicar em Iniciar edição.', 'Transcreve e prepara as falas sozinho. As vozes esperam você.')}
     ${toggle('autoriza_consumo', 'Transcrever e gerar vozes sem pedir', 'Ligado: o app transcreve e gera as vozes sem pedir autorização em cada VSL, respeitando os limites acima. Desligado: o vídeo já baixa, mas a transcrição espera você autorizar.', 'Usa AssemblyAI e o serviço de voz em todas as demandas, dentro dos limites.')}
     ${toggle('renderizar_video', 'Renderizar vídeo com legendas', 'Além do XML, gera um vídeo pronto com as legendas. Demora mais.', 'Além do XML. Demora mais.')}
    </fieldset>

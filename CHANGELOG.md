@@ -1,5 +1,12 @@
 # Notas de versão
 
+## 3.38.0
+- Nova opção em Ajustes → Ao receber uma demanda: "Preparar sozinho quando a task chega do Squad". Vem desligada. Ligada, a task nova de ripagem ou otimização atribuída a você já baixa a VSL, transcreve, prepara as falas e faz a leitura do produto antigo no vídeo, com a tela inicial aberta. Para antes das vozes: a VSL aparece como "Preparada" com o botão "Gerar vozes e continuar". A transcrição respeita os limites de minutos.
+- As tasks que já estavam na caixa quando a opção foi ligada esperam o seu clique, menos as que entregam de ontem a amanhã. Task em edição, ML e task que você tirou da tela nunca começam sozinhas.
+- Arquivar direto da tela inicial: cada VSL de "Hoje" tem um botão Arquivar. Se o app estava trabalhando nela, pausa. As arquivadas ficam em Todas as demandas → Histórico arquivado, com o botão Restaurar, e a busca também as encontra.
+- Task do Squad que você não vai fazer: botão "Não vou fazer" em Recebidas do Squad. Some da tela só neste computador (no Squad nada muda) e pode voltar pelo Histórico arquivado.
+- VSL arquivada que volta da revisão pedindo ajustes reaparece sozinha na tela inicial.
+
 ## 3.37.0
 - Conjunto de VSLs de teste (para quem mantém o app): `python qa/conjunto_vsls.py "<pasta>"`. A pasta tem uma subpasta por VSL já aprovada (a cópia da pasta do projeto). O app refaz a busca do produto e a etapa de textos da ripagem automática e compara com o que foi aprovado: quais falas troca, o texto novo (produto, preço/kit e modo de uso) e os momentos que recebem takes. Sai um relatório "igual/diferente" por VSL, com cada diferença e o tempo na VSL.
 - Não gera voz nem altera a pasta aprovada; trabalha numa cópia. Na primeira vez guarda o aprovado em gabarito.json, e as próximas versões do app comparam com ele.
