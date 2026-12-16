@@ -74,7 +74,7 @@ def hold(job,out,path,frame,length,info,movement='in'):
         if still.exists():still.unlink()
     return target
 
-def parts(job,out,rows,visuals,info):
+def parts(job,out,rows,visuals,info,leaks_on=True):
     changes=edits(out,rows,info);source=T.source(out);frames=round(info['duration']*info['fps']);video=[];overlays=[];cursor=0;offset=0
     move=first_move(T.path_text(source))
     for e in changes:
@@ -105,7 +105,10 @@ def parts(job,out,rows,visuals,info):
     # Avatar HeyGen aprovado: trilha de cima, na posição exata da fala nova (mesmos quadros de A3).
     from . import avatares as AV
     avatars=AV.layout(out,changes) if info['video'] else []
-    return {'changes':changes,'video':video,'visuals':overlays,'avatares':avatars,'frames':frames+offset,'extra_frames':offset}
+    # Light leak na entrada e na saída de cada bloco de takes (trilha acima dos takes).
+    from . import light_leaks as LL
+    leaks=LL.layout(job,out,overlays,changes,frames+offset,info) if leaks_on else []
+    return {'changes':changes,'video':video,'visuals':overlays,'avatares':avatars,'light_leaks':leaks,'frames':frames+offset,'extra_frames':offset}
 
 def audio_mix(job,out,rows,info,target):
     changes=edits(out,rows,info);pieces=[];cursor=0;removed=0;frames=round(info['duration']*info['fps']);fps=info['fps']
@@ -150,7 +153,7 @@ def preview(job,out,plan,rows,visuals,info):
     for n,row in enumerate(rows,1):
         if job.cancel:raise M.Cancelled()
         global_changes=edits(out,rows,info);before=sum(c['extra'] for c in global_changes if c['b']<=round(row['inicio_ms']/1000*fps));local_visuals=[dict(v,start_frame=v['start_frame']-before,end_frame=v['end_frame']-before) if v.get('timeline_final') else v for v in visuals]
-        layout=parts(job,out,[row],local_visuals,info);e=layout['changes'][0];added+=e['extra'];a=max(0,e['a']-round(2*fps));b=min(frames,e['b']+round(2*fps));duration=(b-a+e['extra'])/fps
+        layout=parts(job,out,[row],local_visuals,info,leaks_on=False);e=layout['changes'][0];added+=e['extra'];a=max(0,e['a']-round(2*fps));b=min(frames,e['b']+round(2*fps));duration=(b-a+e['extra'])/fps
         cmd=[M.FFMPEG,'-y','-v','error','-ss',str(a/fps),'-t',str((b-a)/fps),'-i',str(T.source(out)),'-i',str(out/row['audio']['fit'])];filters=[];audio=[]
         previous=max((c['b'] for c in global_changes if c['b']<=e['a']),default=0)
         left=max(a,mute_start(e['a'],previous,fps));removed=e['a']-left

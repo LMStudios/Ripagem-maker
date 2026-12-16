@@ -1,5 +1,10 @@
 # Notas de versão
 
+## 3.34.0
+- Light leak na entrada e na saída de cada bloco de takes. Takes encostados um no outro formam um bloco só; a transição dura menos de 1 segundo, centrada no corte, numa trilha de vídeo acima dos takes no XML (mova ou apague no Premiere). Também entra no vídeo renderizado.
+- Dois light leaks muito perto um do outro (menos de meio segundo) ficam só no primeiro.
+- O app vem com três modelos de luz quente. Para usar os light leaks da equipe, crie uma subpasta "Light Leaks" (ou "Transições") na pasta de takes ou na pasta acima dela; os vídeos de lá passam a ser usados no lugar e não entram como takes.
+
 ## 3.32.0
 - A ficha do produto agora é da equipe: o que um editor confirma (forma, modo de uso, preço cheio, dias por frasco, pasta de takes) vale para todos, e a próxima VSL do mesmo produto não pergunta de novo. Sem internet ou sem a conta da equipe, a ficha deste computador continua valendo e é enviada depois.
 - As grafias do nome que a transcrição ouviu e que foram confirmadas numa VSL entram na ficha. Na próxima VSL desse produto, as menções com essas grafias já são encontradas sem parar em "grafia aproximada".

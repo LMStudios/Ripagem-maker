@@ -198,7 +198,8 @@ class VisualTests(unittest.TestCase):
         for s in segments:
             metadata=T.probe(self.out/s['file'],False);self.assertFalse(metadata['has_audio']);self.assertAlmostEqual(metadata['fps'],25,places=4);self.assertEqual((metadata['width'],metadata['height']),(160,90))
             self.assertAlmostEqual(metadata['duration'],(s['end_frame']-s['start_frame'])/25,delta=.002)
-        result=T.export_xml(self.out,visual_only=True);xml=ET.parse(self.out/result['xml']);video=xml.findall('.//sequence/media/video/track');self.assertEqual(len(video),2)
+        result=T.export_xml(self.out,visual_only=True);xml=ET.parse(self.out/result['xml']);video=xml.findall('.//sequence/media/video/track');self.assertEqual(len(video),3)
+        self.assertTrue(video[2].findall('clipitem') and all(c.get('id').startswith('light-leak') for c in video[2].findall('clipitem')))
         overlays=video[1].findall('clipitem');self.assertEqual(len(overlays),len(segments));self.assertTrue(all(c.findtext('in')=='0' for c in overlays))
         self.assertTrue(all(c.find('file/media/audio') is None for c in overlays))
         self.assertEqual(len(xml.findall('.//sequence/media/audio/track/clipitem')),1)
@@ -219,7 +220,9 @@ class VisualTests(unittest.TestCase):
         with patch.object(V, 'valid_prepared', return_value=[take]):
             result = T.export_xml(self.out, visual_only=True)
         media = ET.parse(self.out / result['xml']).find('project/children/sequence/media')
-        original, overlay = media.findall('video/track')
+        original, overlay, leaks = media.findall('video/track')
+        # Light leak na entrada e na saída do take, na trilha de cima.
+        self.assertEqual(len(leaks.findall('clipitem')), 2)
         video = overlay.find('clipitem/file')
         self.assertIsNotNone(video.find('media/video'))
         self.assertIsNone(video.find('media/audio'))
@@ -240,7 +243,7 @@ class VisualTests(unittest.TestCase):
         subprocess.run([M.FFMPEG,'-y','-v','error','-f','lavfi','-i','sine=frequency=1000:duration=2.3',str(raw)],check=True)
         audio=T.fit(self.job(),self.out,row,raw);T.record_audio(self.out,row['id'],audio);T.save(self.out,[{'id':row['id'],'aprovado':True}]);T.approve_audio(self.out,row['id'],audio['texto_hash'])
         result=T.export_xml(self.out);xml=ET.parse(self.out/result['xml'])
-        self.assertEqual(len(xml.findall('.//sequence/media/video/track')),2)
+        self.assertEqual(len(xml.findall('.//sequence/media/video/track')),3)
         tracks=xml.findall('.//sequence/media/audio/track');self.assertEqual(len(tracks),3)
         self.assertEqual(tracks[2].findtext('clipitem/file/media/audio/layout'), 'stereo')
         self.assertEqual(tracks[0].findtext('clipitem/file/media/audio/layout'), 'mono')

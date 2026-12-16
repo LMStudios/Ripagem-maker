@@ -720,6 +720,10 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             # Trilha de cima: avatar HeyGen aprovado, sem áudio, sobre a fala nova de A3 (criada depois de V2/V3).
             top=ET.SubElement(video,'track')
             for i,take in enumerate(layout['avatares']):clip(top,take['path'],take['start'],take['end'],0,'video','avatar-'+str(i),video_only=True)
+        if layout.get('light_leaks'):
+            # Trilha do topo: light leak na entrada e na saída de cada bloco de takes. Mova ou apague no Premiere.
+            leaks=ET.SubElement(video,'track')
+            for i,leak in enumerate(layout['light_leaks']):clip(leaks,leak['path'],leak['start'],leak['end'],leak['in'],'video','light-leak-'+str(i),video_only=True)
     audio=ET.SubElement(media,'audio');original=ET.SubElement(audio,'track');cuts=ET.SubElement(audio,'track');replacement=ET.SubElement(audio,'track')
     review_intervals = {}
     if revisao_pendencias:

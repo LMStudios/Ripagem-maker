@@ -78,7 +78,9 @@ def visible_material(name):
     return not name.startswith(('.', '~$', '~')) and not name.lower().endswith(('.tmp','.part','.partial'))
 
 def material_dirs(parent,dirs):
-    return sorted(d for d in dirs if not d.startswith('.') and d not in {'__MACOSX','$RECYCLE.BIN','System Volume Information'} and not (Path(parent)/d).is_symlink())
+    # A subpasta de light leaks é das transições, não de takes.
+    from .light_leaks import is_leak_folder
+    return sorted(d for d in dirs if not d.startswith('.') and d not in {'__MACOSX','$RECYCLE.BIN','System Volume Information'} and not is_leak_folder(d) and not (Path(parent)/d).is_symlink())
 
 def inventory(directory):
     directory=Path(directory).resolve();result=[]
