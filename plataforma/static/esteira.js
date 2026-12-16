@@ -63,6 +63,7 @@
    precos: 'Mantém as falas com o preço certo, gera de novo as outras e continua sozinho.',
    audios: 'Aprova os áudios marcados como certos, gera de novo os que saíram errados ou eram de outro speaker e continua sozinho.',
    speakers: 'Grava quem fala em cada trecho, gera as falas com a voz certa e continua sozinho.',
+   identificar: 'Busca as frases com este nome e as grafias marcadas e continua sozinho.',
    pausar: 'Interrompe a preparação ou a automação. Uma transcrição em curso é salva antes da pausa.',
    'escolher-pasta': 'Abre a janela do computador para escolher a pasta.',
    ajustes: 'Abre Ajustes para mudar os limites de minutos de transcrição.',
@@ -111,8 +112,21 @@
  // Ordem do dia: o que espera você, depois o que começa com um clique, depois o que o app está fazendo; entregue por último.
  const ORDER = {erro: 0, pendencia: 0, revisao: 0, nova: 1, transcrevendo: 2, baixando: 2, preparando: 2, processando: 2, concluida: 3};
  const byDay = (a, b) => (ORDER[a.status] ?? 4) - (ORDER[b.status] ?? 4) || (a.prazo_dias ?? 99) - (b.prazo_dias ?? 99);
- function todoOf(item) {
+ // Linha da lista Hoje para o nome do produto antigo: diz o que a transcrição escreveu, nunca um nome que ela não escreveu.
+function nameTodo(r) {
+  if (r.origem === 'demanda') {
+    const who = r.fonte === 'task' ? 'A task diz' : 'Você informou';
+    // Texto puro: a lista Hoje escapa ao montar a linha (esc(todo.texto)).
+    return r.ouvido?.nome ? who + ' ' + r.nome + ', mas a transcrição escreveu ' + r.ouvido.nome + '. Confirme o produto antigo.'
+      : 'A transcrição não escreveu ' + r.nome + '. Confirme o produto antigo.';
+  }
+  if (r.origem === 'detectado' && r.nome) return 'Confirme o produto antigo. O app ouviu ' + r.nome + '.';
+  return 'Confirme o nome do produto antigo para o app buscar as frases.';
+}
+
+function todoOf(item) {
   if (item.status === 'nova') return {texto: 'Clique em Começar. O app baixa a VSL e faz o resto sozinho.', botao: 'Começar', ajuda: HELP.action.abrir};
+  if (item.aguardando_nome) return {texto: nameTodo(item.revisao || {}), botao: 'Confirmar nome', ajuda: 'Antes de buscar as frases, o app confere o nome do produto antigo com você. Assim ele nunca troca trechos errados.'};
   if (item.preparada) return {texto: item.mensagem || 'Preparada. Confira e gere as vozes para continuar.', botao: 'Gerar vozes', ajuda: 'O app já transcreveu e preparou as falas sozinho. As vozes gastam créditos: abra, confira e gere.'};
   if (item.status === 'erro') return {texto: 'Parou com erro: ' + (item.mensagem || 'abra para ver o motivo.'), botao: 'Ver o problema', ajuda: HELP.status.erro};
   if (NEEDS_YOU.has(item.status)) return {texto: item.mensagem || 'O app precisa de uma decisão sua para continuar.', botao: 'Resolver', ajuda: HELP.status[item.status]};
@@ -576,8 +590,8 @@
     <label class="f">Texto corrigido<textarea data-alert-text rows="4" maxlength="8000">${esc(x.texto)}</textarea></label>
     </div></div>`;
   }
-  if (r.tipo === 'identificar') return `<div class="rm-vsl-context">${[['produto','Produto original'],['aliases','Outras grafias (opcional)'],['novo','Produto novo']].map(([key,label]) =>
-   `<label class="f">${label}<input data-field="${key}" maxlength="400" value="${esc(r[key] || (key === 'novo' ? item.produto_novo : '') || '')}"></label>`).join('')}</div>`;
+  // Mesmo cartão da tela manual (nome-produto.js). O produto novo vem da demanda: não é pedido de novo.
+  if (r.tipo === 'identificar') return `<div class="rm-vsl-context rm-vsl-name">${window.RMNomeProduto.html(r, {button: false})}</div>`;
   if (r.tipo === 'kits') return `<div class="rm-vsl-context"><p>${esc(r.aviso)}</p>
    <p>Confira a quantidade original de cada kit. Depois você confere as frases com os novos valores.</p>
    ${r.kits.map((k,i) => `<label class="f">Original → ${esc(k.quantidade)} ${k.quantidade === 1 ? 'pote' : 'potes'} · ${esc(r.moeda + k.unitario)} por pote · total ${esc(r.moeda + k.total)}
@@ -839,7 +853,7 @@
     tools.push(['Corrigir identificação no estúdio', 'Abrir o editor completo na busca do produto.', {href: studio(item, 3, true)}]);
    tools.push(['Abrir pasta do projeto', 'Mostra os arquivos deste trabalho no computador.', {run: 'abrir-pasta'}]);
   }
-  if (item.automatico && ['revisao', 'erro'].includes(item.status)) tools.push(['Retomar a automação', 'Continua da etapa em que parou.', {run: 'retomar'}]);
+  if (item.automatico && ['revisao', 'erro'].includes(item.status) && !item.aguardando_nome) tools.push(['Retomar a automação', 'Continua da etapa em que parou.', {run: 'retomar'}]);
   if (item.tipo === 'demanda' && !item.pasta) tools.push(['Usar outro vídeo', 'Envie ou indique o arquivo da VSL original.', {run: 'video'}]);
   if (item.tipo === 'demanda') tools.push(['Dados da demanda', 'Confira ou corrija o que foi lido da task.', {run: 'dados-demanda'}]);
   if (deliveryLinks(item)) tools.push(['Arquivos da entrega', 'XML, legenda e relatório separados.', {run: 'arquivos'}]);
@@ -869,6 +883,7 @@
    stopPlayer();
    const keepContext = body.querySelector('.rm-vsl-context');
    const values = keepContext ? Object.fromEntries([...keepContext.querySelectorAll('input[data-field],#rm-vsl-takes')].map(n => [n.dataset.field || n.id, n.value])) : {};
+   const nameMarks = window.RMNomeProduto?.snapshot(keepContext);
    const usage = keepContext?.querySelector('[data-usage-question]') ? {answer: keepContext.querySelector('[name="rm-usage"]:checked')?.value,
     fields: Object.fromEntries([...keepContext.querySelectorAll('[data-usage]')].map(n => [n.dataset.usage, n.value]))} : null;
    body.innerHTML = `
@@ -895,6 +910,7 @@
     ${stagesBox(item)}`;
    const box = $('#rm-vsl-stages-box'); if (box) box.ontoggle = () => { state.stagesOpen = box.open; };
    for (const [k, v] of Object.entries(values)) { const n = k === 'rm-vsl-takes' ? $('#rm-vsl-takes') : body.querySelector(`[data-field="${k}"]`); if (n) n.value = v; }
+   window.RMNomeProduto?.restore(body, nameMarks);
    const usageBox = body.querySelector('[data-usage-question]');
    if (usageBox) {
     // A tela se redesenha sozinha a cada poucos segundos: a resposta em andamento não pode sumir.
@@ -1027,12 +1043,15 @@
       texto: container.querySelector('[data-alert-text]').value.trim()};
      kind = 'alerta-roteiro';
     }
-    if (kind === 'kits' || kind === 'identificar') {
+    if (kind === 'kits') {
      const fields = [...container.querySelectorAll('.rm-vsl-context [data-field]')];
-     const invalid = fields.find(n => n.dataset.field !== 'aliases' && (!n.value.trim() || !n.validity.valid));
+     const invalid = fields.find(n => !n.value.trim() || !n.validity.valid);
      if (invalid) { invalid.focus(); throw Error('Confira o campo indicado.'); }
-     body = kind === 'kits' ? {originais: fields.map(n => n.value), kits: item.revisao.kits}
-      : Object.fromEntries(fields.map(n => [n.dataset.field, n.value.trim()]));
+     body = {originais: fields.map(n => n.value), kits: item.revisao.kits};
+    }
+    if (kind === 'identificar') {
+     body = {...window.RMNomeProduto.read(container), novo: item.revisao?.novo || item.produto_novo || ''};
+     summary = 'nome ' + body.nome + (body.grafias.length ? ' e ' + body.grafias.length + ' grafia(s)' : '');
     }
     if (kind === 'dados') {
      const values = Object.fromEntries([...document.querySelectorAll('.rm-vsl-context [data-field]')].map(n => [n.dataset.field, n.value.trim()]));

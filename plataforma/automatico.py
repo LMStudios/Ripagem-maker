@@ -68,19 +68,30 @@ def validate(config, prices):
             'aguardar_vozes': config.get('aguardar_vozes') is True}
 
 
-def initialize(out, config, product, *, paused=False, hold=False):
+NAME_MESSAGE = 'Confirme o nome do produto original para o app buscar as frases.'
+
+
+def waiting_name(state):
+    """Esperando o editor confirmar o nome do produto antigo: só a confirmação continua (nome_produto.confirm)."""
+    return bool((state or {}).get('aguardando_nome'))
+
+
+def initialize(out, config, product, *, paused=False, hold=False, name_pending=False):
     if config.get('forma_produto'):
         from . import forma_video as FVID
         form = config.get('forma') or {}
         FVID.choose(out, {'original': form.get('origem') if form.get('ativo') else config['forma_produto'], 'novo': config['forma_produto']})
     state = {'config': config, 'produto': product or '', 'estado': 'preparando',
              'fase': 'textos', 'mensagem': 'Transcrição concluída.', 'textos': False}
+    if name_pending:
+        # Nada é enviado: sem o nome confirmado, a busca das frases trocaria trechos errados.
+        state.update(estado='pausado', aguardando_nome=True, pausa_manual=False, produto='', mensagem=NAME_MESSAGE)
     if paused or hold:
         message = 'Arquivada. Restaure e clique em Continuar para seguir.' if hold else 'Execução pausada por você.'
-        state.update(estado='pausado', pausa_manual=True, mensagem=message)
+        state.update(estado='pausado', pausa_manual=True, mensagem=NAME_MESSAGE if name_pending and not hold else message)
     with T.LOCK:
         T.write(path(out), state)
-    return None if paused or hold else submit(out)
+    return None if paused or hold or name_pending else submit(out)
 
 
 def hold(out):
@@ -126,9 +137,13 @@ def view(out):
         if not current:
             delivery = None
             message = 'A montagem ou os arquivos mudaram. Prepare uma nova entrega na etapa Entrega.'
-    return {'ativo': True, 'estado': status, 'fase': state['fase'], 'mensagem': message,
-            'job': {'id': job.id, 'passo': job.step} if job else None,
-            'entrega': delivery}
+    result = {'ativo': True, 'estado': status, 'fase': state['fase'], 'mensagem': message,
+              'job': {'id': job.id, 'passo': job.step} if job else None,
+              'entrega': delivery}
+    if waiting_name(state):
+        from . import nome_produto as NP
+        result.update(aguardando_nome=True, produto_confirmar=NP.public(out))
+    return result
 
 
 def submit(out):
@@ -142,6 +157,8 @@ def submit(out):
             return running
         if state['estado'] == 'concluido':
             raise ValueError('A execução automática já concluiu este projeto.')
+        if waiting_name(state):
+            raise ValueError(NAME_MESSAGE)
         if any(job.kind not in VISUAL_READS for job in jobs_for(out)):
             raise ValueError('Aguarde terminar a tarefa em execução neste projeto antes de retomar.')
         return M.submit(KIND, 'Ripagem automática', run, 'render', dedupe_key=str(out), out=str(out))
@@ -172,7 +189,7 @@ def release_voices(out):
     with T.LOCK:
         state = load(out)
         # Só no ponto de parada: um "Tentar novamente" de outra etapa não libera créditos de voz.
-        if state and state.get('preparada') and waiting_voices(state):
+        if state and state.get('preparada') and waiting_voices(state) and not waiting_name(state):
             state['vozes_liberadas'] = True
             state.pop('preparada', None)
             T.write(path(out), state)
@@ -181,7 +198,8 @@ def release_voices(out):
 
 def resume_on_edit(out, action):
     state = load(out)
-    if state.get('estado') != 'pausado' or state.get('pausa_manual') or any(job.kind not in VISUAL_READS for job in jobs_for(out)):
+    if (state.get('estado') != 'pausado' or state.get('pausa_manual') or waiting_name(state)
+            or any(job.kind not in VISUAL_READS for job in jobs_for(out))):
         return
     if state.get('preparada') and action in ('preferencias-voz-salvar', 'aprovar-audio'):
         # Mexer nas vozes no estúdio é o editor presente pedindo as vozes.
@@ -272,7 +290,7 @@ def retry_due(out, now=None):
     out = Path(out)
     state = load(out)
     due = state.get('nova_tentativa_em')
-    if (not due or state.get('estado') != 'pausado' or state.get('pausa_manual')
+    if (not due or state.get('estado') != 'pausado' or state.get('pausa_manual') or waiting_name(state)
             or (now or time.time()) < due or jobs_for(out)):
         return False
     try:
