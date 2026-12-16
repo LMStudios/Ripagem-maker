@@ -93,10 +93,13 @@ class ConjuntoTests(unittest.TestCase):
     def test_main_writes_report_and_exit_code(self):
         self.assertEqual(CJ.main([str(self.root), '--so-falas']), 0)
         self.assertIn('1 de 1 VSLs iguais', (self.root / 'relatorio_conjunto.md').read_text())
+        self.assertFalse((self.case / CJ.WORK).exists())  # a cópia de trabalho não se acumula
+        self.assertTrue((self.case / CJ.GABARITO).is_file())
         (self.root / 'quebrada').mkdir()
         (self.root / 'quebrada' / 'transcricao_bruta.json').write_text('{}')
         self.assertEqual(CJ.main([str(self.root), '--so-falas']), 1)
         self.assertIn('ERRO', (self.root / 'relatorio_conjunto.md').read_text())
+        self.assertFalse((self.root / 'quebrada' / CJ.WORK).exists())
 
 
 if __name__ == '__main__':

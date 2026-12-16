@@ -6,7 +6,7 @@ Uso:
 
 A pasta do conjunto tem uma subpasta por VSL: a cópia da pasta do projeto aprovado (a pasta do trabalho em
 Saídas, com transcricao_bruta.json, _fonte.* e trocas/). Nada nela é alterado; o app trabalha numa cópia em
-<VSL>/_conferencia/.
+<VSL>/_conferencia/, apagada ao fim de cada VSL.
 
 Na primeira vez, o que foi aprovado é guardado em <VSL>/gabarito.json. As próximas rodadas comparam com esse
 gabarito. Para trocar o gabarito, apague o arquivo.
@@ -16,8 +16,11 @@ O que é comparado
           rodando a busca das frases e a etapa de textos da ripagem automática a partir da transcrição.
   takes   os momentos da VSL que o app cobre com takes (menções que recebem imagem do produto).
 
-Não gera voz (não gasta créditos). A adaptação do modo de uso pode usar a conta do Gemini configurada no app,
-como na ripagem normal. A leitura visual aprovada (produto antigo na imagem) é reaproveitada.
+Não gera voz nem chama o Gemini (não gasta créditos): a rodada para logo depois da etapa de textos, que é toda
+local. A única rede é a ficha do produto da equipe, como na ripagem normal (sem conta ou rede, vale a local).
+A leitura visual aprovada (produto antigo na imagem) é reaproveitada.
+
+A publicação roda este conjunto isolado (distribuicao/trava_conjunto.py) e bloqueia versão pior que a anterior.
 
 Sai com código 1 se alguma VSL tiver diferença ou erro.
 """
@@ -321,6 +324,8 @@ def main(argv=None):
             results.append(check_case(case, not args.so_falas))
         except Exception as error:  # noqa: BLE001 - uma VSL com problema não para as outras
             results.append({'vsl': case.name, 'erro': f'{type(error).__name__}: {error}', 'igual': False})
+        finally:
+            shutil.rmtree(case / WORK, ignore_errors=True)  # a cópia de trabalho não se acumula a cada rodada
     text = render(results)
     (root / 'relatorio_conjunto.md').write_text(text, encoding='utf-8')
     (root / 'relatorio_conjunto.json').write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')

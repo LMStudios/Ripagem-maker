@@ -4,11 +4,13 @@
 
 Toda versão publicada deve incluir **o aplicativo completo do Mac e o instalador completo do Windows da mesma versão**. O ZIP universal de atualização é adicional e nunca substitui os executáveis. Não considerar a publicação concluída se só o ZIP de código foi enviado.
 
-Preparação padrão no Mac Apple Silicon: `python3 distribuicao/gerar_versao.py`. Os pacotes ficam em `distribuicao/pacotes/Ripagem-Maker-VERSAO`. Enviar essa pasta ao Drive, preservar as versões anteriores e conferir a conclusão do upload. Verificar versão embarcada, integridade e ausência de dados pessoais antes do envio. Identificar claramente a arquitetura suportada; compilação cruzada não equivale a teste nativo no Windows.
+Preparação padrão no Mac Apple Silicon: `python3 distribuicao/gerar_versao.py`. Antes dos builds, ele roda o conjunto de VSLs aprovadas e bloqueia versão pior que a anterior (configuração e emergência em COMO-GERAR-VERSOES.md, "Trava do conjunto de VSLs"). Os pacotes ficam em `distribuicao/pacotes/Ripagem-Maker-VERSAO`. Enviar essa pasta ao Drive, preservar as versões anteriores e conferir a conclusão do upload. Verificar versão embarcada, integridade e ausência de dados pessoais antes do envio. Identificar claramente a arquitetura suportada; compilação cruzada não equivale a teste nativo no Windows.
 
 Destino informado pelo usuário: [Ripagem Maker](https://drive.google.com/drive/folders/1aC-d_Bp-PMuG9pxSuzPAT5rZx35O3mUM).
 
 Após gerar e validar uma versão, publicar os pacotes limpos nesta pasta, com a versão no nome. Preservar as versões anteriores e as permissões existentes. Incluir instruções de instalação e hashes SHA-256. Nunca enviar ambientes locais, chaves, logs, caches ou trabalhos de usuários.
+
+Versão gerada com `RIPAGEM_PUBLICAR_SEM_CONJUNTO` traz o motivo no LEIA-ME e no `latest.json`; registre-o também nesta página. Nunca enviar `relatorio_conjunto.*` nem as bases do conjunto: têm texto das VSLs.
 
 A publicação exige envio ao Drive e confirmação no destino. Gerar os arquivos localmente não comprova envio. O build atual não faz upload automático.
 

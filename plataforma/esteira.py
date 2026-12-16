@@ -41,6 +41,7 @@ DEFAULTS = {
     'pasta_takes': '',             # pasta raiz: uma subpasta por produto novo
     'iniciar_automaticamente': True,
     'autoriza_consumo': False,     # transcrição e vozes sem confirmação por projeto
+    'preparar_ao_chegar': False,   # task nova do Squad: baixa, transcreve e prepara sozinha; as vozes esperam o editor
     'limite_minutos_mes': 0,       # 0 = sem limite
     'limite_minutos_video': 0,
     'idioma': 'auto',
@@ -74,6 +75,11 @@ def _file():
 
 def _usage_file():
     return ROOT / 'consumo.json'
+
+
+def _squad_file():
+    """Tasks do Squad já vistas neste computador e as que o editor tirou da tela inicial."""
+    return ROOT / 'squad_local.json'
 
 
 def _read(path, default):
@@ -150,13 +156,24 @@ def preferences(changes=None):
             return current
         if not isinstance(changes, dict):
             raise ValueError('Configuração inválida.')
+        turned_on = False
         for key, value in changes.items():
             if key not in DEFAULTS:
                 raise ValueError('Ajuste desconhecido: ' + str(key))
-            current[key] = _clean_pref(key, value)
+            value = _clean_pref(key, value)
+            turned_on |= key == 'preparar_ao_chegar' and value and not current[key]
+            current[key] = value
         cfg['esteira'] = current
         STORAGE.write_config(cfg)
-        return current
+    if turned_on:
+        # Ao ligar, o que já está na caixa do Squad é histórico: só a task que chegar depois começa sozinha.
+        # Fora do STORAGE.LOCK: open_demand segura LOCK e depois lê os ajustes (mesma ordem sempre).
+        with LOCK:
+            local = _read(_squad_file(), {})
+            local.pop('vistas', None)
+            _write(_squad_file(), local)
+        _SQUAD_AUTO['at'] = 0.0
+    return current
 
 
 def _clean_pref(key, value):
@@ -587,11 +604,104 @@ def squad_inbox():
     assigned = S.demands()['tasks']
     _track_reviews(assigned)
     imported = set(load())
+    hidden = _read(_squad_file(), {}).get('dispensadas') or {}
     return {'demandas': [{'id': row['id'], 'titulo': row.get('name'), 'tipo': row.get('tipo_nome'),
-                          'prazo': row.get('deadline')}
+                          'prazo': row.get('deadline'), 'tipo_trabalho': row.get('task_type'), 'status': row.get('status')}
                          for row in assigned if row.get('task_type') in ('ripagem', 'otimizacao', 'ml')
                          and row.get('status') in ('a_iniciar', 'em_edicao', 'em_ajustes')
-                         and 'squad-' + row['id'] not in imported]}
+                         and 'squad-' + row['id'] not in imported and str(row['id']) not in hidden]}
+
+
+_SQUAD_AUTO = {'at': 0.0}
+SQUAD_AUTO_EVERY_S = 60
+
+
+def squad_candidates(now=None):
+    """Tasks novas do Squad para preparar sozinho (opção 'Preparar sozinho quando a task chega').
+
+    Como na pasta de demandas, o que já estava na caixa quando a opção foi ligada é histórico e espera o clique,
+    menos a entrega de ontem a amanhã. Só ripagem e otimização a iniciar; nunca task já em edição por alguém."""
+    if not preferences()['preparar_ao_chegar']:
+        return []
+    now = time.time() if now is None else now
+    with LOCK:
+        if now - _SQUAD_AUTO['at'] < SQUAD_AUTO_EVERY_S:
+            return []
+        _SQUAD_AUTO['at'] = now
+    from .squad import SquadError
+    try:
+        inbox = squad_inbox()['demandas']
+    except (SquadError, OSError, ValueError, KeyError):
+        return []
+    startable = lambda t: t.get('tipo_trabalho') in ('ripagem', 'otimizacao') and t.get('status') == 'a_iniciar'
+    with LOCK:
+        local = _read(_squad_file(), {})
+        first = 'vistas' not in local
+        seen = set(local.get('vistas') or [])
+        ids = {str(t['id']) for t in inbox}
+        hidden = set(local.get('dispensadas') or {})
+        fresh = [t for t in inbox if str(t['id']) not in seen and not first]
+        # Vistas: tudo na primeira leitura (histórico); depois, só o que nunca vai começar sozinho.
+        # Task nova que ficou para a próxima leitura (limite de inícios) continua nova até começar.
+        marked = ids if first else {str(t['id']) for t in fresh if not startable(t)}
+        local['vistas'] = sorted(((seen | marked) & (ids | hidden)) | (hidden if first else set()))
+        _write(_squad_file(), local)
+    eligible = [t for t in inbox if startable(t) and (t in fresh or _due_soon({'prazo': t.get('prazo')}))]
+    running = 0
+    for did, demand in load().items():
+        try:
+            running += view(did, demand)['status'] in ('baixando', 'preparando', 'transcrevendo')
+        except (OSError, ValueError):
+            continue
+    eligible.sort(key=lambda t: _deadline_key(t.get('prazo')))
+    return [t['id'] for t in eligible[:max(0, min(AUTO_STARTS_PER_SYNC, MAX_RUNNING_STARTS - running))]]
+
+
+def _mark_seen(task_id):
+    with LOCK:
+        local = _read(_squad_file(), {})
+        if 'vistas' in local:
+            local['vistas'] = sorted(set(local['vistas']) | {str(task_id)})
+            _write(_squad_file(), local)
+
+
+def squad_auto_start(task_ids, profile=None):
+    """Prepara a task do Squad sem o clique: baixa, transcreve e adianta falas e leitura do vídeo."""
+    for task_id in task_ids:
+        try:
+            start_squad(task_id, profile, preparo=True)
+        except Exception:  # noqa: BLE001 - a task continua na caixa do Squad; tenta na próxima leitura
+            continue
+        _mark_seen(task_id)
+
+
+def dismiss_squad(task_id, value=True, titulo=None):
+    """Tira (ou devolve) uma task do Squad da tela inicial só neste computador. No Squad nada muda."""
+    task_id = str(task_id or '').strip()
+    if not task_id or len(task_id) > 100:
+        raise ValueError('Task inválida.')
+    with LOCK:
+        local = _read(_squad_file(), {})
+        hidden = local.get('dispensadas') or {}
+        if value:
+            hidden[task_id] = {'titulo': str(titulo or '')[:200], 'quando': _now()}
+        else:
+            hidden.pop(task_id, None)
+            if 'vistas' in local:  # restaurada volta para a caixa e espera o clique
+                local['vistas'] = sorted(set(local['vistas']) | {task_id})
+        local['dispensadas'] = hidden
+        _write(_squad_file(), local)
+        imported = 'squad-' + task_id in load()
+    if imported:
+        # Já tinha começado (ex.: preparada sozinha): arquiva a VSL também, o que pausa o trabalho.
+        archive('squad-' + task_id, value)
+    return {'dispensadas': dismissed_squad()}
+
+
+def dismissed_squad():
+    hidden = _read(_squad_file(), {}).get('dispensadas') or {}
+    return [{'id': tid, 'titulo': info.get('titulo') or 'Task do Squad', 'quando': info.get('quando')}
+            for tid, info in sorted(hidden.items(), key=lambda kv: kv[1].get('quando') or '', reverse=True)]
 
 
 def quality():
@@ -614,7 +724,9 @@ def _track_reviews(tasks):
             continue
         try:
             if demand.get('squad_status') != task.get('status'):
-                update(did, squad_status=task.get('status'))
+                # Voltou da revisão pedindo ajustes: reaparece na tela inicial mesmo se estava arquivada.
+                back = task.get('status') == 'em_ajustes' and demand.get('arquivada')
+                update(did, squad_status=task.get('status'), **({'arquivada': False} if back else {}))
             out = project_dir(demand)
             if out:
                 CR.record_return(out, task)
@@ -622,8 +734,10 @@ def _track_reviews(tasks):
             continue
 
 
-def start_squad(task_id, profile=None):
-    """Converte os dados da task em uma demanda local estável antes de iniciar."""
+def start_squad(task_id, profile=None, preparo=False):
+    """Converte os dados da task em uma demanda local estável antes de iniciar.
+
+    preparo=True: veio da opção 'Preparar sozinho'. Transcreve dentro dos limites e para antes das vozes."""
     from . import squad as S, squad_fluxo as SF
     row, people = S.raw(task_id)
     did = 'squad-' + row['id']
@@ -642,7 +756,8 @@ def start_squad(task_id, profile=None):
             if kind != 'ml':
                 S.save_setup(row)
             add(fields, 'squad', did)
-            update(did, squad_identidade=identity, tipo_trabalho=kind, iniciado_epoch=time.time())
+            update(did, squad_identidade=identity, tipo_trabalho=kind, iniciado_epoch=time.time(),
+                   **({'preparo_automatico': True} if preparo else {}))
             if kind == 'ml':
                 update(did, ml_task={'ml_cut': row.get('ml_cut'), 'name': row.get('name')})
             else:
@@ -726,7 +841,16 @@ def set_fields(did, values):
 
 
 def archive(did, value=True):
-    return update(did, arquivada=bool(value))
+    """Tira a demanda da tela inicial. Se ela estava andando sozinha, pausa: arquivada não gasta créditos."""
+    demand = update(did, arquivada=bool(value))
+    out = project_dir(demand) if value else None
+    if out:
+        from . import automatico as AUTO
+        try:
+            AUTO.hold(out)
+        except (OSError, ValueError):
+            pass
+    return demand
 
 
 _SYNC = {'at': 0.0, 'erro': ''}
@@ -979,7 +1103,9 @@ def automatic_config(demand, prefs):
         form = {'ativo': False}
     return {'fluxo_squad': bool(demand.get('squad_identidade')), 'pasta': demand.get('pasta_takes') or ('' if demand.get('tipo_trabalho') == 'otimizacao' else find_takes(demand, prefs)), 'demanda': demand.get('oferta', ''),
             'forma': form, 'vozes': dict(prefs['vozes']), 'autoriza': True,
-            'renderizar_video': prefs['renderizar_video'], 'pasta_opcional': True}
+            'renderizar_video': prefs['renderizar_video'], 'pasta_opcional': True,
+            # Preparada sozinha: as vozes gastam créditos e esperam o editor, salvo se ele liberou tudo nos Ajustes.
+            'aguardar_vozes': bool(demand.get('preparo_automatico') and not prefs['autoriza_consumo'] and not demand.get('autorizado'))}
 
 
 def prices_only(demand):
@@ -1084,7 +1210,7 @@ def open_demand(did, authorize=False, profile=None):
             sheet, destino = conflict
             return _block(did, 'ficha-forma', f"A ficha de {demand.get('produto_novo')} diz {_form_label(sheet)}, mas a demanda diz "
                           f"{_form_label(destino)}. Qual é a forma do produto novo nesta VSL?", ficha=sheet, demanda=destino)
-        if not prefs['iniciar_automaticamente'] and not (authorize or demand.get('autorizado')):
+        if not prefs['iniciar_automaticamente'] and not (authorize or demand.get('autorizado') or _preparing(demand, prefs)):
             return _block(did, 'iniciar', 'A automação está configurada para começar só quando você pedir.')
         video = find_video(demand, prefs)
         if not may_spend(demand, prefs):
@@ -1115,7 +1241,12 @@ AUTH_MESSAGE = ('Autorize o uso de créditos para começar. A transcrição usa 
 
 def may_spend(demand, prefs=None):
     prefs = prefs or preferences()
-    return bool(prefs['autoriza_consumo'] or demand.get('autorizado'))
+    return bool(prefs['autoriza_consumo'] or demand.get('autorizado') or _preparing(demand, prefs))
+
+
+def _preparing(demand, prefs):
+    """Task que chegou com 'Preparar sozinho' ligado: a transcrição vale como autorizada (dentro dos limites)."""
+    return bool(prefs['preparar_ao_chegar'] and demand.get('preparo_automatico'))
 
 
 def product_suggestion(demand, prefs=None):
@@ -1368,7 +1499,7 @@ def resume(did, profile=None):
             raise ValueError('Demanda não encontrada.')
         out = project_dir(demand)
         if out:
-            AUTO.submit(out)
+            AUTO.release_voices(out)
             update(did, pausa_manual=False)
             return view(did)
         if demand.get('pausa_manual'):
@@ -1401,7 +1532,7 @@ def initialize_transcribed(did, out, config, product):
     from . import automatico as AUTO
     with LOCK:
         demand = load().get(did) or {}
-        AUTO.initialize(out, config, product, paused=bool(demand.get('pausa_manual')))
+        AUTO.initialize(out, config, product, paused=bool(demand.get('pausa_manual')), hold=bool(demand.get('arquivada')))
         if demand:
             update(did, pasta=out.name)
 
@@ -1410,11 +1541,15 @@ def initialize_transcribed(did, out, config, product):
 def resume_after_voice_key():
     """Chave de voz nova salva em Ajustes: retoma sozinho as VSLs que pararam por recusa da conta (chave, créditos)."""
     from . import automatico as AUTO, projetos as PROJ
-    folders = {project_dir(d) for d in load().values()}
+    # VSL arquivada não volta a andar sozinha (nem pela lista de projetos, que inclui as da esteira).
+    demands = load().values()
+    folders = {project_dir(d) for d in demands if not d.get('arquivada')}
     try:
-        folders |= {Path(p['caminho']) for p in PROJ.listing()}
+        folders |= {Path(p['caminho']) for p in PROJ.listing() if not PROJ.read_meta(Path(p['caminho'])).get('arquivado')}
     except (OSError, ValueError, KeyError):
         pass
+    archived = {Path(out).resolve() for out in (project_dir(d) for d in demands if d.get('arquivada')) if out}
+    folders = {out for out in folders if out and Path(out).resolve() not in archived}
     resumed = 0
     for out in folders:
         if not out:
@@ -1772,6 +1907,10 @@ def project_state(out, detailed=False):
             done = result | {'marcacoes': markers} | {'status': 'concluida', 'mensagem': 'Entrega pronta.', 'entrega': auto.get('entrega'), 'progresso': 100,
                                                      'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
             return done | _final_check(out)
+        if raw.get('preparada') and AUTO.waiting_voices(raw):
+            return result | {'status': 'revisao', 'fase': 'vozes', 'preparada': True, 'retomavel': False, 'revisao': None,
+                             'secundaria': None, 'mensagem': auto.get('mensagem') or AUTO.PREPARED_MESSAGE,
+                             'acao': {'tipo': 'gerar-vozes', 'rotulo': 'Gerar vozes e continuar'}}
         message = auto.get('mensagem') or ''
         waiting = _auto_retry(out, raw, auto, message)
         if waiting:
@@ -2685,8 +2824,8 @@ def act(card_id, action, body=None, profile=None):
             raise ValueError('Projeto não encontrado.')
         if action in REVIEWS:
             apply_review(out, action, body)
-        elif action == 'retomar':
-            AUTO.submit(out)
+        elif action in ('retomar', 'gerar-vozes'):
+            AUTO.release_voices(out)
         elif action == 'pausar':
             AUTO.pause(out)
         elif action == 'takes':
@@ -2694,7 +2833,10 @@ def act(card_id, action, body=None, profile=None):
             _use_takes(out, _takes_folder(body.get('pasta')))
         elif action == 'arquivar':
             from . import projetos as PROJ
-            PROJ.write_meta(out, arquivado=body.get('valor', True) is not False)
+            value = body.get('valor', True) is not False
+            PROJ.write_meta(out, arquivado=value)
+            if value:
+                AUTO.hold(out)
         else:
             raise ValueError('Ação indisponível para este projeto.')
         return detail(card_id)
@@ -2745,7 +2887,7 @@ def act(card_id, action, body=None, profile=None):
             raise ValueError('O projeto desta VSL ainda não existe.')
         apply_review(out, action, body)
         return _public(view(card_id))
-    if action == 'retomar':
+    if action in ('retomar', 'gerar-vozes'):
         return _public(resume(card_id, profile=profile))
     if action == 'pausar':
         return _public(pause(card_id))
