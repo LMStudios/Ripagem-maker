@@ -483,10 +483,11 @@ def fit(job,out,row,raw,autofit=True,allow_short=False,*,trim_edges=False,mode=N
     start=round(row['inicio_ms']/1000*fps);end=round(row['fim_ms']/1000*fps);target=max(1,end-start)/fps
     expand=(mode if mode is not None else plan.get('modo_duracao','fixo'))=='expandir'
     from . import tratamento_audio as TA
-    gain=TA.original_gain(out,row,raw)
-    level=TA.gain_filter(gain)
+    tone,timbre,shift=TA.timbre_match(out,row,raw)
+    gain=TA.original_gain(out,row,raw,shift)
+    level=tone+TA.gain_filter(gain)
     trim=''
-    removed={'ganho_db':gain} if gain else {}
+    removed=({'ganho_db':gain} if gain else {})|timbre
     if trim_edges:
         edges=TA.analyze(raw)
         a,b=TA.plan_edges(edges,TA.normalize({}))

@@ -1,5 +1,10 @@
 # Notas de versão
 
+## 3.36.0
+- A voz nova soa mais como a do mesmo speaker no vídeo original. O app mede o som desse speaker nas frases originais (graves, médios e agudos, em 7 faixas) e corrige a fala nova em no máximo 6 dB por faixa, sem mudar o volume, que continua igual ao do trecho original.
+- A correção só fica se, medida de novo, a fala nova ficou mais parecida com o original; senão a fala segue como veio. O relatório da fala guarda as faixas corrigidas e a diferença antes e depois.
+- Vale para as falas geradas a partir de agora (ou ao gerar de novo). Não muda nada na tela.
+
 ## 3.35.0
 - A música de fundo não cai mais nas falas novas. O app separa a música do vídeo original só na janela de cada troca (25% maior que a frase, para caber a fala nova mais longa) e mantém a música por baixo da voz nova. Roda no próprio computador, enquanto os takes são preparados; para 20 trocas leva menos de um minuto a mais.
 - No XML, a música vai numa trilha de áudio própria ("MÚSICA SOB A FALA"), alinhada com a fala nova: baixe o volume ou desligue no Premiere se preferir. O áudio da montagem e o vídeo renderizado já saem com ela.
