@@ -2215,6 +2215,20 @@ def review_for(out, message, *, plan=None):
         refused = set(config.get('clone_recusado') or [])
         guidance = message.split(' em Gerar falas por speaker. ', 1)[-1]
         rejected = refused | (set(speakers) if 'não encontrou o Voice ID' in guidance else set())
+        short = re.search(r'A amostra é curta demais para clonar a voz de: ([^.]+)\.', guidance)
+        retry_short = set(short[1].split(', ')) if provider == 'elevenlabs' and short else set()
+        notice_by_speaker = {}
+        for pattern in (
+            r'(A amostra é curta demais para clonar a voz de: ([^.]+)\. Escolha uma voz existente ou mantenha o áudio original\.)',
+            r'(As vozes de ([^.]+) exigem verificação no ElevenLabs\. Verifique-as no site ou escolha outras vozes\.)',
+            r'(O ElevenLabs bloqueou a voz de: ([^.]+)\. Escolha outra voz autorizada\.)',
+        ):
+            for notice, names in re.findall(pattern, guidance):
+                for speaker in names.split(', '):
+                    notice_by_speaker.setdefault(speaker, []).append(notice)
+        retry_short = {sp for sp in retry_short if len(notice_by_speaker.get(sp, [])) == 1}
+        for sp in retry_short:
+            notice_by_speaker[sp] = ['A amostra é curta. Você pode repetir o áudio até 15 segundos e tentar clonar novamente.']
         previous = _project_voices(out, plan)
         pending_counts = {sp: 0 for sp in refused.intersection(speakers)}
         for row in plan['itens']:
@@ -2224,9 +2238,10 @@ def review_for(out, message, *, plan=None):
         return {'tipo': 'vozes', 'provider': provider, 'motivo': guidance if rejected else '', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.',
                 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp),
                               'clonavel': bool((samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file())
-                                          and sp not in refused,
+                                          and (sp not in refused or sp in retry_short),
                               'atual': '' if sp in rejected else _valid_voice(config.get('vozes', {}).get(sp)) or _valid_voice(saved.get(sp)),
-                              'aviso': guidance if sp in rejected else ''}
+                              'aviso': (' '.join(notice_by_speaker.get(sp, [])) if notice_by_speaker else guidance) if sp in rejected else ''}
+                             | ({'repetir_amostra': True} if sp in retry_short else {})
                              | ({'voz_recusada': previous[sp]} if sp in rejected and previous.get(sp) else {})
                              | ({'pendentes': pending_counts[sp]} if pending_counts.get(sp) else {})
                              for sp in speakers]}

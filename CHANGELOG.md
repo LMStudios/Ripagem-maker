@@ -1,5 +1,8 @@
 # Notas de versão
 
+## 3.38.2
+- Amostras curtas para clonagem no ElevenLabs são repetidas em sequência até cerca de 15 segundos. Na tela da VSL, a opção Clonar com amostra repetida permite retomar um speaker que parou por amostra curta.
+
 ## 3.38.1
 - Preparar sozinho: quando chegam várias tasks juntas, cada uma começa na sua vez (antes, só a primeira começava). Uma task restaurada de "Não vou fazer" espera o seu clique.
 - As vozes só são liberadas pelo seu clique em "Gerar vozes e continuar". Um "Tentar novamente" de outra etapa não gasta créditos de voz.

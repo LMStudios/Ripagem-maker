@@ -258,10 +258,10 @@ class AutomaticFlowTests(unittest.TestCase):
     def test_blocked_voice_goes_back_to_the_voice_choice(self):
         self.check_refused_voice('O ElevenLabs bloqueou esta voz. (HTTP 403 · detected_blocked_voice)', 'bloqueou')
 
-    def test_short_clone_sample_offers_voice_choice_or_original(self):
-        self.check_refused_voice('A amostra é curta demais. (HTTP 400 · voice_sample_too_short)', 'curta demais')
+    def test_short_clone_sample_can_retry_with_repetition(self):
+        self.check_refused_voice('A amostra é curta demais. (HTTP 400 · voice_sample_too_short)', '15 segundos', retry_short=True)
 
-    def check_refused_voice(self, error, expected_warning):
+    def check_refused_voice(self, error, expected_warning, *, retry_short=False):
         sample = self.out / 'trocas/amostras/b.mp3'
         sample.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(self.tts, sample)
@@ -288,7 +288,8 @@ class AutomaticFlowTests(unittest.TestCase):
         from plataforma import esteira as E
         review = E.review_for(self.out, result['pendencia'])
         speaker = next(x for x in review['speakers'] if x['speaker'] == 'B')
-        self.assertFalse(speaker['clonavel'], 'não sugere clonar de novo')
+        self.assertEqual(speaker['clonavel'], retry_short)
+        self.assertEqual(speaker.get('repetir_amostra', False), retry_short)
         self.assertIn(expected_warning, speaker['aviso'])
         self.assertEqual(speaker['atual'], '')
 

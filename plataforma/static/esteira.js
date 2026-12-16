@@ -678,7 +678,7 @@
      </details>` : ''}
      <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-atual="${esc(x.atual || '')}">
       ${!x.clonavel && !x.atual ? '<option value="" selected disabled>Escolha uma voz</option>' : ''}
-      ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)} (recomendado)</option>` : ''}
+      ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>${x.repetir_amostra ? 'Clonar com amostra repetida (15 s)' : 'Clonar a voz do speaker ' + esc(x.speaker) + ' (recomendado)'}</option>` : ''}
       ${x.atual ? `<option value="${esc(x.atual)}" selected>Voz já usada neste speaker</option>` : ''}
       <optgroup label="Vozes da sua conta" data-voice-list><option disabled>Carregando as vozes da conta…</option></optgroup>
       <option value="__colar">Colar um ID…</option>

@@ -65,10 +65,10 @@ class RetryTests(unittest.TestCase):
 
     def test_clone_only_repeats_when_nothing_was_created(self):
         path=Path(__file__)
-        with patch.object(V.requests,'post',side_effect=[resp(429),resp(200,data={'voice_id':'nova'})]) as post:
+        with patch.object(V.T, 'probe', return_value={'duration': 20}), patch.object(V.requests,'post',side_effect=[resp(429),resp(200,data={'voice_id':'nova'})]) as post:
             self.assertEqual(V.clone('elevenlabs','k',path,'rotulo'),('nova',False))
         self.assertEqual(post.call_count,2)
-        with patch.object(V.requests,'post',return_value=resp(502)) as post:
+        with patch.object(V.T, 'probe', return_value={'duration': 20}), patch.object(V.requests,'post',return_value=resp(502)) as post:
             with self.assertRaisesRegex(ValueError,'502'):V.clone('elevenlabs','k',path,'rotulo')
         self.assertEqual(post.call_count,1)
 

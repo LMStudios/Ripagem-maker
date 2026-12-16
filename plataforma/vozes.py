@@ -1,5 +1,6 @@
 """Adaptadores de voz. Chaves ficam somente na memória do processo, nunca nos jobs."""
 import re
+import tempfile
 import threading
 import time
 import uuid
@@ -147,10 +148,25 @@ def retrying(call,job=None,label='Serviço de voz',*,only_rate_limit=False,delay
 
 def clone(provider,key,path,label,job=None):
     if provider=='elevenlabs':
-        def add():
-            with open(path,'rb') as fp:r=requests.post('https://api.elevenlabs.io/v1/voices/add',headers={'xi-api-key':key},data={'name':label,'remove_background_noise':'true'},files=[('files',(Path(path).name,fp,'audio/mpeg'))],timeout=(20,180))
-            return response_ok(r,key).json()
-        data=retrying(add,job,'Clonagem',only_rate_limit=True);voice=data.get('voice_id')
+        duration = T.probe(path)['duration']
+        with tempfile.TemporaryDirectory(prefix='ripagem-voz-') as folder:
+            sample = Path(path)
+            if 0 < duration < 15:
+                sample = Path(folder) / 'amostra-15s.mp3'
+                local_job = job if job is not None else M.Job('voz', 'Preparando amostra', None)
+                M.run_proc(local_job, [M.FFMPEG, '-y', '-v', 'error', '-stream_loop', '-1',
+                                       '-i', str(path), '-t', '15', '-map', '0:a:0', '-vn',
+                                       '-c:a', 'libmp3lame', '-b:a', '128k', str(sample)])
+
+            def add():
+                with sample.open('rb') as fp:
+                    response = requests.post('https://api.elevenlabs.io/v1/voices/add', headers={'xi-api-key': key},
+                                             data={'name': label, 'remove_background_noise': 'true'},
+                                             files=[('files', (sample.name, fp, 'audio/mpeg'))], timeout=(20, 180))
+                return response_ok(response, key).json()
+
+            data = retrying(add, job, 'Clonagem', only_rate_limit=True)
+        voice = data.get('voice_id')
         if not voice:raise ValueError('ElevenLabs não retornou o identificador da voz.')
         return voice,bool(data.get('requires_verification'))
     if T.probe(path)['duration']<10:raise ValueError('MiniMax exige pelo menos 10 segundos de amostra deste speaker. Use um ID de voz existente ou outro trecho.')
