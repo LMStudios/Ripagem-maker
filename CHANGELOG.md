@@ -1,5 +1,32 @@
 # Notas de versão
 
+## 3.37.0
+- Conjunto de VSLs de teste (para quem mantém o app): `python qa/conjunto_vsls.py "<pasta>"`. A pasta tem uma subpasta por VSL já aprovada (a cópia da pasta do projeto). O app refaz a busca do produto e a etapa de textos da ripagem automática e compara com o que foi aprovado: quais falas troca, o texto novo (produto, preço/kit e modo de uso) e os momentos que recebem takes. Sai um relatório "igual/diferente" por VSL, com cada diferença e o tempo na VSL.
+- Não gera voz nem altera a pasta aprovada; trabalha numa cópia. Na primeira vez guarda o aprovado em gabarito.json, e as próximas versões do app comparam com ele.
+
+## 3.36.0
+- A voz nova soa mais como a do mesmo speaker no vídeo original. O app mede o som desse speaker nas frases originais (graves, médios e agudos, em 7 faixas) e corrige a fala nova em no máximo 6 dB por faixa, sem mudar o volume, que continua igual ao do trecho original.
+- A correção só fica se, medida de novo, a fala nova ficou mais parecida com o original; senão a fala segue como veio. O relatório da fala guarda as faixas corrigidas e a diferença antes e depois.
+- Vale para as falas geradas a partir de agora (ou ao gerar de novo). Não muda nada na tela.
+
+## 3.35.0
+- A música de fundo não cai mais nas falas novas. O app separa a música do vídeo original só na janela de cada troca (25% maior que a frase, para caber a fala nova mais longa) e mantém a música por baixo da voz nova. Roda no próprio computador, enquanto os takes são preparados; para 20 trocas leva menos de um minuto a mais.
+- No XML, a música vai numa trilha de áudio própria ("MÚSICA SOB A FALA"), alinhada com a fala nova: baixe o volume ou desligue no Premiere se preferir. O áudio da montagem e o vídeo renderizado já saem com ela.
+- Nada piora: sem música no trecho, ou se a transcrição ainda ouvir a fala antiga na música separada, aquela troca fica como antes. Com a trilha separada do editor, a função não é usada.
+- Na primeira vez, o app baixa o separador de música (cerca de 67 MB), uma vez só.
+
+## 3.34.0
+- Light leak na entrada e na saída de cada bloco de takes. Takes encostados um no outro formam um bloco só; a transição dura menos de 1 segundo, centrada no corte, numa trilha de vídeo acima dos takes no XML (mova ou apague no Premiere). Também entra no vídeo renderizado.
+- Dois light leaks muito perto um do outro (menos de meio segundo) ficam só no primeiro.
+- O app vem com três modelos de luz quente. Para usar os light leaks da equipe, crie uma subpasta "Light Leaks" (ou "Transições") na pasta de takes ou na pasta acima dela; os vídeos de lá passam a ser usados no lugar e não entram como takes.
+
+## 3.32.0
+- A ficha do produto agora é da equipe: o que um editor confirma (forma, modo de uso, preço cheio, dias por frasco, pasta de takes) vale para todos, e a próxima VSL do mesmo produto não pergunta de novo. Sem internet ou sem a conta da equipe, a ficha deste computador continua valendo e é enviada depois.
+- As grafias do nome que a transcrição ouviu e que foram confirmadas numa VSL entram na ficha. Na próxima VSL desse produto, as menções com essas grafias já são encontradas sem parar em "grafia aproximada".
+- A pasta de takes escolhida para um produto é lembrada pelo nome. Se a pasta tiver outro nome que o do produto, o app acha sozinho nas próximas.
+- Se a ficha disser uma forma e a demanda outra, o app pergunta uma vez qual vale, com dois botões, e corrige o outro lado.
+- Precisa da migração nova do banco (fichas_produto). Antes dela, a ficha fica só no computador, como antes.
+
 ## 3.31.6
 - Na tela simplificada da VSL, use **Entregar com pendências marcadas** quando uma menção do produto antigo bloquear o XML. Confirme para manter o áudio original nesses trechos e exportar as falas prontas e os takes, com marcadores para correção no Premiere.
 - Quando a amostra de um speaker é curta demais para clonagem, o app orienta a escolher uma voz existente ou manter o áudio original.

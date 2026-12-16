@@ -10,9 +10,17 @@ def lexical(word):
     return re.sub(r"['’]s(?=[^\w]*$)",'',str(word),flags=re.I)
 
 
+def sheet_spellings(plan):
+    """Grafias do produto antigo aprendidas em VSLs anteriores (ficha da equipe)."""
+    try:
+        from . import fichas as FI
+        return ','.join((FI.get(plan.get('produto') or '') or {}).get('grafias') or [])
+    except Exception:return ''  # ficha é ajuda: sem ela valem as grafias do projeto
+
+
 def aliases(plan,words=None):
     from . import falas_visuais as FV
-    explicit=names(plan.get('produto'),str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases','')))
+    explicit=names(plan.get('produto'),str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases',''))+','+sheet_spellings(plan))
     explicit=[n for n in explicit if not is_common_speech_word(n)]
     if not explicit:return []
     found={compact(n):n for n in explicit};counts=Counter();contexts=defaultdict(set)
@@ -39,8 +47,8 @@ def known_spellings(out,plan=None):
     """Grafias do produto antigo que valem até a entrega: as cadastradas, as confirmadas pelo editor numa fala
     e as que se repetem na VSL com contexto de produto. O editor não precisa cadastrar nada."""
     plan=T.load(out) if plan is None else plan
-    explicit=[n for n in names(plan.get('produto'),str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases',''))) if n]
     if plan.get('somente_valores'):return []
+    explicit=[n for n in names(plan.get('produto'),str(plan.get('produto_aliases',''))+','+str(plan.get('editorial',{}).get('aliases',''))+','+sheet_spellings(plan)) if n]
     file=Path(out)/'transcricao_bruta.json'
     try:words=transcript_words(json.loads(file.read_text())) if file.exists() else []
     except (OSError,ValueError):words=[]

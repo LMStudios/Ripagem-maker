@@ -342,6 +342,17 @@ def run(job, out):
     try:
         phase('textos', 'Preparando as falas a partir da transcrição')
         prices = OT.active(out)
+        # Ficha da equipe dos dois produtos (grafias já aprendidas, modo de uso): sem rede, segue com a local.
+        from . import fichas as FI
+        new_product = (T.load(out).get('produto_novo') if T.plan_path(out).exists() else '') or ''
+        for name in {state.get('produto') or '', new_product} - {''}:
+            FI.sync(name)
+        form = config.get('forma') or {}
+        if not state['textos'] and form.get('ativo') and not form.get('uso_novo') and new_product:
+            known = {k: v for k, v in FI.usage_for(new_product, form['destino']).items() if not form.get(k)}
+            if known.get('uso_novo'):
+                config['forma'] = FORMS.normalize({**form, **known})
+                T.write(path(out), state)
         if not T.plan_path(out).exists():
             if not state['produto']:
                 raise ValueError('Informe o produto original em Falas e busque os trechos.')
@@ -513,6 +524,9 @@ def run(job, out):
             T.write(T.plan_path(out), plan)
 
         phase('takes', 'Procurando o produto antigo e preparando os takes')
+        # A música por baixo das falas novas é separada enquanto os takes andam.
+        from . import trilha_continua as TC
+        music_ready = TC.prepare_later(out)
         visual = DV.view(out)
         if not prices and visual.get('automatico') and visual.get('tem_video'):
             if visual.get('nome_confirmado') is False:
@@ -564,6 +578,13 @@ def run(job, out):
                 prepare_offer_mentions(out, T.approved(T.load(out)))
             VIS.automatic(job, out, visual_plan.get('root') or config['pasta'], visual_plan.get('max_clip_s', 6), redo_mentions=True)
 
+        music_ready.wait(timeout=1800)
+        try:
+            TC.prepare(job, out)
+        except M.Cancelled:
+            raise
+        except Exception:  # noqa: BLE001 - sem a música separada, a entrega segue como antes
+            pass
         if not CAPTIONS:
             # Legendas desativadas: a automática entrega só o XML, como o botão "Gerar XML para o Premiere".
             phase('entrega', 'Conferindo e exportando o XML para o Premiere')

@@ -40,6 +40,10 @@ PROJECT_STAGES = frozenset(('transcricao', 'falas', 'takes', 'entrega', 'entregu
 QUALITY_KEYS = frozenset(('paradas', 'decisoes', 'retornos', 'alteracoes', 'produto_antigo', 'kit_oferta', 'audio',
                           'imagem', 'legenda', 'modo_uso', 'speaker', 'outro'))
 MISSING_COLUMN = frozenset(('PGRST204', '42703', '42501', 'PGRST100'))
+# Banco sem a tabela de fichas (migração ainda não aplicada): a ficha fica só neste computador.
+MISSING_TABLE = frozenset(('PGRST205', 'PGRST106', '42P01', '42501'))
+SHEET_KEY = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?')
+SHEET_MAX_BYTES = 60000
 PROJECT_FEATURES = frozenset(('automatico', 'clonagem', 'gemini_forma', 'gemini_uso', 'troca_forma'))
 VIDEO_MAX_MS = 2592000000
 
@@ -664,6 +668,55 @@ class _Equipe:
             return {'relatorios': [{key: row[key] for key in fields if key in row} for row in rows],
                     'proximo_offset': offset + limit if len(rows) == limit else None}
 
+    def _sheets(self):
+        """Sessão ativa e banco com a tabela de fichas; senão None (a ficha segue só neste computador)."""
+        if getattr(self, 'sem_fichas', False) or not self.require_active():
+            return None
+        return self.config
+
+    def get_sheet(self, chave):
+        if not isinstance(chave, str) or not SHEET_KEY.fullmatch(chave):
+            raise AuthError('Ficha de produto inválida.')
+        with self.lock:
+            config = self._sheets()
+            if config is None:
+                return None
+            try:
+                rows = _remote(config, 'GET', '/rest/v1/fichas_produto', token=self.tokens.access,
+                               query={'select': 'chave,produto,dados,atualizado_em', 'chave': 'eq.' + chave, 'limit': 1})
+            except AuthError as error:
+                if error.codigo_remoto in MISSING_TABLE:
+                    self.sem_fichas = True
+                    return None
+                raise
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise _unavailable()
+            row = rows[0] if rows else None
+            if row is None or row.get('chave') != chave or not isinstance(row.get('dados'), dict):
+                return None
+            return {'chave': chave, 'produto': str(row.get('produto') or '')[:200], 'dados': row['dados']}
+
+    def put_sheet(self, chave, produto, dados):
+        if not isinstance(chave, str) or not SHEET_KEY.fullmatch(chave) or not isinstance(dados, dict):
+            raise AuthError('Ficha de produto inválida.')
+        produto = str(produto or '').strip()[:200]
+        if not produto or len(json.dumps(dados, ensure_ascii=False).encode()) > SHEET_MAX_BYTES:
+            raise AuthError('Ficha de produto inválida.')
+        with self.lock:
+            config = self._sheets()
+            if config is None:
+                return None
+            try:
+                _remote(config, 'POST', '/rest/v1/fichas_produto', token=self.tokens.access,
+                        query={'on_conflict': 'chave'}, body={'chave': chave, 'produto': produto, 'dados': dados},
+                        prefer='resolution=merge-duplicates,return=minimal')
+            except AuthError as error:
+                if error.codigo_remoto in MISSING_TABLE:
+                    self.sem_fichas = True
+                    return None
+                raise
+            return {'ok': True}
+
     def sync_telemetry(self, rows, *, owner):
         """Envia um lote de eventos de uso. Duplicados (mesmo id) são ignorados pelo banco."""
         fields = ('id', 'quando', 'sessao', 'tipo', 'etapa', 'projeto_id', 'dados', 'versao_app', 'sistema')
@@ -775,3 +828,5 @@ get_reports = _instance.get_reports
 download_update = _instance.download_update
 sync_telemetry = _instance.sync_telemetry
 get_telemetry = _instance.get_telemetry
+get_sheet = _instance.get_sheet
+put_sheet = _instance.put_sheet
