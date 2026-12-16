@@ -1,3 +1,37 @@
+def render_still(job, out, segment, asset, file):
+    """Imagem da pasta como vídeo do tamanho da sequência. No preenchimento, com zoom suave e,
+    se a fonte for um vídeo do produto, a partir de um quadro do meio dele."""
+    from . import ml_core as M
+    info = T.probe(T.source(out))
+    fps = info['fps']
+    frames = segment['end_frame'] - segment['start_frame']
+    movement = segment.get('movimento') if segment.get('preenchimento') else None
+    key = T.digest([asset['id'], asset['stamp'], frames, fps, info['width'], info['height']] +
+                   ([movement, segment.get('quadro_s'), MT.ZOOM] if movement else []))
+    target = Path(out) / 'trocas' / 'visuais' / ('imagem-' + key + '.mp4')
+    if not target.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.stem + '-' + uuid.uuid4().hex + '.mp4')
+        scale = f"scale={info['width']}:{info['height']}:force_original_aspect_ratio=increase,crop={info['width']}:{info['height']},setsar=1"
+        still = target.with_name(target.stem + '-' + uuid.uuid4().hex + '.png')
+        try:
+            if movement:
+                source = file
+                if asset['kind'] == 'video':
+                    M.run_proc(job, [M.FFMPEG, '-y', '-v', 'error', '-ss', f"{segment.get('quadro_s') or 0:.3f}", '-i', str(file),
+                                     '-an', '-frames:v', '1', '-update', '1', str(still)])
+                    source = still
+                MT.motion_clip(job, source, temporary, frames, info, movement)
+            else:
+                M.run_proc(job, [M.FFMPEG, '-y', '-v', 'error', '-loop', '1', '-framerate', str(fps), '-i', str(file),
+                                 '-frames:v', str(frames), '-an', '-vf', scale, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(temporary)])
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+            still.unlink(missing_ok=True)
+    return dict(segment, file=target.relative_to(out).as_posix(), render_key=key)
+
+
 """Referencia mídias originais, com duração inteira ou encaixe na timeline."""
 import math,random,uuid
 from pathlib import Path
@@ -106,7 +140,58 @@ def schedule(out,state,seed=None,job=None,preserve=False):
         cursor=start
         for aid in picks:
             asset=assets[aid];length=min(lengths[aid],end-cursor) if state.get('modo_takes')=='encaixar' else lengths[aid];segments.append({'mention':row['id'],'asset':aid,'kit':asset.get('kit') if (random_product or generic_fill) else chosen_kit,'sorteio_produto':random_product or generic_fill,'aleatorio_autorizado':authorized,'kit_detectado':row.get('kit'),'kit_padrao_aplicado':fallback,'substituto':used_pool if used_pool!=primary else None,'start_frame':cursor,'end_frame':cursor+length,'timeline_final':True,'timeline_fechada':state.get('modo_takes')=='inteiro','take_completo':length==lengths[aid]});usage[aid]=usage.get(aid,0)+1;screen[aid]=screen.get(aid,0)+length;cursor+=length;last=aid
+    segments=sorted(segments+fill_gaps(out,state,plan,changes,closures,first_frame,segments,fps,rng),key=lambda x:(x['start_frame'],x['end_frame']))
     state.update(segments=segments,issues=issues,revisao_intervalos=review,fallbacks=notes+[{'mention':r['id'],'kit_detectado':r.get('kit'),'motivo':'Potes aleatórios autorizados pelo usuário; conferir quantidade visual.'} for r in rows if V.random_authorized(state,r)],prepared=None,fps=fps,timeline_final=True,timeline_fechada=state.get('modo_takes')=='inteiro',coverage_mentions=[r for r in rows if r.get('fala')]);V.write(out,state);return state
+
+
+FILL_MIN_S = .2
+
+
+def fill_sources(state):
+    """Para o espaço extra: imagens do produto da pasta; sem imagem, um quadro de um vídeo do produto."""
+    stills = [a for a in state['assets'] if a['kind'] == 'imagem' and a.get('categoria') != 'seta']
+    product = [a for a in stills if a.get('uso') == 'produto' or a.get('categoria') in ('produto', 'potes')]
+    return product or stills or product_videos(state)
+
+
+def fill_gaps(out, state, plan, changes, closures, first_frame, segments, fps, rng):
+    """Fala nova maior que a original, depois da apresentação e sem take por cima: imagem do produto com zoom.
+
+    Antes da apresentação o produto novo não aparece: lá fica o zoom na própria imagem (montagem.hold)."""
+    if plan.get('somente_valores'):
+        return []
+    sources = fill_sources(state)
+    if not sources:
+        return []
+    from . import avatares as AV
+    avatars = AV.approved_takes(out, plan)
+    covered = [(s['start_frame'], s['end_frame']) for s in segments]
+    result, usage, last = [], {}, None
+    move = MT.first_move(T.path_text(T.source(out)) + ':takes')
+    for e in changes:
+        if e['extra'] <= 0 or e['row']['id'] in avatars:
+            continue
+        a, b = FC.position(e['end'] - e['extra'], closures), FC.position(e['end'], closures)
+        if b <= a or a < first_frame:
+            continue
+        pieces = [(a, b)]
+        for x, y in covered:
+            pieces = [p for lo, hi in pieces for p in ((lo, min(hi, x)), (max(lo, y), hi)) if p[1] > p[0]]
+        for lo, hi in pieces:
+            if hi - lo < round(FILL_MIN_S * fps):
+                continue
+            options = [x for x in sources if x['id'] != last] or sources
+            asset = min(options, key=lambda x: (usage.get(x['id'], 0), rng.random()))
+            usage[asset['id']] = usage.get(asset['id'], 0) + 1
+            last = asset['id']
+            segment = {'mention': 'preenchimento_' + e['row']['id'], 'troca': e['row']['id'], 'asset': asset['id'], 'preenchimento': True,
+                       'movimento': move, 'kit': asset.get('kit'), 'sorteio_produto': True, 'start_frame': lo, 'end_frame': hi,
+                       'timeline_final': True, 'timeline_fechada': state.get('modo_takes') == 'inteiro', 'take_completo': False}
+            if asset['kind'] == 'video':
+                segment['quadro_s'] = round(max(0, asset.get('duration') or 0) / 2, 3)
+            result.append(segment)
+            move = MT.MOVES[1 - MT.MOVES.index(move)]
+    return result
 
 
 FALLBACK_REASON = {
@@ -219,7 +304,7 @@ def prepare(job,out,state):
         asset=assets[segment['asset']];file=Path(asset['path']);stamp=[file.stat().st_size,file.stat().st_mtime_ns]
         if stamp != asset['stamp']:
             raise ValueError('Um take mudou. Leia a pasta novamente.')
-        if asset['kind'] == 'imagem':
+        if asset['kind'] == 'imagem' or segment.get('preenchimento'):
             result.append(render_still(job, out, segment, asset, file))
         else:
             result.append(dict(segment, file=str(file.resolve()), source_original=True, stamp=stamp))

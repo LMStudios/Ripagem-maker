@@ -33,28 +33,56 @@ def edits(out,rows,info):
 
 def shift(frame,changes):return frame+sum(e['extra'] for e in changes if e['b']<=frame)
 
-def hold(job,out,path,frame,length,info):
+# Espaço extra de uma fala maior: em vez de congelar a imagem, um zoom suave (in ou out) de até 10%.
+ZOOM=.10
+MOVES=('in','out')
+
+def zoom_filter(length,info,movement):
+    """Filtro do FFmpeg que faz o zoom contínuo numa imagem parada, no tamanho e quadros da sequência."""
+    w=info['width']-info['width']%2;h=info['height']-info['height']%2;n=max(2,int(length))
+    z=f"1+{ZOOM}*on/{n-1}" if movement=='in' else f"{1+ZOOM}-{ZOOM}*on/{n-1}"
+    # Ampliar antes do zoompan evita o tremido de meio pixel do movimento.
+    return (f"scale={2*w}:{2*h}:force_original_aspect_ratio=increase,crop={2*w}:{2*h},"
+            f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps={info['fps']},setsar=1")
+
+def motion_clip(job,still,target,length,info,movement):
+    """Imagem parada -> vídeo com zoom suave, com a quantidade exata de quadros."""
+    fps=info['fps'];tmp=Path(target).with_name(Path(target).stem+'.tmp.mp4')
+    try:
+        M.run_proc(job,[M.FFMPEG,'-y','-v','error','-loop','1','-framerate',str(fps),'-i',str(still),'-an','-vf',zoom_filter(length,info,movement),
+                        '-frames:v',str(length),'-r',str(fps),'-fps_mode','cfr','-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',str(tmp)])
+        if abs(T.probe(tmp,False)['duration']-length/fps)>max(.003,.2/fps):raise ValueError('Não foi possível estender a imagem para a fala inteira.')
+        Path(tmp).replace(target)
+    finally:
+        if Path(tmp).exists():Path(tmp).unlink()
+    return Path(target)
+
+def first_move(seed):
+    """Primeiro movimento sorteado pelo projeto; depois alterna, para nunca repetir em sequência."""
+    return MOVES[int(T.digest([seed])[:8],16)%2]
+
+def hold(job,out,path,frame,length,info,movement='in'):
     directory=Path(out)/'trocas/expansoes';directory.mkdir(parents=True,exist_ok=True)
-    stat=Path(path).stat();key=T.digest([T.path_text(path),stat.st_size,stat.st_mtime_ns,frame,length,info['fps']]);target=directory/(key+'.mp4')
+    stat=Path(path).stat();key=T.digest([T.path_text(path),stat.st_size,stat.st_mtime_ns,frame,length,info['fps'],'zoom-1',movement,ZOOM]);target=directory/(key+'.mp4')
     if target.exists():return target
-    fps=info['fps'];tmp=directory/(key+'.tmp.mp4')
+    fps=info['fps']
     still=directory/(key+'.frame.png')
     try:
         M.run_proc(job,[M.FFMPEG,'-y','-v','error','-ss',f'{max(0,frame)/fps:.9f}','-i',str(path),'-an','-frames:v','1','-update','1',str(still)])
-        M.run_proc(job,[M.FFMPEG,'-y','-v','error','-loop','1','-framerate',str(fps),'-i',str(still),'-an','-frames:v',str(length),'-r',str(fps),'-fps_mode','cfr','-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',str(tmp)])
-        if abs(T.probe(tmp,False)['duration']-length/fps)>max(.003,.2/fps):raise ValueError('Não foi possível estender a imagem para a fala inteira.')
-        tmp.replace(target)
+        motion_clip(job,still,target,length,info,movement)
     finally:
-        if tmp.exists():tmp.unlink()
         if still.exists():still.unlink()
     return target
 
 def parts(job,out,rows,visuals,info):
     changes=edits(out,rows,info);source=T.source(out);frames=round(info['duration']*info['fps']);video=[];overlays=[];cursor=0;offset=0
+    move=first_move(T.path_text(source))
     for e in changes:
         if e['extra']:
             if e['b']>cursor:video.append({'path':source,'start':cursor+offset,'end':e['b']+offset,'in':cursor})
-            if info['video']:video.append({'path':hold(job,out,source,e['b']-1,e['extra'],info),'start':e['b']+offset,'end':e['b']+offset+e['extra'],'in':0})
+            if info['video']:
+                video.append({'path':hold(job,out,source,e['b']-1,e['extra'],info,move),'start':e['b']+offset,'end':e['b']+offset+e['extra'],'in':0,'movimento':move})
+                move=MOVES[1-MOVES.index(move)]
             cursor=e['b'];offset+=e['extra']
     if cursor<frames:video.append({'path':source,'start':cursor+offset,'end':frames+offset,'in':cursor})
     for v in visuals:
@@ -160,7 +188,7 @@ def preview(job,out,plan,rows,visuals,info):
         global_changes=edits(out,rows,info);target=add_music(job,out,target,duration,shift(a,global_changes)/fps);clips.append(target)
     listing=dest/'lista.txt';listing.write_text(''.join("file '"+p.name+"'\n" for p in clips));target=dest/('PREVIA_TROCAS.mp4' if info['video'] else 'PREVIA_TROCAS.m4a')
     M.run_proc(job,[M.FFMPEG,'-y','-v','error','-f','concat','-safe','0','-i',str(listing),'-c','copy','-movflags','+faststart',str(target)])
-    result={'assinatura':expected,'arquivo':str(target.relative_to(out)),'trechos':len(rows),'pendentes':len([r for r in plan['itens'] if r['aprovado']])-len(rows),'video':info['video'],'visuais':bool(visuals),'acrescimo_s':added/fps,'observacao':'Falas na velocidade natural. A timeline abre espaço e mantém a última imagem no intervalo extra; o restante segue sincronizado.'}
+    result={'assinatura':expected,'arquivo':str(target.relative_to(out)),'trechos':len(rows),'pendentes':len([r for r in plan['itens'] if r['aprovado']])-len(rows),'video':info['video'],'visuais':bool(visuals),'acrescimo_s':added/fps,'observacao':'Falas na velocidade natural. A timeline abre espaço e cobre o intervalo extra com um zoom suave; o restante segue sincronizado.'}
     with T.LOCK:
         if T.preview_signature(out)!=expected:raise ValueError('A montagem mudou. Gere uma nova prévia.')
         current=T.load(out);current['previa']=result;T.write(T.plan_path(out),current)
