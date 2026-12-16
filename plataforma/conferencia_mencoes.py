@@ -93,6 +93,9 @@ def scan(out,plan=None):
             elif not audio.get('aprovado'):status='audio_nao_aprovado'
             else:status='coberta'
         rows.append({'id':rid,'inicio_ms':a,'fim_ms':b,'termo':label,'frase_inicio_ms':group[0]['start'],'frase_fim_ms':group[-1]['end'],'texto':' '.join(w['text'] for w in group),'status':status,'id_fala':row['id'] if row else None,'palavras':group})
+    for item in rows:
+        if item['id'] in ignored:
+            item['motivo_descarte'] = ignored[item['id']].get('motivo', '')
     return {'base':key,'itens':rows,'pendencias':[r for r in rows if r['status'] not in ('coberta','descartada','audio_pulado')],'aliases':known,'transcricao_parcial':bool(raw.get('recorte_transcricao')),'limite':'Conferência da transcrição disponível e dos arquivos de substituição. Não comprova a pronúncia dos áudios gerados nem analisa trechos não transcritos.'}
 
 

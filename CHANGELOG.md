@@ -1,5 +1,8 @@
 # Notas de versão
 
+## 3.38.3
+- Pendências de modo de uso e menções ao produto antigo aparecem na tela da própria VSL. Ouça o original e escolha corrigir ali mesmo ou manter o trecho com uma justificativa.
+
 ## 3.38.2
 - Amostras curtas para clonagem no ElevenLabs são repetidas em sequência até cerca de 15 segundos. Na tela da VSL, a opção Clonar com amostra repetida permite retomar um speaker que parou por amostra curta.
 
