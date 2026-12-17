@@ -150,6 +150,18 @@ march april may june july august september october november december ohio michig
 new york america english spanish dr doctor mr mrs ms ok yes no the harvard stanford mayo clinic jama ai tv icu usa's states united buy now""".split())
 
 
+def merge_spellings(aliases, extra):
+    """Junta grafias (texto separado por vírgula + lista), sem repetir."""
+    from plataforma.mencoes import compact
+    seen, result = set(), []
+    for name in [*re.split(r"[,;\n]+", str(aliases or "")), *extra]:
+        name = name.strip()
+        if name and compact(name) not in seen:
+            seen.add(compact(name))
+            result.append(name)
+    return result
+
+
 def detect_product(d):
     """Acha o nome do produto pelo contexto de produto na fala, igual no Mac e no Windows
     (ver plataforma/produto_detectado.py). Devolve {product, aliases, alternativas, confirmar}."""
@@ -1059,16 +1071,57 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
                           "text": u["text"], "file": f"SPEAKER_{u['speaker']}/{name}"})
 
         produto_confirmado = bool((prod or {}).get('product'))
-        frases, resumo_f, detectado = None, None, None
-        if prod is not None and not prod.get("otimizacao") and not prod.get("product"):
-            set_state(jid, step="Identificando o produto original…", pct=93)
-            detectado = detect_product(d)
-            if detectado and not detectado.get('confirmar'):
-                prod = {**prod, "product": detectado["product"], "aliases": detectado["aliases"]}
-                PROJ.write_meta(out, nome=PROJ.display_name(prod["product"], new_product), produto=prod["product"])
+        frases, resumo_f, detectado, confirmar_nome = None, None, None, None
+        if prod is not None and not prod.get("otimizacao") and not optimize_prices:
+            from plataforma import nome_produto as NP
+            squad_prices = ""
+            if prod.get("esteira"):
+                # A task virou otimização no Squad enquanto a VSL transcrevia: já segue só com os preços.
+                from plataforma import esteira as ESTEIRA
+                current = ESTEIRA.load().get(prod["esteira"]) or {}
+                if current.get("tipo_trabalho") == "otimizacao":
+                    squad_prices = current.get("produto_novo") or prod.get("novo") or "Otimização de preços"
+                    if isinstance(prod.get("automatico"), dict):
+                        prod = {**prod, "automatico": {**prod["automatico"], "pasta": "", "forma": {"ativo": False},
+                                                       "demanda": current.get("oferta") or prod["automatico"].get("demanda", "")}}
+            if squad_prices or NP.keeps_product(d, prod):
+                # A VSL já fala do produto novo (ex.: VSL MOD do próprio funil): nada a trocar, só os preços.
+                from plataforma import otimizacao as OT
+                set_state(jid, step=("No Squad esta task é otimização" if squad_prices else "A VSL já fala do produto novo")
+                          + ": só os preços serão ajustados…", pct=93)
+                prod = {**prod, "otimizacao": True, "otimizacao_detectada": not squad_prices,
+                        "product": squad_prices or prod["novo"], "novo": squad_prices or prod["novo"], "aliases": ""}
+                OT.prepare(out, prod["product"])
+                PROJ.write_meta(out, tipo="otimizacao", nome=f"{prod['product']} · Otimização")
+                if prod.get("esteira"):
+                    from plataforma import esteira as ESTEIRA
+                    try:
+                        ESTEIRA.update(prod["esteira"], tipo_trabalho="otimizacao", **({} if squad_prices else {"otimizacao_detectada": True}))
+                    except ValueError:
+                        pass
+        if prod is not None and not prod.get("otimizacao"):
+            # O nome do produto antigo é conferido com a transcrição ANTES de buscar as frases (todos os fluxos).
+            from plataforma import nome_produto as NP
+            set_state(jid, step="Conferindo o nome do produto original na transcrição…", pct=93)
+            if not prod.get("product"):
+                detectado = detect_product(d)
+            suggestion, learned = NP.check(d, prod)
+            if suggestion:
+                # Salva só no fim (depois do estúdio e da busca visual): antes disso o projeto ainda está sendo
+                # montado e uma confirmação nesse meio seria desfeita pelo próprio processamento.
+                confirmar_nome = NP.waiting_state(prod, suggestion, new_product, pad_ms)
+                prod = {**prod, "product": "", "aliases": ""}
+                produto_confirmado = False
+                PROJ.write_meta(out, nome=PROJ.display_name('', new_product, out.name), produto='')
+            elif learned:
+                # Grafias já confirmadas deste produto em VSLs anteriores (ficha): entram na busca como o nome.
+                prod = {**prod, "aliases": ", ".join(merge_spellings(prod.get("aliases", ""), learned))}
         if prod and prod.get("otimizacao"):
             frases=[]
-            resumo_f="Informe os novos preços em Falas." if optimize_prices else "Otimização de preços e kits: informe os valores novos na etapa Falas. Menções ao produto não foram buscadas."
+            resumo_f="Informe os novos preços em Falas." if optimize_prices else (
+                f"A VSL já fala de {prod['product']}: só os preços e kits mudam. Informe os valores novos na etapa Falas."
+                if prod.get("otimizacao_detectada") else
+                "Otimização de preços e kits: informe os valores novos na etapa Falas. Menções ao produto não foram buscadas.")
             if prod.get("tarefa"):
                 from plataforma import otimizacao as OT
                 set_state(jid, step="Adaptando os preços dos kits da task…", pct=94)
@@ -1107,21 +1160,32 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         except Exception as visual_error:
             from plataforma.diagnostico import redact
             DV.write(out, DV.load(out) | {'auto_erro': redact(str(visual_error))})
+        if confirmar_nome:
+            from plataforma import nome_produto as NP
+            NP.save(out, confirmar_nome)
+            confirmar_nome = NP.public(out)
         if prod and prod.get('automatico'):
             from plataforma import automatico as AUTO
+            if confirmar_nome:
+                from plataforma import nome_produto as NP
+                if not NP.pending(out):
+                    # Confirmado enquanto o projeto terminava de ser montado: segue com o nome confirmado.
+                    confirmar_nome = None
+                    prod = {**prod, "product": PROJ.read_meta(out).get('produto', '')}
             try:
                 if prod.get('esteira'):
                     from plataforma import esteira as ESTEIRA
-                    ESTEIRA.initialize_transcribed(prod['esteira'], out, prod['automatico'], prod.get('product'))
+                    ESTEIRA.initialize_transcribed(prod['esteira'], out, prod['automatico'], prod.get('product'),
+                                                   name_pending=bool(confirmar_nome))
                 else:
-                    AUTO.initialize(out, prod['automatico'], prod.get('product'))
+                    AUTO.initialize(out, prod['automatico'], prod.get('product'), name_pending=bool(confirmar_nome))
             except (OSError, ValueError):
                 # A transcrição e a configuração já foram salvas. O projeto pode retomar pela interface.
                 pass
         set_state(jid, status="done", step="Pronto!", pct=100, folder=out.name,
                   language=d.get("language_code"), speakers=summary, clips=clips,
                   frases=frases, resumo_frases=resumo_f, produto=(prod or {}).get("product"),
-                  produto_aliases=(prod or {}).get("aliases"), detectado=detectado,
+                  produto_aliases=(prod or {}).get("aliases"), detectado=detectado, produto_confirmar=confirmar_nome,
                   produto_novo=(prod or {}).get("novo"),
                   duration=round((d.get("audio_duration") or 0)), recorte_transcricao=selection, metricas=RECORTE.metrics(frases or [], selection["duracao_original_s"]))
         notification_status = 'concluido'
@@ -1184,6 +1248,8 @@ from plataforma import automatico as AUTOMATICO
 AUTOMATICO.RECHECK_MENTIONS = recheck_automatic_mentions
 from plataforma import esteira as ESTEIRA, esteira_api as ESTEIRA_API
 ESTEIRA.SEARCH_PRODUCT = write_phrases
+from plataforma import nome_produto as NOME_PRODUTO
+NOME_PRODUTO.SEARCH_PRODUCT = write_phrases
 ESTEIRA.STARTER, ESTEIRA.TRANSCRIPTIONS, ESTEIRA.UPLOADS = start_transcription, JOBS, UPLOADS
 
 
@@ -1652,7 +1718,8 @@ class H(BaseHTTPRequestHandler):
                 except OSError:pass
                 jf = max(out.glob("frases_*.json"), key=lambda f: f.stat().st_mtime, default=None)
                 phrases = json.loads(jf.read_text()) if jf else {}
-                return self.send(200, {"folder": out.name, "speakers": summary.get("speakers", []),
+                from plataforma import nome_produto as NP
+                return self.send(200, {"folder": out.name, "produto_confirmar": NP.public(out), "speakers": summary.get("speakers", []),
                     "clips": summary.get("falas", []), "language": raw.get("language_code"),
                     "duration": raw.get("audio_duration", 0), "recorte_transcricao": raw.get("recorte_transcricao"), "produto": phrases.get("produto", ""),
                     "produto_novo": phrases.get("produto_novo", ""), "produto_aliases": phrases.get("produto_aliases", ""), "frases": phrases.get("frases", []),
@@ -1768,22 +1835,58 @@ class H(BaseHTTPRequestHandler):
                 if not STORAGE.is_job(out):
                     return self.send(404, {"erro": "pasta não encontrada"})
                 d = json.loads((out / "transcricao_bruta.json").read_text())
-                from plataforma import otimizacao as OT, automatico as AUTO
+                from plataforma import otimizacao as OT, automatico as AUTO, nome_produto as NP
                 if AUTO.active(out):return self.send(409, {'erro':'Pause a execução automática antes de alterar as falas.'})
                 if OT.active(out):
                     return self.send(400, {'erro':'Este trabalho altera somente preços e kits. A busca por menções ao produto está desativada.'})
-                frases, resumo = write_phrases(out, d, body["product"].strip(), body.get("aliases", ""),
+                if NP.pending(out):
+                    # Nome ainda não confirmado: a mesma confirmação da esteira (busca, plano e continua sozinho).
+                    result = NP.confirm(out, body["product"], body.get("aliases", ""), (body.get("novo") or "").strip() or None)
+                    return self.send(200, result | {"metricas": RECORTE.metrics(result["frases"], float(d.get("audio_duration") or 0))})
+                product = NP.clean_name(body["product"])
+                frases, resumo = write_phrases(out, d, product, body.get("aliases", ""),
                                                (body.get("novo") or "").strip(), bool(body.get("cut", True)), 120)
                 from plataforma import deteccao_visual as DV
-                DV.confirm_product(out, body['product'], body.get('aliases', ''))
+                DV.confirm_product(out, product, body.get('aliases', ''))
                 from plataforma import trocas as T
+                resume = False
                 with T.LOCK:
                     state = AUTO.load(out)
                     if state and state['estado'] != 'concluido':
-                        state.update(produto=body['product'].strip(), fase='textos', estado='pausado',
-                                     mensagem='Identificação atualizada. Confira as menções e continue.')
+                        # Correção do nome no piloto automático: o plano é refeito aqui e a execução continua
+                        # sozinha (sem um clique a mais em Continuar). Pausada por você continua pausada.
+                        T.build(out, product, T.load(out).get('incluir_precos', False) if T.plan_path(out).exists() else False)
+                        state.pop('aguardando_nome', None)
+                        resume = not state.get('pausa_manual')
+                        state.update(produto=product, fase='textos', estado='pausado', textos=False,
+                                     mensagem='Nome atualizado. Continuando sozinho.' if resume else 'Nome atualizado. Clique em Continuar para seguir.')
                         T.write(AUTO.path(out), state)
-                return self.send(200, {"frases": frases, "resumo": resumo, "metricas": RECORTE.metrics(frases, float(d.get("audio_duration") or 0))})
+                resumed = False
+                if resume:
+                    try:
+                        AUTO.submit(out)
+                        resumed = True
+                    except ValueError:
+                        pass
+                return self.send(200, {"frases": frases, "resumo": resumo, "automatico_retomado": resumed,
+                                       "metricas": RECORTE.metrics(frases, float(d.get("audio_duration") or 0))})
+            except ValueError as e:
+                return self.send(400, {"erro": str(e)})
+            except Exception as e:  # noqa: BLE001
+                return self.send(500, {"erro": str(e)})
+        if p.path == "/fatiador/produto/confirmar":
+            # Cartão "Confirme o produto antigo" do fluxo manual: nome + grafias marcadas.
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0) or 0), 64000)) or b"{}")
+                out = STORAGE.job_folder(str(body.get("folder") or ""))
+                if not STORAGE.is_job(out):
+                    return self.send(404, {"erro": "pasta não encontrada"})
+                from plataforma import nome_produto as NP
+                result = NP.confirm(out, body.get("nome"), body.get("grafias") or [], None)
+                d = json.loads((out / "transcricao_bruta.json").read_text())
+                return self.send(200, result | {"metricas": RECORTE.metrics(result["frases"], float(d.get("audio_duration") or 0))})
+            except (ValueError, TypeError) as e:
+                return self.send(400, {"erro": str(e)})
             except Exception as e:  # noqa: BLE001
                 return self.send(500, {"erro": str(e)})
         if p.path != "/upload":

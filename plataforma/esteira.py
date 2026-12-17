@@ -730,8 +730,173 @@ def _track_reviews(tasks):
             out = project_dir(demand)
             if out:
                 CR.record_return(out, task)
+            follow_squad(did, task)
         except (OSError, ValueError):
             continue
+
+
+def _squad_values(task):
+    """O que a task do Squad diz hoje sobre o trabalho: tipo, produtos, tabela de preços e prazo."""
+    from . import squad as S
+    from .squad_fluxo import price_task
+    setup = S.project_setup(task)
+    return {'tipo_trabalho': task.get('task_type'), 'produto_novo': setup['produto_novo'],
+            'produto_antigo': setup['produto_antigo'], 'oferta': price_task(setup.get('tabela')),
+            'prazo': task.get('deadline')}
+
+
+def follow_squad(did, task):
+    """A task mudou no Squad depois de a VSL começar (ex.: virou otimização): a demanda local acompanha.
+
+    Só o que mudou no Squad desde a última leitura é trazido; o que o editor corrigiu aqui e o Squad não mexeu
+    continua. Ripagem que virou otimização é convertida: só os preços mudam e o trabalho segue sozinho."""
+    if task.get('task_type') not in ('ripagem', 'otimizacao'):
+        return
+    with LOCK:
+        demand = load().get(did)
+        if not demand or demand.get('tipo_trabalho') not in ('ripagem', 'otimizacao'):
+            return
+        values = _squad_values(task)
+        before = demand.get('squad_dados')
+        edited = demand.get('editados') or {}
+        changes = {}
+        for key, value in values.items():
+            if before is not None:
+                moved = value != before.get(key)
+            else:
+                # Demanda anterior a esta leitura: compara com a local, sem desfazer o que o editor corrigiu.
+                moved = value != demand.get(key) and (key not in edited or key in ('tipo_trabalho', 'oferta'))
+            if moved and (value or key == 'produto_antigo'):
+                changes[key] = value
+        if changes.get('tipo_trabalho') == 'ripagem' and demand.get('otimizacao_detectada') and before is None:
+            changes.pop('tipo_trabalho')  # o app viu que a VSL já fala do produto novo: continua só preços
+        if 'oferta' in changes and before is None and changes.get('tipo_trabalho') != 'otimizacao':
+            changes.pop('oferta')
+        if changes.get('tipo_trabalho') == 'ripagem':
+            changes['otimizacao_detectada'] = False
+        if changes or before != values:
+            demands = load()
+            demands[did].update(changes, squad_dados=values, atualizado=_now())
+            save(demands)
+        demand = load()[did]
+    if changes:
+        try:
+            from . import squad as S
+            S.save_setup(task)
+        except (OSError, ValueError, KeyError):
+            pass
+    if demand.get('tipo_trabalho') == 'otimizacao' and values['tipo_trabalho'] == 'otimizacao':
+        convert_later(did)
+    elif 'tipo_trabalho' in changes and project_dir(demand):
+        # Otimização que virou ripagem já começada: as menções do produto precisam ser buscadas do zero.
+        _block(did, 'squad', 'No Squad esta task virou ripagem. Clique em Recomeçar para buscar as menções do produto.')
+
+
+SQUAD_FOLLOW_EVERY_S = 60
+_FOLLOW = {'at': 0.0}
+
+
+def follow_squad_tasks():
+    """Relê as tasks do Squad das VSLs em andamento (no máximo a cada minuto, em segundo plano)."""
+    with LOCK:
+        if time.monotonic() - _FOLLOW['at'] < SQUAD_FOLLOW_EVERY_S:
+            return
+        _FOLLOW['at'] = time.monotonic()
+        working = any(did.startswith('squad-') and d.get('tipo_trabalho') in ('ripagem', 'otimizacao') and not d.get('arquivada')
+                      for did, d in load().items())
+    if working:
+        threading.Thread(target=_follow_now, daemon=True, name='squad-acompanhar').start()
+
+
+def _follow_now():
+    from . import squad as S
+    try:
+        _track_reviews(S.demands()['tasks'])
+    except Exception:  # noqa: BLE001 - sem conexão com o Squad: tenta na próxima leitura
+        pass
+
+
+_CONVERTING = set()
+
+
+def convert_later(did):
+    """Converte em segundo plano: espera o que estiver rodando no projeto parar antes de mexer nos arquivos."""
+    demand = load().get(did) or {}
+    out = project_dir(demand)
+    if not out:
+        return  # ainda transcrevendo: ao terminar, a transcrição já segue como otimização
+    from . import automatico as AUTO, otimizacao as OT
+    if OT.active(out) or not AUTO.load(out):
+        return
+    with LOCK:
+        if did in _CONVERTING:
+            return
+        _CONVERTING.add(did)
+    threading.Thread(target=_convert, args=(did, out), daemon=True, name=f'otimizacao-{did}').start()
+
+
+def _convert(did, out, wait_s=120):
+    try:
+        to_prices(did, out, wait_s)
+    except Exception:  # noqa: BLE001 - a próxima leitura do Squad tenta de novo
+        pass
+    finally:
+        with LOCK:
+            _CONVERTING.discard(did)
+
+
+CONVERTED_MESSAGE = 'No Squad esta task virou otimização: só os preços e kits mudam.'
+
+
+def to_prices(did, out, wait_s=0):
+    """Transforma a ripagem já começada em otimização de preços, guardando o que tinha sido feito."""
+    from . import automatico as AUTO, nome_produto as NP, otimizacao as OT, trocas as T
+    out = Path(out)
+    state = AUTO.load(out)
+    if not state or OT.active(out):
+        return False
+    if state.get('estado') == 'concluido' or (_plan(out).get('entrega') or {}).get('xml'):
+        _block(did, 'squad', 'No Squad esta task virou otimização depois da entrega. Clique em Recomeçar para refazer só os preços.')
+        return False
+    was_running = bool(AUTO.active(out))
+    if was_running:
+        AUTO.pause(out)
+    deadline = time.time() + wait_s
+    while AUTO.jobs_for(out):
+        if time.time() >= deadline:
+            return False
+        time.sleep(1)
+    demand = load().get(did) or {}
+    product = demand.get('produto_novo') or state.get('produto') or 'Otimização de preços'
+    backup = out / 'trocas' / '_antes_da_otimizacao'
+    with T.LOCK:
+        state = AUTO.load(out)
+        # Falas, ofertas e takes da ripagem saem do caminho (guardados): a otimização monta tudo de novo.
+        for file, kept in ((T.plan_path(out), 'plano.json'), (out / 'trocas' / 'ofertas.json', 'ofertas.json'),
+                           (out / 'precos_TROCA.json', 'precos_TROCA.json'),
+                           (out / 'trocas' / 'visuais' / 'plano.json', 'visuais_plano.json')):
+            if file.exists():
+                backup.mkdir(parents=True, exist_ok=True)
+                file.replace(backup / kept)
+        config = dict(state.get('config') or {}, pasta='', demanda=demand.get('oferta') or (state.get('config') or {}).get('demanda', ''))
+        config['forma'] = {'ativo': False}
+        for key in ('falhas_voz', 'entrega', 'repetir_fala', 'aguardando_nome'):
+            state.pop(key, None)
+        resume = not state.get('pausa_manual') and not demand.get('arquivada') and not demand.get('pausa_manual')
+        state.update(config=config, fase='textos', textos=False, estado='pausado')
+        T.write(AUTO.path(out), state)
+    NP.to_prices(out, product, {'esteira': did})
+    update(did, bloqueio=None)
+    with T.LOCK:
+        state = AUTO.load(out)
+        state['mensagem'] = CONVERTED_MESSAGE + (' Continuando sozinho.' if resume else ' Clique em Continuar para seguir.')
+        T.write(AUTO.path(out), state)
+    if resume:
+        try:
+            AUTO.submit(out)
+        except ValueError:
+            pass
+    return True
 
 
 def start_squad(task_id, profile=None, preparo=False):
@@ -756,7 +921,7 @@ def start_squad(task_id, profile=None, preparo=False):
             if kind != 'ml':
                 S.save_setup(row)
             add(fields, 'squad', did)
-            update(did, squad_identidade=identity, tipo_trabalho=kind, iniciado_epoch=time.time(),
+            update(did, squad_identidade=identity, tipo_trabalho=kind, iniciado_epoch=time.time(), squad_dados=_squad_values(row),
                    **({'preparo_automatico': True} if preparo else {}))
             if kind == 'ml':
                 update(did, ml_task={'ml_cut': row.get('ml_cut'), 'name': row.get('name')})
@@ -790,8 +955,9 @@ def start_ml(did, row=None, people=None, cuts=None):
                                             for field in ('from', 'to')}}
                                      for key in ('start', 'end')})
         update(did, ml_task={'ml_cut': row.get('ml_cut'), 'name': row.get('name')})
+        files = {k: v for k, v in (demand.get('ml_arquivos') or {}).items() if v and Path(v).is_file()}
         try:
-            plan = SF.ml_plan(row, people, {'entrega': 'ambos'})
+            plan = SF.ml_plan(row, people, {'entrega': 'ambos', 'arquivos': files})
             job = D.submit(plan)
         except ValueError as error:
             return _block(did, 'ml', str(error))
@@ -802,7 +968,14 @@ def start_ml(did, row=None, people=None, cuts=None):
 def ml_view(demand, info):
     from . import ml_core as M
     job = M.JOBS.get(demand.get('ml_job'))
-    base = info | {'etapas': [], 'progresso': 0, 'ml_cortes': (demand.get('ml_task') or {}).get('ml_cut')}
+    cut = (demand.get('ml_task') or {}).get('ml_cut') or {}
+    files = demand.get('ml_arquivos') or {}
+    # Os dois vídeos da ML: link da task (para abrir no navegador) e o arquivo escolhido aqui, se houver.
+    videos = [{'papel': role, 'rotulo': label, 'link': str((cut.get(side) or {}).get('link') or ''),
+               'arquivo': ((demand.get('ml_nomes') or {}).get(role) or Path(files[role]).name)
+               if files.get(role) and Path(files[role]).is_file() else ''}
+              for role, side, label in (('inicio', 'start', 'Vídeo da abertura (ML)'), ('fim', 'end', 'VSL base'))]
+    base = info | {'etapas': [], 'progresso': 0, 'ml_cortes': cut or None, 'ml_videos': videos}
     if job and job.status in ('na_fila', 'executando'):
         return base | {'status': 'processando', 'mensagem': job.step, 'progresso': round(100 * job.pct),
                        'acao': None}
@@ -812,7 +985,10 @@ def ml_view(demand, info):
                        'ml_entrega': [{k: row[k] for k in ('arquivo', 'xml', 'aviso_pitch', 'erro_validacao') if row.get(k)}
                                       for row in result], 'acao': {'tipo': 'salvar-ml', 'rotulo': 'Salvar vídeo'}}
     error = (demand.get('bloqueio') or {}).get('mensagem') or (job.error if job else '')
-    return base | {'status': 'pendencia' if error else 'nova', 'mensagem': error or 'Monte a microlead com os trechos da task.',
+    chosen = [v['rotulo'] for v in videos if v['arquivo']]
+    idle = ('Vídeo escolhido: ' + ' e '.join(chosen) + '. Confira os trechos e clique em Montar microlead.' if chosen
+            else 'Monte a microlead com os trechos da task.')
+    return base | {'status': 'pendencia' if error else 'nova', 'mensagem': error or idle,
                    'acao': {'tipo': 'montar-ml', 'rotulo': 'Montar microlead'}}
 
 
@@ -861,6 +1037,7 @@ def sync_sources(force=False):
     if not force and time.monotonic() - _SYNC['at'] < 20:
         return _SYNC['erro']
     _SYNC['at'] = time.monotonic()
+    follow_squad_tasks()
     prefs = preferences()
     errors = []
     folder = prefs['pasta_demandas']
@@ -1528,11 +1705,12 @@ def pause(did):
         return view(did)
 
 
-def initialize_transcribed(did, out, config, product):
+def initialize_transcribed(did, out, config, product, name_pending=False):
     from . import automatico as AUTO
     with LOCK:
         demand = load().get(did) or {}
-        AUTO.initialize(out, config, product, paused=bool(demand.get('pausa_manual')), hold=bool(demand.get('arquivada')))
+        AUTO.initialize(out, config, product, paused=bool(demand.get('pausa_manual')), hold=bool(demand.get('arquivada')),
+                        name_pending=name_pending)
         if demand:
             update(did, pasta=out.name)
 
@@ -1875,9 +2053,35 @@ def _auto_retry(out, raw, auto, message):
     return None
 
 
+NAME_TITLE = 'Confirme o nome do produto antigo antes de o app buscar as frases.'
+
+
+def _name_review(out, plan, raw, *, so_visual=False):
+    """Cartão único 'Confirme o produto antigo' (mesmo desenho da tela manual)."""
+    from . import automatico as AUTO, nome_produto as NP, projetos as PROJ
+    suggestion = NP.public(out)
+    new = (suggestion or {}).get('novo') or plan.get('produto_novo') or PROJ.read_meta(out).get('produto_novo', '')
+    if suggestion:
+        return suggestion | {'tipo': 'identificar', 'titulo': NAME_TITLE, 'confirmar_nome': True, 'novo': new}
+    if AUTO.waiting_name(raw):
+        # Sugestão perdida (arquivo apagado): o mesmo cartão, com o nome em branco.
+        return {'tipo': 'identificar', 'titulo': NAME_TITLE, 'confirmar_nome': True, 'origem': 'detectado', 'nome': '',
+                'grafias': [], 'opcoes': [], 'exemplos': [], 'novo': new}
+    name = plan.get('produto') or (raw or {}).get('produto', '')
+    spellings = NP.clean_spellings(plan.get('produto_aliases', ''), name)
+    review = {'tipo': 'identificar', 'titulo': 'Confirme o nome do produto antigo para a busca na imagem.' if so_visual
+              else 'Confira o nome do produto na VSL.', 'nome': name, 'origem': 'atual', 'grafias': spellings,
+              'opcoes': [{'texto': s, 'marcada': True} for s in spellings], 'exemplos': [], 'novo': new,
+              # Campos antigos: telas abertas antes da atualização continuam funcionando.
+              'produto': name, 'aliases': plan.get('produto_aliases', '')}
+    if so_visual:
+        review['so_visual'] = True
+    return review
+
+
 def project_state(out, detailed=False):
     """Estado de um projeto (com ou sem demanda): andamento real e a única próxima ação."""
-    from . import automatico as AUTO
+    from . import automatico as AUTO, nome_produto as NP
     out = Path(out)
     raw = AUTO.load(out)
     auto = AUTO.view(out) if raw else {'ativo': False}
@@ -1886,6 +2090,12 @@ def project_state(out, detailed=False):
     result = {'pasta': out.name, '_out': out, 'etapas': rows, 'progresso': _progress(rows), 'automatico': auto.get('ativo', False)}
     if detailed:
         result['estimativa'] = estimates(out, plan)
+    if (NP.pending(out) or AUTO.waiting_name(raw)) and not auto.get('job'):
+        # Antes de buscar as frases, o editor confirma o nome (vale para projetos com ou sem piloto automático).
+        review = _name_review(out, plan, raw)
+        return result | {'status': 'revisao', 'fase': 'textos', 'mensagem': review.pop('titulo'), 'retomavel': False,
+                         'aguardando_nome': True, 'revisao': review, 'secundaria': None,
+                         'acao': {'tipo': 'identificar', 'rotulo': 'Confirmar e buscar'}}
     if auto.get('ativo'):
         phase = auto.get('fase') or 'textos'
         if auto['estado'] in ('preparando', 'executando') and auto.get('job'):
@@ -1942,13 +2152,9 @@ def project_state(out, detailed=False):
                         review['originais'] = _original_kits(source, source.stat().st_mtime_ns)
                 if not review and not plan.get('somente_valores') and (
                         'produto original em falas' in message.lower() or 'nenhuma fala para trocar' in message.lower()):
-                    review = {'tipo': 'identificar', 'titulo': 'Confira o nome do produto na VSL.',
-                              'produto': plan.get('produto') or raw.get('produto', ''),
-                              'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', '')}
+                    review = _name_review(out, plan, raw)
         if not review and phase == 'takes' and 'produto original em falas' in message.lower() and not plan.get('somente_valores'):
-            review = {'tipo': 'identificar', 'titulo': 'Confirme o nome do produto antigo para a busca na imagem.',
-                      'produto': plan.get('produto') or raw.get('produto', ''),
-                      'aliases': plan.get('produto_aliases', ''), 'novo': plan.get('produto_novo', ''), 'so_visual': True}
+            review = _name_review(out, plan, raw, so_visual=True)
         if phase == 'entrega' and message.startswith('Há ') and 'do produto antigo sem substituição concluída' in message:
             from . import trocas as T
             saved = T.flow_state(out) if plan.get('entrega_revisao') else {}
@@ -1963,7 +2169,7 @@ def project_state(out, detailed=False):
                              'secundaria': {'tipo': 'retomar', 'rotulo': 'Tentar novamente'}}
         # Erros que só o editor resolve nos Ajustes: repetir sozinho dá o mesmo erro.
         account = not review and AUTO.account_error(message)
-        labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Buscar menções'}
+        labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Confirmar e buscar'}
         action = ({'tipo': 'takes', 'rotulo': 'Escolher takes'} if takes_folder else
                   {'tipo': 'ajustes', 'rotulo': 'Abrir Ajustes → Integrações'} if account else
                   {'tipo': 'regenerar', 'rotulo': 'Regenerar trecho'} if review and review['tipo'] == 'falha-voz' else
@@ -2326,8 +2532,19 @@ def _apply_review(out, action, body):
             else:
                 _resolve_script_alert(out, body)
     elif action == 'identificar':
-        from . import deteccao_visual as visual, otimizacao
+        from . import deteccao_visual as visual, nome_produto as NP, otimizacao, projetos as PROJ
+        if NP.pending(out) or AUTO.waiting_name(AUTO.load(out)):
+            # Nome sugerido pelo app (ou da task sem confirmação na transcrição): a mesma confirmação da tela manual.
+            # Ela busca as frases, refaz o plano e continua sozinha (arquivada ou pausada por você continua parada).
+            NP.confirm(out, body.get('nome') or body.get('produto'),
+                       body['grafias'] if 'grafias' in body else body.get('aliases', ''), body.get('novo') or None)
+            return
+        if 'nome' in body:
+            body = {'produto': NP.clean_name(body.get('nome')), 'novo': body.get('novo') or '',
+                    'aliases': ', '.join(NP.clean_spellings(body.get('grafias') or [], body.get('nome')))}
         product, aliases, new = (str(body.get(k) or '').strip() for k in ('produto', 'aliases', 'novo'))
+        # O produto novo vem da demanda ou do projeto: o cartão não pede esse nome de novo.
+        new = new or _plan(out).get('produto_novo') or PROJ.read_meta(out).get('produto_novo', '')
         if not product or not new or product.casefold() == new.casefold() or max(map(len, (product, aliases, new))) > 400:
             raise ValueError('Confira os nomes original e novo.')
         with T.LOCK:
@@ -2918,6 +3135,34 @@ def act(card_id, action, body=None, profile=None):
         set_fields(card_id, {'video_local': str(path)})
         return _public(open_demand(card_id, profile=profile))
     raise ValueError('Ação inválida.')
+
+
+def receive_ml_video(did, role, stream, length, name):
+    """Vídeo da ML escolhido no computador (o link da task não baixou): fica guardado e a montagem usa ele."""
+    from .uploads import receive
+    demand = load().get(did)
+    if not demand or demand.get('tipo_trabalho') != 'ml':
+        raise ValueError('Demanda de microlead não encontrada.')
+    if role not in ('inicio', 'fim'):
+        raise ValueError('Escolha o vídeo da abertura ou da VSL base.')
+    suffix = Path(name).suffix.lower()
+    if suffix not in MEDIA:
+        raise ValueError('Envie o vídeo (mp4, mov, m4v, mkv ou webm).')
+    keep = ROOT / 'videos' / f'{did}-ml-{role}{suffix}'
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    tmp = keep.with_name(keep.stem + '.' + uuid.uuid4().hex + suffix)
+    try:
+        receive(stream, length, tmp)
+        for old in keep.parent.glob(f'{did}-ml-{role}.*'):
+            if old.suffix.lower() in MEDIA and old not in (keep, tmp):
+                old.unlink(missing_ok=True)
+        tmp.replace(keep)
+    finally:
+        tmp.unlink(missing_ok=True)
+    # O erro da montagem anterior (link que não baixou) deixa de valer: a próxima montagem usa o arquivo.
+    update(did, ml_arquivos=dict(demand.get('ml_arquivos') or {}, **{role: str(keep)}),
+           ml_nomes=dict(demand.get('ml_nomes') or {}, **{role: Path(name).name[:120]}), bloqueio=None, ml_job=None)
+    return view(did)
 
 
 def receive_video(did, stream, length, name, profile=None):

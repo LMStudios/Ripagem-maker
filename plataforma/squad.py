@@ -806,6 +806,11 @@ def prevision_hint(task_id):
         starting = any(job.kind == 'squad' and job.status in ('na_fila', 'executando')
                        and (job.params.get('row') or {}).get('id') == task_id for job in list(M.JOBS.values()))
         return {'pronto': False, 'preparando': bool(PREPARING.get(task_id) or starting or _active_download(task_id))}
+    from . import nome_produto as NP
+    if NP.pending(folder):
+        # Nome ainda não confirmado: contar com o nome da task poderia somar trechos errados.
+        return {'pronto': True, 'pasta': folder.name, 'mencoes': None,
+                'motivo': 'Confirme o nome do produto antigo desta VSL para o app contar as menções.'}
     try:
         plan = T.load(folder)
     except (OSError, ValueError, KeyError):

@@ -550,3 +550,26 @@ html body .final-checklist li a{margin-left:auto;padding:4px 12px;border-radius:
 html body .final-checklist li a:hover{border-color:var(--acc-line);color:var(--acc)}
 html body #final-xml{min-height:46px;padding:0 24px;font-size:14.5px;background:var(--acc-strong)!important;border:0!important;color:#fff!important;border-radius:10px;box-shadow:0 2px 10px var(--action-shadow)!important}
 html body #final-xml:not(:disabled):hover{background:var(--acc-hover)!important;transform:translateY(-1px)}
+
+/* ------------------------------------------------------------------ Confirme o produto antigo (mesmo cartão na tela da VSL e no fluxo manual) */
+html body .rm-name-card{display:grid;gap:10px;max-width:620px;margin:12px 0;padding:16px 18px;border:1px solid var(--acc-line);border-radius:var(--r);background:var(--panel)}
+html body .rm-name-card h3{margin:0;font-size:16px}
+html body .rm-name-card .rm-name-why{margin:0;color:var(--mute)}
+html body .rm-name-card input[data-name-input]{width:100%;font-size:15px;font-weight:600}
+html body .rm-name-label{margin:0;font-size:12.5px;color:var(--mute)}
+html body .rm-name-chips{display:flex;flex-wrap:wrap;gap:6px}
+html body .rm-name-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 12px 4px 8px;border:1px solid var(--line-2);border-radius:99px;background:var(--panel-2);font-size:13px;cursor:pointer;user-select:none}
+html body .rm-name-chip:has(input:checked){border-color:var(--acc-line);background:var(--acc-soft);color:var(--acc)}
+html body .rm-name-chip input{margin:0;min-width:0}
+html body .rm-name-chip span{display:inline;white-space:nowrap}
+html body .rm-name-chip small{display:inline;margin:0;color:var(--faint);font-size:11.5px;font-variant-numeric:tabular-nums}
+html body .rm-name-card [data-name-status]:empty{display:none}
+html body .rm-name-more summary{font-size:12.5px;color:var(--mute);cursor:pointer}
+html body .rm-name-more input{width:100%}
+html body .rm-name-examples{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px;color:var(--mute)}
+html body .rm-name-examples mark{background:var(--warn-soft);color:var(--ink);font-weight:600;border-radius:4px;padding:0 2px}
+html body .rm-name-time{font-weight:600;color:var(--faint);font-variant-numeric:tabular-nums;margin-right:4px}
+html body .rm-name-card [data-name-confirm]{justify-self:start}
+/* O botão do cartão é a ação principal também dentro dos painéis do estúdio (que deixam os outros botões cinza). */
+html body.sl-on .wizard-panel .rm-name-card button.btn.pri[data-name-confirm]:not(.ghost):not(.ux-chip){background:var(--acc-strong)!important;border-color:var(--acc-strong)!important;color:var(--acc-ink)!important}
+html body.sl-on .wizard-panel .rm-name-card button.btn.pri[data-name-confirm]:not(.ghost):not(.ux-chip):not(:disabled):hover{background:var(--acc-hover)!important;border-color:var(--acc-hover)!important}

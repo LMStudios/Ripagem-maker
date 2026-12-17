@@ -179,6 +179,11 @@ details.rm-vsl-pipeline[open]>summary{margin-bottom:12px}
 .rm-vsl-facts dt { font-size: .78rem; color: var(--muted, var(--fg2)); }
 .rm-vsl-facts dd { margin: 3px 0 0; font-weight: 600; }
 .rm-vsl-warnings { margin-block: 12px; }
+.rm-ml-videos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; margin-bottom: 12px; }
+.rm-ml-video { min-width: 0; display: grid; gap: 8px; }
+.rm-ml-video-head { display: grid; gap: 2px; }
+.rm-ml-drop { padding: 18px 14px; }
+.rm-ml-drop.done { border-style: solid; border-color: var(--acc); color: var(--ink); }
 .rm-ml-cuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; }
 .rm-ml-cuts fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .rm-rev textarea[data-review-text] { display: block; width: 100%; min-height: 76px; }

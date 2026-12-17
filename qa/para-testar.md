@@ -4,6 +4,19 @@ O que não deu para testar no desenvolvimento: placa de vídeo real, chaves reai
 Cada PR acrescenta aqui uma seção com a versão. Quem testar marca o item com `[x]`, a data e o nome, ou descreve o que aconteceu.
 Use **Relatar problema** (Mais ferramentas, na tela da VSL) para mandar o que der errado.
 
+## 3.40.1
+- [ ] Inicie uma task de ripagem do Squad e, com a VSL já começada, mude a task para otimização no Squad. Em até 1 minuto, com o app aberto, a VSL mostra "No Squad esta task virou otimização" e segue só com os preços da tabela da task.
+
+## 3.40.0
+- [ ] Task de ML com link do Drive sem acesso público: a tela diz qual vídeo falhou e mostra "Abrir link para baixar". Baixe pelo navegador, arraste o vídeo no quadro dele e clique em **Montar microlead**: sai o vídeo e o XML.
+- [ ] Task de ripagem de uma VSL MOD do próprio funil (o vídeo já fala do produto novo, ex.: Erehoney): depois da transcrição, não aparece o cartão do nome nem a troca de modo de uso; só os preços e kits mudam.
+
+## 3.39.0
+- [ ] VSL real de uma task sem o nome do produto antigo: depois da transcrição, a VSL aparece em "Hoje" com "Confirmar nome" e nada foi buscado ainda. O cartão mostra o nome ouvido, as grafias da transcrição marcadas e até 3 frases. Corrija o nome (ex.: Arigami → Eregummy) e clique em **Confirmar e buscar**: as frases aparecem, incluindo as escritas do jeito errado, e a ripagem automática continua sozinha.
+- [ ] Task do Squad com o nome certo e transcrição batendo: nenhuma pergunta, segue como antes.
+- [ ] Feche o app com o cartão aberto e abra de novo: o mesmo cartão volta na tela da VSL e no fluxo manual.
+- [ ] "Preparar sozinho" ligado, task sem o nome: para no cartão do nome. Depois da confirmação, ainda para antes das vozes com "Gerar vozes e continuar".
+
 ## 3.31.1
 - [ ] VSL que parou com "Falha no serviço de voz (HTTP 400 · voice_sample_too_short)": depois de atualizar, clique em Tentar novamente. A tela pede a voz do speaker, mostra o motivo e a voz recusada. Cole o ID de outra voz de My Voices: só a fala que faltava é gerada e a VSL continua.
 

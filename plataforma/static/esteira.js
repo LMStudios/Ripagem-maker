@@ -63,6 +63,7 @@
    precos: 'Mantém as falas com o preço certo, gera de novo as outras e continua sozinho.',
    audios: 'Aprova os áudios marcados como certos, gera de novo os que saíram errados ou eram de outro speaker e continua sozinho.',
    speakers: 'Grava quem fala em cada trecho, gera as falas com a voz certa e continua sozinho.',
+   identificar: 'Busca as frases com este nome e as grafias marcadas e continua sozinho.',
    pausar: 'Interrompe a preparação ou a automação. Uma transcrição em curso é salva antes da pausa.',
    'escolher-pasta': 'Abre a janela do computador para escolher a pasta.',
    ajustes: 'Abre Ajustes para mudar os limites de minutos de transcrição.',
@@ -111,8 +112,21 @@
  // Ordem do dia: o que espera você, depois o que começa com um clique, depois o que o app está fazendo; entregue por último.
  const ORDER = {erro: 0, pendencia: 0, revisao: 0, nova: 1, transcrevendo: 2, baixando: 2, preparando: 2, processando: 2, concluida: 3};
  const byDay = (a, b) => (ORDER[a.status] ?? 4) - (ORDER[b.status] ?? 4) || (a.prazo_dias ?? 99) - (b.prazo_dias ?? 99);
- function todoOf(item) {
+ // Linha da lista Hoje para o nome do produto antigo: diz o que a transcrição escreveu, nunca um nome que ela não escreveu.
+function nameTodo(r) {
+  if (r.origem === 'demanda') {
+    const who = r.fonte === 'task' ? 'A task diz' : 'Você informou';
+    // Texto puro: a lista Hoje escapa ao montar a linha (esc(todo.texto)).
+    return r.ouvido?.nome ? who + ' ' + r.nome + ', mas a transcrição escreveu ' + r.ouvido.nome + '. Confirme o produto antigo.'
+      : 'A transcrição não escreveu ' + r.nome + '. Confirme o produto antigo.';
+  }
+  if (r.origem === 'detectado' && r.nome) return 'Confirme o produto antigo. O app ouviu ' + r.nome + '.';
+  return 'Confirme o nome do produto antigo para o app buscar as frases.';
+}
+
+function todoOf(item) {
   if (item.status === 'nova') return {texto: 'Clique em Começar. O app baixa a VSL e faz o resto sozinho.', botao: 'Começar', ajuda: HELP.action.abrir};
+  if (item.aguardando_nome) return {texto: nameTodo(item.revisao || {}), botao: 'Confirmar nome', ajuda: 'Antes de buscar as frases, o app confere o nome do produto antigo com você. Assim ele nunca troca trechos errados.'};
   if (item.preparada) return {texto: item.mensagem || 'Preparada. Confira e gere as vozes para continuar.', botao: 'Gerar vozes', ajuda: 'O app já transcreveu e preparou as falas sozinho. As vozes gastam créditos: abra, confira e gere.'};
   if (item.status === 'erro') return {texto: 'Parou com erro: ' + (item.mensagem || 'abra para ver o motivo.'), botao: 'Ver o problema', ajuda: HELP.status.erro};
   if (NEEDS_YOU.has(item.status)) return {texto: item.mensagem || 'O app precisa de uma decisão sua para continuar.', botao: 'Resolver', ajuda: HELP.status[item.status]};
@@ -576,8 +590,8 @@
     <label class="f">Texto corrigido<textarea data-alert-text rows="4" maxlength="8000">${esc(x.texto)}</textarea></label>
     </div></div>`;
   }
-  if (r.tipo === 'identificar') return `<div class="rm-vsl-context">${[['produto','Produto original'],['aliases','Outras grafias (opcional)'],['novo','Produto novo']].map(([key,label]) =>
-   `<label class="f">${label}<input data-field="${key}" maxlength="400" value="${esc(r[key] || (key === 'novo' ? item.produto_novo : '') || '')}"></label>`).join('')}</div>`;
+  // Mesmo cartão da tela manual (nome-produto.js). O produto novo vem da demanda: não é pedido de novo.
+  if (r.tipo === 'identificar') return `<div class="rm-vsl-context rm-vsl-name">${window.RMNomeProduto.html(r, {button: false})}</div>`;
   if (r.tipo === 'kits') return `<div class="rm-vsl-context"><p>${esc(r.aviso)}</p>
    <p>Confira a quantidade original de cada kit. Depois você confere as frases com os novos valores.</p>
    ${r.kits.map((k,i) => `<label class="f">Original → ${esc(k.quantidade)} ${k.quantidade === 1 ? 'pote' : 'potes'} · ${esc(r.moeda + k.unitario)} por pote · total ${esc(r.moeda + k.total)}
@@ -772,11 +786,21 @@
   const a = item.acao || {};
   if (item.revisao) return reviewHTML(item, newSpeakers);
   if (a.tipo === 'dados') return `<div class="rm-vsl-context">${(a.campos || []).map(c => c.tipo === 'modo_uso' ? usageQuestionHTML(c) : `<label class="f" data-ajuda="A task não trouxe este dado e o app não inventa. Digite exatamente como deve aparecer na VSL.">${esc(c.rotulo)}<input data-field="${esc(c.campo)}" value="${esc(item[c.campo] || c.sugestao || '')}" maxlength="400" autocomplete="off"></label>${c.sugestao && !item[c.campo] ? '<p class="small mute">Sugestão tirada da task. Confira e clique em Continuar.</p>' : ''}`).join('')}</div>`;
-  if (a.tipo === 'montar-ml') return `<div class="rm-vsl-context rm-ml-cuts">${[['start', 'Trecho de abertura'], ['end', 'Trecho da VSL base']].map(([side, label]) =>
+  if (a.tipo === 'montar-ml') return mlVideos(item) + `<div class="rm-vsl-context rm-ml-cuts">${[['start', 'Trecho de abertura'], ['end', 'Trecho da VSL base']].map(([side, label]) =>
     `<fieldset><legend>${label}</legend>${[['from', 'Início'], ['to', 'Fim']].map(([key, text]) => `<label class="f">${text}<input data-cut-side="${side}" data-cut-time="${key}" value="${esc(item.ml_cortes?.[side]?.[key] || '')}" placeholder="mm:ss"></label>`).join('')}</fieldset>`).join('')}</div>`;
   if (a.tipo === 'takes') return `<div class="rm-vsl-context"><label class="f" data-ajuda="A pasta com os vídeos do produto novo usados para cobrir os trechos trocados. Em Ajustes, a pasta raiz dos takes faz o app achar sozinho nas próximas VSLs.">Pasta dos takes de ${esc(item.produto_novo || 'produto novo')}<input id="rm-vsl-takes" placeholder="Cole ou arraste o caminho da pasta" autocomplete="off"></label></div>`;
   if (a.tipo === 'video') return `<div class="rm-vsl-context"><div class="rm-vsl-drop" id="rm-vsl-drop" data-ajuda="Arraste aqui o arquivo do vídeo original da VSL ou clique para escolher no computador.">Arraste o vídeo da VSL aqui<input type="file" id="rm-vsl-file" accept="video/*" hidden></div><div class="rm-vsl-upload" id="rm-vsl-upload" hidden><div class="bar"><i></i></div><span></span></div></div>`;
   return '';
+ }
+
+ // Vídeos da ML: aparecem quando o link não baixou (ou já há arquivo escolhido). Link para baixar + arquivo do computador.
+ function mlVideos(item) {
+  const rows = item.ml_videos || [];
+  if (!rows.length || !(item.status === 'pendencia' || rows.some(v => v.arquivo))) return '';
+  return `<div class="rm-vsl-context rm-ml-videos">${rows.map(v => `<div class="rm-ml-video">
+   <div class="rm-ml-video-head"><b>${esc(v.rotulo)}</b>${v.link ? `<a href="${esc(v.link)}" target="_blank" rel="noopener">Abrir link para baixar</a>` : ''}</div>
+   <div class="rm-vsl-drop rm-ml-drop${v.arquivo ? ' done' : ''}" data-ml-role="${esc(v.papel)}">${v.arquivo ? `✓ ${esc(v.arquivo)} <span class="small">· trocar</span>` : 'Arraste o vídeo aqui ou clique para escolher'}<input type="file" accept="video/*" hidden></div>
+   <div class="rm-vsl-upload" hidden><div class="bar"><i></i></div><span></span></div></div>`).join('')}</div>`;
  }
 
  function deliveryLinks(item) {
@@ -839,7 +863,7 @@
     tools.push(['Corrigir identificação no estúdio', 'Abrir o editor completo na busca do produto.', {href: studio(item, 3, true)}]);
    tools.push(['Abrir pasta do projeto', 'Mostra os arquivos deste trabalho no computador.', {run: 'abrir-pasta'}]);
   }
-  if (item.automatico && ['revisao', 'erro'].includes(item.status)) tools.push(['Retomar a automação', 'Continua da etapa em que parou.', {run: 'retomar'}]);
+  if (item.automatico && ['revisao', 'erro'].includes(item.status) && !item.aguardando_nome) tools.push(['Retomar a automação', 'Continua da etapa em que parou.', {run: 'retomar'}]);
   if (item.tipo === 'demanda' && !item.pasta) tools.push(['Usar outro vídeo', 'Envie ou indique o arquivo da VSL original.', {run: 'video'}]);
   if (item.tipo === 'demanda') tools.push(['Dados da demanda', 'Confira ou corrija o que foi lido da task.', {run: 'dados-demanda'}]);
   if (deliveryLinks(item)) tools.push(['Arquivos da entrega', 'XML, legenda e relatório separados.', {run: 'arquivos'}]);
@@ -869,6 +893,7 @@
    stopPlayer();
    const keepContext = body.querySelector('.rm-vsl-context');
    const values = keepContext ? Object.fromEntries([...keepContext.querySelectorAll('input[data-field],#rm-vsl-takes')].map(n => [n.dataset.field || n.id, n.value])) : {};
+   const nameMarks = window.RMNomeProduto?.snapshot(keepContext);
    const usage = keepContext?.querySelector('[data-usage-question]') ? {answer: keepContext.querySelector('[name="rm-usage"]:checked')?.value,
     fields: Object.fromEntries([...keepContext.querySelectorAll('[data-usage]')].map(n => [n.dataset.usage, n.value]))} : null;
    body.innerHTML = `
@@ -895,6 +920,7 @@
     ${stagesBox(item)}`;
    const box = $('#rm-vsl-stages-box'); if (box) box.ontoggle = () => { state.stagesOpen = box.open; };
    for (const [k, v] of Object.entries(values)) { const n = k === 'rm-vsl-takes' ? $('#rm-vsl-takes') : body.querySelector(`[data-field="${k}"]`); if (n) n.value = v; }
+   window.RMNomeProduto?.restore(body, nameMarks);
    const usageBox = body.querySelector('[data-usage-question]');
    if (usageBox) {
     // A tela se redesenha sozinha a cada poucos segundos: a resposta em andamento não pode sumir.
@@ -1027,12 +1053,15 @@
       texto: container.querySelector('[data-alert-text]').value.trim()};
      kind = 'alerta-roteiro';
     }
-    if (kind === 'kits' || kind === 'identificar') {
+    if (kind === 'kits') {
      const fields = [...container.querySelectorAll('.rm-vsl-context [data-field]')];
-     const invalid = fields.find(n => n.dataset.field !== 'aliases' && (!n.value.trim() || !n.validity.valid));
+     const invalid = fields.find(n => !n.value.trim() || !n.validity.valid);
      if (invalid) { invalid.focus(); throw Error('Confira o campo indicado.'); }
-     body = kind === 'kits' ? {originais: fields.map(n => n.value), kits: item.revisao.kits}
-      : Object.fromEntries(fields.map(n => [n.dataset.field, n.value.trim()]));
+     body = {originais: fields.map(n => n.value), kits: item.revisao.kits};
+    }
+    if (kind === 'identificar') {
+     body = {...window.RMNomeProduto.read(container), novo: item.revisao?.novo || item.produto_novo || ''};
+     summary = 'nome ' + body.nome + (body.grafias.length ? ' e ' + body.grafias.length + ' grafia(s)' : '');
     }
     if (kind === 'dados') {
      const values = Object.fromEntries([...document.querySelectorAll('.rm-vsl-context [data-field]')].map(n => [n.dataset.field, n.value.trim()]));
@@ -1137,6 +1166,14 @@
   }
 
   function bindVideo() {
+   for (const zone of view.querySelectorAll('[data-ml-role]')) {
+    const file = zone.querySelector('input');
+    zone.onclick = e => { if (e.target !== file) file.click(); };
+    zone.ondragover = e => { e.preventDefault(); zone.classList.add('over'); };
+    zone.ondragleave = () => zone.classList.remove('over');
+    zone.ondrop = e => { e.preventDefault(); zone.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) send(f, zone); };
+    file.onchange = () => file.files[0] && send(file.files[0], zone);
+   }
    const input = $('#rm-vsl-file'), drop = $('#rm-vsl-drop');
    if (!input || !drop) return;
    drop.onclick = () => input.click();
@@ -1145,11 +1182,13 @@
    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) send(f); };
    input.onchange = () => input.files[0] && send(input.files[0]);
   }
-  function send(file) {
+  function send(file, zone) {
    if (!/video|quicktime|mp4|mov|m4v|webm|mkv/i.test(file.type + file.name)) return error('Envie o vídeo da VSL.');
-   const box = $('#rm-vsl-upload'), bar = box?.querySelector('i'), label = box?.querySelector('span');
+   const box = zone ? zone.parentElement.querySelector('.rm-vsl-upload') : $('#rm-vsl-upload'), bar = box?.querySelector('i'), label = box?.querySelector('span');
    if (box) box.hidden = false;
-   const x = new XMLHttpRequest(); x.open('POST', '/api/esteira/video?id=' + encodeURIComponent(item.id));
+   const x = new XMLHttpRequest();
+   x.open('POST', zone ? '/api/esteira/ml-video?id=' + encodeURIComponent(item.id) + '&papel=' + encodeURIComponent(zone.dataset.mlRole)
+    : '/api/esteira/video?id=' + encodeURIComponent(item.id));
    x.setRequestHeader('X-Filename', encodeURIComponent(file.name));
    x.upload.onprogress = e => { if (e.lengthComputable && bar) { const p = Math.round(e.loaded / e.total * 100); bar.style.width = p + '%'; label.textContent = 'Enviando ' + p + '%'; } };
    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { } if (x.status === 200) { item = d; draw(); schedule(); } else { if (box) box.hidden = true; error(d.erro || 'Não foi possível enviar o vídeo.'); } };
