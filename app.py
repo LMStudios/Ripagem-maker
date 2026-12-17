@@ -1074,17 +1074,29 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
         frases, resumo_f, detectado, confirmar_nome = None, None, None, None
         if prod is not None and not prod.get("otimizacao") and not optimize_prices:
             from plataforma import nome_produto as NP
-            if NP.keeps_product(d, prod):
+            squad_prices = ""
+            if prod.get("esteira"):
+                # A task virou otimização no Squad enquanto a VSL transcrevia: já segue só com os preços.
+                from plataforma import esteira as ESTEIRA
+                current = ESTEIRA.load().get(prod["esteira"]) or {}
+                if current.get("tipo_trabalho") == "otimizacao":
+                    squad_prices = current.get("produto_novo") or prod.get("novo") or "Otimização de preços"
+                    if isinstance(prod.get("automatico"), dict):
+                        prod = {**prod, "automatico": {**prod["automatico"], "pasta": "", "forma": {"ativo": False},
+                                                       "demanda": current.get("oferta") or prod["automatico"].get("demanda", "")}}
+            if squad_prices or NP.keeps_product(d, prod):
                 # A VSL já fala do produto novo (ex.: VSL MOD do próprio funil): nada a trocar, só os preços.
                 from plataforma import otimizacao as OT
-                set_state(jid, step="A VSL já fala do produto novo: só os preços serão ajustados…", pct=93)
-                prod = {**prod, "otimizacao": True, "otimizacao_detectada": True, "product": prod["novo"], "aliases": ""}
+                set_state(jid, step=("No Squad esta task é otimização" if squad_prices else "A VSL já fala do produto novo")
+                          + ": só os preços serão ajustados…", pct=93)
+                prod = {**prod, "otimizacao": True, "otimizacao_detectada": not squad_prices,
+                        "product": squad_prices or prod["novo"], "novo": squad_prices or prod["novo"], "aliases": ""}
                 OT.prepare(out, prod["product"])
                 PROJ.write_meta(out, tipo="otimizacao", nome=f"{prod['product']} · Otimização")
                 if prod.get("esteira"):
                     from plataforma import esteira as ESTEIRA
                     try:
-                        ESTEIRA.update(prod["esteira"], tipo_trabalho="otimizacao", otimizacao_detectada=True)
+                        ESTEIRA.update(prod["esteira"], tipo_trabalho="otimizacao", **({} if squad_prices else {"otimizacao_detectada": True}))
                     except ValueError:
                         pass
         if prod is not None and not prod.get("otimizacao"):
