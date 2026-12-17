@@ -1072,6 +1072,21 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
 
         produto_confirmado = bool((prod or {}).get('product'))
         frases, resumo_f, detectado, confirmar_nome = None, None, None, None
+        if prod is not None and not prod.get("otimizacao") and not optimize_prices:
+            from plataforma import nome_produto as NP
+            if NP.keeps_product(d, prod):
+                # A VSL já fala do produto novo (ex.: VSL MOD do próprio funil): nada a trocar, só os preços.
+                from plataforma import otimizacao as OT
+                set_state(jid, step="A VSL já fala do produto novo: só os preços serão ajustados…", pct=93)
+                prod = {**prod, "otimizacao": True, "otimizacao_detectada": True, "product": prod["novo"], "aliases": ""}
+                OT.prepare(out, prod["product"])
+                PROJ.write_meta(out, tipo="otimizacao", nome=f"{prod['product']} · Otimização")
+                if prod.get("esteira"):
+                    from plataforma import esteira as ESTEIRA
+                    try:
+                        ESTEIRA.update(prod["esteira"], tipo_trabalho="otimizacao", otimizacao_detectada=True)
+                    except ValueError:
+                        pass
         if prod is not None and not prod.get("otimizacao"):
             # O nome do produto antigo é conferido com a transcrição ANTES de buscar as frases (todos os fluxos).
             from plataforma import nome_produto as NP
@@ -1091,7 +1106,10 @@ def run_job(jid, src, orig_name, lang, speakers, pad_ms, min_ms, max_ms=0, prod=
                 prod = {**prod, "aliases": ", ".join(merge_spellings(prod.get("aliases", ""), learned))}
         if prod and prod.get("otimizacao"):
             frases=[]
-            resumo_f="Informe os novos preços em Falas." if optimize_prices else "Otimização de preços e kits: informe os valores novos na etapa Falas. Menções ao produto não foram buscadas."
+            resumo_f="Informe os novos preços em Falas." if optimize_prices else (
+                f"A VSL já fala de {prod['product']}: só os preços e kits mudam. Informe os valores novos na etapa Falas."
+                if prod.get("otimizacao_detectada") else
+                "Otimização de preços e kits: informe os valores novos na etapa Falas. Menções ao produto não foram buscadas.")
             if prod.get("tarefa"):
                 from plataforma import otimizacao as OT
                 set_state(jid, step="Adaptando os preços dos kits da task…", pct=94)

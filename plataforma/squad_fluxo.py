@@ -47,8 +47,11 @@ def ml_plan(row, people, options=None):
     options = options or {}
     cut = row.get('ml_cut') or {}
     start, end = cut.get('start') or {}, cut.get('end') or {}
-    if not _time(start.get('link')) or not _time(end.get('link')):
-        raise ValueError('A task de ML precisa dos links da VSL do início e da VSL do fim.')
+    # Vídeos escolhidos no computador valem no lugar dos links (ex.: Drive sem acesso público).
+    files = {k: str(v) for k, v in (options.get('arquivos') or {}).items() if v}
+    if not (_time(start.get('link')) or files.get('inicio')) or not (_time(end.get('link')) or files.get('fim')):
+        raise ValueError('A task de ML precisa dos vídeos da VSL do início e da VSL do fim: '
+                         'o link na task ou o arquivo escolhido aqui.')
     info = identity(row, people)
     pitch = info['pitch']
     validate = options.get('validar')
@@ -56,16 +59,21 @@ def ml_plan(row, people, options=None):
     delivery = options.get('entrega') or 'video'
     if validate and delivery == 'xml':
         validate = False
-    return {
-        'base_url': _time(end['link']), 'corte_original': _time(end.get('from')) or '00:00',
+    plan = {
+        'base_url': _time(end.get('link')), 'corte_original': _time(end.get('from')) or '00:00',
         'fim_original': _time(end.get('to')), 'pitch': pitch, 'ajustar_pitch': False,
         'titulo': info['nome_task'] or 'Task de ML do squad', 'entrega': delivery,
-        'variacoes': [{'url': _time(start['link']), 'inicio': _time(start.get('from')), 'fim': _time(start.get('to')),
+        'variacoes': [{'url': _time(start.get('link')), 'inicio': _time(start.get('from')), 'fim': _time(start.get('to')),
                        'ate_o_fim': not _time(start.get('to')), 'ml': str(row.get('ml_number') or '')}],
         'validacao': {'ativo': validate, 'termos': info['produto_antigo'], 'motor': options.get('motor') or 'mlx',
                       'idioma': options.get('idioma') or 'auto'},
         'squad': {k: info[k] for k in ('id', 'tarefa', 'copy', 'editor')},
     }
+    if files.get('fim'):
+        plan['base_arquivo'] = files['fim']
+    if files.get('inicio'):
+        plan['variacoes'][0]['arquivo'] = files['inicio']
+    return plan
 
 
 def project_options(row, people, editor_profile=None):

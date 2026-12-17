@@ -2,6 +2,7 @@
 import html
 import json
 import math
+import os
 import re
 import uuid
 from pathlib import Path
@@ -146,10 +147,47 @@ def squad_name(plan, pitch):
     if not result: raise ValueError('A task do squad não tem o funil para montar o nome final.')
     return result['nome']
 
+VIDEO_FILES = {'.mp4', '.mov', '.m4v', '.mkv', '.webm'}
+
+
+def source(url, file, label):
+    """Vídeo escolhido no computador vale no lugar do link (o link do Drive pode exigir acesso)."""
+    if file:
+        path = Path(str(file))
+        if not path.is_absolute() or path.suffix.lower() not in VIDEO_FILES or not path.is_file():
+            raise ValueError(f'{label}: o vídeo escolhido no computador não foi encontrado. Escolha o arquivo de novo.')
+        return
+    check_url(url)
+
+
+def local_video(job, file, label):
+    """Copia o vídeo escolhido no computador para a biblioteca, como um download (mesma conferência)."""
+    file = Path(file)
+    vid = uuid.uuid4().hex[:10]
+    directory = M.vdir(vid)
+    directory.mkdir(parents=True)
+    dest = directory/('original' + file.suffix.lower())
+    try:
+        phase(job,'download',label)
+        job.step = 'Copiando '+label
+        try:
+            os.link(file, dest)  # mesmo disco: não ocupa espaço
+        except OSError:
+            M.shutil.copy2(file, dest)
+        phase(job,'analise','Análise do arquivo')
+        job.step='Conferindo '+label
+        M.write_meta(vid,id=vid,nome=file.stem[:80],arquivo=dest.name,criado=M.now(),status='importado',
+                     probe=M.probe(dest),confirmado={},origem_arquivo=str(file))
+        return vid
+    except Exception:
+        M.shutil.rmtree(directory,ignore_errors=True)
+        raise
+
+
 def validate(plan):
     if plan.get('entrega','video') not in ('video','xml','ambos'):raise ValueError('Tipo de entrega inválido.')
     if plan.get('entrega')=='xml' and plan.get('validacao',{}).get('ativo'):raise ValueError('A conferência do vídeo final exige entrega em vídeo ou ambos.')
-    check_url(plan.get('base_url',''))
+    source(plan.get('base_url',''), plan.get('base_arquivo'), 'VSL base')
     cut = seconds(plan.get('corte_original',''))
     # Na task do squad o encaixe pode ser no começo da VSL do fim ("a partir de" vazio).
     if cut <= 0 and not plan.get('squad'): raise ValueError('O corte original precisa ser maior que zero.')
@@ -162,7 +200,7 @@ def validate(plan):
         raise ValueError('Para ajustar o pitch, informe o pitch original após a lead removida.')
     names = []
     for i,item in enumerate(items):
-        check_url(item.get('url',''))
+        source(item.get('url',''), item.get('arquivo'), f'ML da variação {i+1}')
         start, end = ml_range(item)
         meta = dict(plan.get('nomenclatura',{}))
         if plan.get('squad'):
@@ -186,6 +224,20 @@ def check_url(url):
         raise ValueError('Playlists DASH (.mpd) ainda não são suportadas. Use MP4 ou HLS (.m3u8).')
     if p.scheme not in ('http','https') or not p.hostname or p.username or p.password:
         raise ValueError('Use um link HTTP/HTTPS válido, sem usuário ou senha na URL.')
+
+def html_error(page, url):
+    """Página HTML no lugar do vídeo: diz o motivo provável em vez de só "não deu"."""
+    text = page.lower()
+    drive = 'drive.google.com' in url or 'drive.usercontent.google.com' in url
+    if drive and ('accounts.google.com' in text or 'servicelogin' in text or 'request access' in text or 'solicitar acesso' in text):
+        return ('O Drive pediu login: o arquivo não está compartilhado como "Qualquer pessoa com o link". '
+                'Abra o link, baixe o vídeo e escolha o arquivo aqui.')
+    if drive and ('quota' in text or 'cota' in text or 'too many users' in text):
+        return ('O Drive bloqueou o download deste arquivo por excesso de acessos. '
+                'Abra o link, baixe o vídeo e escolha o arquivo aqui.')
+    return ('O link abriu uma página, não o vídeo. Abra o link, baixe o vídeo e escolha o arquivo aqui, '
+            'ou use o link direto do vídeo (CDN).')
+
 
 def fetch_to(job, url, dest, label="Vídeo de origem"):
     """Baixa um link (Drive compartilhado, HTTP direto ou HLS VOD) para dest. Não registra na biblioteca."""
@@ -213,7 +265,7 @@ def fetch_to(job, url, dest, label="Vídeo de origem"):
             if action and 'drive.google.com' in url and urlparse(html.unescape(action[1])).hostname in ('drive.google.com','drive.usercontent.google.com'):
                 response = session.get(html.unescape(action[1]),params=fields,stream=True,timeout=(20,60))
             else:
-                raise ValueError('O link retornou uma página HTML. Compartilhe o arquivo do Drive ou use a URL direta do vídeo/CDN.')
+                raise ValueError(html_error(page, url))
         with response:
             response.raise_for_status()
             if 'text/html' in response.headers.get('Content-Type',''):
@@ -289,13 +341,18 @@ def download_hls(job,url,dest,label):
 def execute(job, plan):
     names = validate(plan)
     cache = {}
-    reused = downloaded(plan.get('base_video'), plan['base_url'])
+    reused = downloaded(plan.get('base_video'), plan.get('base_url', ''))
     if reused: cache[plan['base_url']] = reused
     # Cache pela URL original, inclusive quando o Drive muda o endereço de download.
-    def get(url,label):
-        if url not in cache: cache[url] = download(job,url,label)
-        return cache[url]
-    base = get(plan['base_url'],'VSL base')
+    def get(url,label,file=None):
+        key = 'arquivo:'+str(file) if file else url
+        if key not in cache:
+            try:
+                cache[key] = local_video(job,file,label) if file else download(job,url,label)
+            except ValueError as error:
+                raise ValueError(f'{label}: {error}') from None
+        return cache[key]
+    base = get(plan.get('base_url', ''),'VSL base',plan.get('base_arquivo'))
     cut = seconds(plan['corte_original'])
     base_duration = M.read_meta(base)['probe']['duracao']
     if cut >= base_duration-.5: raise ValueError('Corte original está fora da duração da VSL.')
@@ -305,7 +362,7 @@ def execute(job, plan):
     for i,item in enumerate(plan['variacoes']):
         if job.cancel: raise M.Cancelled()
         job.context=f'Variação {i+1} de {len(names)}'
-        lead = get(item['url'],f'ML da variação {i+1} de {len(names)}')
+        lead = get(item.get('url', ''),f'ML da variação {i+1} de {len(names)}',item.get('arquivo'))
         start, end = ml_range(item, M.read_meta(lead)['probe']['duracao'])
         if end > M.read_meta(lead)['probe']['duracao']+.03:
             raise ValueError(f'Variação {i+1}: o fim da ML ultrapassa a duração do vídeo.')

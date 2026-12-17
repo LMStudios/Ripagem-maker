@@ -366,6 +366,12 @@ function showNameCard(pending){
       const r=await fetch('/fatiador/produto/confirmar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder,...chosen})});
       const d=await r.json();if(!r.ok)throw Error(d.erro||'Não foi possível confirmar o nome.');
       window.RMPendingName=null;
+      if(d.otimizacao){
+        // É o próprio produto novo: o trabalho virou otimização de preços. Reabre o projeto nesse modo.
+        const again=await fetch('/fatiador/reabrir',{method:'POST',body:JSON.stringify({folder})});
+        const project=await again.json();if(!again.ok)throw Error(project.erro||'Não foi possível reabrir o trabalho.');
+        show(project);return;
+      }
       $("prod2").value=d.produto;$("alias2").value=d.produto_aliases||'';if(d.produto_novo)$("novo2").value=d.produto_novo;
       // Piloto automático: o servidor já refez o plano e continuou sozinho. Sem ele, o plano é montado aqui.
       await renderFrases(d.frases,d.resumo,$("novo2").value,null,d.metricas,!d.automatico_retomado);

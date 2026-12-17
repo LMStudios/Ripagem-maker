@@ -468,7 +468,7 @@ class SquadMaterialTests(Base):
                 t = task(8)
                 with self.assertRaises(ValueError) as error:
                     SQ._download(M.Job('squad_material', 'teste', None), t['id'], self.url.replace('vsl.mp4', 'pagina.html'), 'a.mp4', 'x')
-                self.assertIn('página HTML', str(error.exception))
+                self.assertIn('abriu uma página', str(error.exception))
                 self.assertEqual([p.name for p in (storage / SQ.FOLDER / t['id']).iterdir()], [])
 
 

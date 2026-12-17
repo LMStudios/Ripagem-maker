@@ -786,11 +786,21 @@ function todoOf(item) {
   const a = item.acao || {};
   if (item.revisao) return reviewHTML(item, newSpeakers);
   if (a.tipo === 'dados') return `<div class="rm-vsl-context">${(a.campos || []).map(c => c.tipo === 'modo_uso' ? usageQuestionHTML(c) : `<label class="f" data-ajuda="A task não trouxe este dado e o app não inventa. Digite exatamente como deve aparecer na VSL.">${esc(c.rotulo)}<input data-field="${esc(c.campo)}" value="${esc(item[c.campo] || c.sugestao || '')}" maxlength="400" autocomplete="off"></label>${c.sugestao && !item[c.campo] ? '<p class="small mute">Sugestão tirada da task. Confira e clique em Continuar.</p>' : ''}`).join('')}</div>`;
-  if (a.tipo === 'montar-ml') return `<div class="rm-vsl-context rm-ml-cuts">${[['start', 'Trecho de abertura'], ['end', 'Trecho da VSL base']].map(([side, label]) =>
+  if (a.tipo === 'montar-ml') return mlVideos(item) + `<div class="rm-vsl-context rm-ml-cuts">${[['start', 'Trecho de abertura'], ['end', 'Trecho da VSL base']].map(([side, label]) =>
     `<fieldset><legend>${label}</legend>${[['from', 'Início'], ['to', 'Fim']].map(([key, text]) => `<label class="f">${text}<input data-cut-side="${side}" data-cut-time="${key}" value="${esc(item.ml_cortes?.[side]?.[key] || '')}" placeholder="mm:ss"></label>`).join('')}</fieldset>`).join('')}</div>`;
   if (a.tipo === 'takes') return `<div class="rm-vsl-context"><label class="f" data-ajuda="A pasta com os vídeos do produto novo usados para cobrir os trechos trocados. Em Ajustes, a pasta raiz dos takes faz o app achar sozinho nas próximas VSLs.">Pasta dos takes de ${esc(item.produto_novo || 'produto novo')}<input id="rm-vsl-takes" placeholder="Cole ou arraste o caminho da pasta" autocomplete="off"></label></div>`;
   if (a.tipo === 'video') return `<div class="rm-vsl-context"><div class="rm-vsl-drop" id="rm-vsl-drop" data-ajuda="Arraste aqui o arquivo do vídeo original da VSL ou clique para escolher no computador.">Arraste o vídeo da VSL aqui<input type="file" id="rm-vsl-file" accept="video/*" hidden></div><div class="rm-vsl-upload" id="rm-vsl-upload" hidden><div class="bar"><i></i></div><span></span></div></div>`;
   return '';
+ }
+
+ // Vídeos da ML: aparecem quando o link não baixou (ou já há arquivo escolhido). Link para baixar + arquivo do computador.
+ function mlVideos(item) {
+  const rows = item.ml_videos || [];
+  if (!rows.length || !(item.status === 'pendencia' || rows.some(v => v.arquivo))) return '';
+  return `<div class="rm-vsl-context rm-ml-videos">${rows.map(v => `<div class="rm-ml-video">
+   <div class="rm-ml-video-head"><b>${esc(v.rotulo)}</b>${v.link ? `<a href="${esc(v.link)}" target="_blank" rel="noopener">Abrir link para baixar</a>` : ''}</div>
+   <div class="rm-vsl-drop rm-ml-drop${v.arquivo ? ' done' : ''}" data-ml-role="${esc(v.papel)}">${v.arquivo ? `✓ ${esc(v.arquivo)} <span class="small">· trocar</span>` : 'Arraste o vídeo aqui ou clique para escolher'}<input type="file" accept="video/*" hidden></div>
+   <div class="rm-vsl-upload" hidden><div class="bar"><i></i></div><span></span></div></div>`).join('')}</div>`;
  }
 
  function deliveryLinks(item) {
@@ -1156,6 +1166,14 @@ function todoOf(item) {
   }
 
   function bindVideo() {
+   for (const zone of view.querySelectorAll('[data-ml-role]')) {
+    const file = zone.querySelector('input');
+    zone.onclick = e => { if (e.target !== file) file.click(); };
+    zone.ondragover = e => { e.preventDefault(); zone.classList.add('over'); };
+    zone.ondragleave = () => zone.classList.remove('over');
+    zone.ondrop = e => { e.preventDefault(); zone.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) send(f, zone); };
+    file.onchange = () => file.files[0] && send(file.files[0], zone);
+   }
    const input = $('#rm-vsl-file'), drop = $('#rm-vsl-drop');
    if (!input || !drop) return;
    drop.onclick = () => input.click();
@@ -1164,11 +1182,13 @@ function todoOf(item) {
    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) send(f); };
    input.onchange = () => input.files[0] && send(input.files[0]);
   }
-  function send(file) {
+  function send(file, zone) {
    if (!/video|quicktime|mp4|mov|m4v|webm|mkv/i.test(file.type + file.name)) return error('Envie o vídeo da VSL.');
-   const box = $('#rm-vsl-upload'), bar = box?.querySelector('i'), label = box?.querySelector('span');
+   const box = zone ? zone.parentElement.querySelector('.rm-vsl-upload') : $('#rm-vsl-upload'), bar = box?.querySelector('i'), label = box?.querySelector('span');
    if (box) box.hidden = false;
-   const x = new XMLHttpRequest(); x.open('POST', '/api/esteira/video?id=' + encodeURIComponent(item.id));
+   const x = new XMLHttpRequest();
+   x.open('POST', zone ? '/api/esteira/ml-video?id=' + encodeURIComponent(item.id) + '&papel=' + encodeURIComponent(zone.dataset.mlRole)
+    : '/api/esteira/video?id=' + encodeURIComponent(item.id));
    x.setRequestHeader('X-Filename', encodeURIComponent(file.name));
    x.upload.onprogress = e => { if (e.lengthComputable && bar) { const p = Math.round(e.loaded / e.total * 100); bar.style.width = p + '%'; label.textContent = 'Enviando ' + p + '%'; } };
    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { } if (x.status === 200) { item = d; draw(); schedule(); } else { if (box) box.hidden = true; error(d.erro || 'Não foi possível enviar o vídeo.'); } };

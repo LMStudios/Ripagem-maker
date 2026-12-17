@@ -1,5 +1,10 @@
 # Notas de versão
 
+## 3.40.0
+- Microlead com link que não baixa: quando o Drive pede login ou bloqueia o download, a tela da ML diz qual vídeo falhou e o motivo, mostra o link de cada vídeo ("Abrir link para baixar") e deixa arrastar ou escolher o vídeo do computador. Com o arquivo escolhido, "Montar microlead" usa ele no lugar do link e entrega o vídeo e o XML como antes. Dá para trocar o arquivo; só o vídeo que falhou precisa ser escolhido.
+- Otimização só de preços sem precisar avisar: quando a VSL já fala do produto novo (ex.: VSL MOD do próprio funil, como Erehoney → Erehoney), o app entende que não há produto para trocar. Não pergunta o nome, não troca menções nem modo de uso, e segue só com os preços e kits da task.
+- No cartão "Confirme o produto antigo", confirmar o nome do próprio produto novo também vira otimização de preços (antes dava erro de "mesmo nome").
+
 ## 3.39.0
 - O app confirma o nome do produto antigo com você antes de buscar as frases. Quando a task não diz o nome, ele mostra o nome que ouviu na VSL e espera o seu "Confirmar e buscar": nada é buscado nem trocado com um nome que ninguém confirmou. Antes, um nome mal escrito pela transcrição (ex.: "Eregummy" escrito "Arigami") era aceito sozinho e a busca pegava os trechos errados.
 - Grafias da transcrição: o cartão "Confirme o produto antigo" mostra as outras formas como a transcrição escreveu o nome (ex.: Arigami, Origami, Erigami), já marcadas, e até 3 frases com o nome destacado e o tempo na VSL. Se o nome certo for outro, corrija no campo: o nome que o app ouviu aparece marcado junto das outras grafias, e todos esses trechos são encontrados. Marcar outro nome sugerido traz junto todas as grafias dele. Em "Outra grafia" dá para incluir formas em duas palavras (ex.: Eri gummy).
