@@ -2120,8 +2120,13 @@ def _original_kits(source, modified):
     """Use only explicit offer blocks as suggestions. Single-bottle price comparisons can be misleading."""
     from . import ofertas, valores
     try:
-        blocks = ofertas.blocks(json.loads(source.read_text()), valores.RX_PRICE, valores.price_key)
-        amounts = sorted({b['quantidade'] for b in blocks})
+        from . import kits_otimizacao as kits
+        raw = json.loads(source.read_text())
+        # A mesma leitura que gerou a pergunta; um frasco avulso costuma ser só comparação de preço.
+        spoken = kits._old_prices(kits.scan(ofertas.sentences(raw.get('words') or [])))
+        amounts = sorted(q for q in spoken if q != 1)
+        if len(amounts) != 3:
+            amounts = sorted({b['quantidade'] for b in ofertas.blocks(raw, valores.RX_PRICE, valores.price_key)})
         return amounts if len(amounts) == 3 else []
     except (OSError, KeyError, TypeError, ValueError):
         return []
@@ -2153,6 +2158,14 @@ def _confirm_kits(out, body):
     old = body.get('originais')
     if not isinstance(old, list) or len(old) != 3 or not all(re.fullmatch(r'[1-9][0-9]?', str(q)) for q in old):
         raise ValueError('Informe as três quantidades originais, de 1 a 99.')
+    if [str(q) for q in old] == [str(k['unitario']) for k in review['kits']]:
+        raise ValueError('Esses números são os preços. Digite quantos potes tem cada kit na VSL original (ex.: 2, 3 e 6).')
+    if [int(q) for q in old] == [int(k['quantidade']) for k in review['kits']]:
+        # Mesmos kits: só os preços diferentes mudam; se já são iguais, nenhuma fala da oferta é refeita.
+        combined = not otimizacao.active(out)
+        result = ofertas.preview_task(out, state['config'], insert_kits=combined, keep_extra=True, allow_same=True)
+        ofertas.apply(out, result, combined=combined)
+        return
     def column(name):
         return '/'.join(('' if name == 'quantidade' else review['moeda']) + str(k[name]) for k in review['kits'])
     demand = ('/'.join(map(str, old)) + ' para ' + column('quantidade') +

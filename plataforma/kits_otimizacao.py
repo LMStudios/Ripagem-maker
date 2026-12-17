@@ -450,8 +450,10 @@ def _bridge_spot(row, item):
     return (len(text), len(text))
 
 
-def adapt(raw, task, sentences_fn, *, insert_kits=True):
-    """Mapa de kits + textos adaptados. Retorna blocos no formato de ofertas.apply."""
+def adapt(raw, task, sentences_fn, *, insert_kits=True, keep_extra=False):
+    """Mapa de kits + textos adaptados. Retorna blocos no formato de ofertas.apply.
+
+    keep_extra: o editor confirmou que os kits são os mesmos; um preço avulso ("one bottle is $147") fica como está."""
     rows = scan(sentences_fn(raw.get('words') or []))
     old = _old_prices(rows)
     if not old:
@@ -459,10 +461,17 @@ def adapt(raw, task, sentences_fn, *, insert_kits=True):
                          'Nenhum texto foi alterado. Confira se a parte da oferta foi transcrita.')
     tiers = {k['quantidade']: k for k in task['kits']}
     extra = sorted(set(old) - set(tiers))
-    if extra:
+    if extra and not keep_extra:
         raise ValueError(f'A VSL oferece {" e ".join(f"o kit de {q}" for q in extra)}, que não está na task '
                          f'({"/".join(str(q) for q in tiers)}). Use o formato completo para trocar quantidades: '
                          '2/3/6 para 1/3/6 (59/39/29 - 59/117/174).')
+    for q, info in old.items():
+        # "2-bottle kit, $79" sem "per bottle": lido como total, o pote do kit menor sairia mais barato que o do maior.
+        # Quando o número é o próprio preço por pote da task, é o preço por pote.
+        tier, price = tiers.get(q), info['total']
+        if (q > 1 and tier and price is not None and price == Decimal(tier['unitario'])
+                and any(k > q and o['unitario'] and o['unitario'] > price / q for k, o in old.items())):
+            info.update(unitario=price, total=price * q)
     review = _resolve(rows, old)
     for kit, info in sorted(old.items()):
         if info['incerto']:
@@ -560,6 +569,8 @@ def adapt(raw, task, sentences_fn, *, insert_kits=True):
     # Mapa antigo → novo para a conferência final acusar preço antigo que sobrou no áudio.
     price_map = {}
     for kit, info in old.items():
+        if kit not in tiers:
+            continue
         for key in ('unitario', 'total'):
             if info[key] is not None and _cents(info[key]) and Decimal(tiers[kit][key]) != info[key]:
                 price_map.setdefault(_norm(info[key]), _norm(tiers[kit][key]))

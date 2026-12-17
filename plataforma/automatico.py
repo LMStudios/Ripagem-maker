@@ -474,7 +474,7 @@ def run(job, out):
                 plan = T.build(out, plan['produto'], plan.get('incluir_precos', False), config['forma'])
             if (prices or config.get('fluxo_squad') and config.get('demanda')) and not (out / 'trocas' / 'ofertas.json').exists():
                 if config.get('fluxo_squad') and KITS.is_task(config['demanda']):
-                    result = O.preview_task(out, config, insert_kits=not prices)
+                    result = O.preview_task(out, config, insert_kits=not prices, allow_same=not prices)
                     O.apply(out, result, combined=not prices)
                 else:
                     O.apply(out, O.preview(out, config, VAL.RX_PRICE, VAL.price_key, combined=not prices),

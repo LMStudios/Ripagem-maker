@@ -1,5 +1,9 @@
 # Notas de versão
 
+## 3.39.2
+- Confirmar kits: quando os kits da VSL são os mesmos da oferta nova, o app troca só os preços diferentes. Se já são iguais, nenhuma fala da oferta é refeita. Antes ele reescrevia as falas e repetia o kit de 2 potes.
+- A tela pede "quantos potes", já sugere as quantidades lidas na VSL e avisa quando o preço foi digitado no lugar da quantidade.
+
 ## 3.39.1
 - Junta a confirmação do nome do produto (3.39.0) com as correções da 3.38.2 à 3.38.6: falas inteiras, rótulo Rosa nos trechos a revisar, whoosh nos light leaks e pendências resolvidas na tela da VSL.
 

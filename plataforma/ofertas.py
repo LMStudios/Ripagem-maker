@@ -202,14 +202,14 @@ def fingerprint(out):
     plan=T.load(out);raw=Path(out)/'transcricao_bruta.json'
     return T.digest([hashlib.sha256(raw.read_bytes()).hexdigest(),[[r['id'],r['novo'],r['speaker'],r.get('aprovado'),r.get('audio')] for r in plan['itens']]])
 
-def preview_task(out,body,*,insert_kits=True):
+def preview_task(out,body,*,insert_kits=True,keep_extra=False,allow_same=False):
     """Task do squad (1/3/6 → [79-59-35]): kits originais lidos da fala, só os preços dos kits trocados."""
     from . import kits_otimizacao as K
     task=K.parse_task(body.get('demanda',''));base=fingerprint(out)
     raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
     start=OT.price_start(out)
-    result=K.adapt({**raw, "words": OT.price_words(raw,start)} if start is not None else raw,task,sentences,insert_kits=insert_kits)
-    if not result['blocos']:
+    result=K.adapt({**raw, "words": OT.price_words(raw,start)} if start is not None else raw,task,sentences,insert_kits=insert_kits,keep_extra=keep_extra)
+    if not result['blocos'] and not allow_same:
         extra=(' Confira: '+'; '.join(r['motivo'] for r in result['revisar'][:3])) if result['revisar'] else ''
         raise ValueError('Os preços dos kits na VSL já correspondem à task. Nenhuma fala precisa mudar.'+extra)
     cfg={**task,'moeda':result['moeda'],'dias_por_frasco':None,'dias_origem':'ausente','mapa_precos':result['mapa_precos']}

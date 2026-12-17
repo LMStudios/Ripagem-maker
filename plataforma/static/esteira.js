@@ -606,9 +606,9 @@ function todoOf(item) {
   // Mesmo cartão da tela manual (nome-produto.js). O produto novo vem da demanda: não é pedido de novo.
   if (r.tipo === 'identificar') return `<div class="rm-vsl-context rm-vsl-name">${window.RMNomeProduto.html(r, {button: false})}</div>`;
   if (r.tipo === 'kits') return `<div class="rm-vsl-context"><p>${esc(r.aviso)}</p>
-   <p>Confira a quantidade original de cada kit. Depois você confere as frases com os novos valores.</p>
-   ${r.kits.map((k,i) => `<label class="f">Original → ${esc(k.quantidade)} ${k.quantidade === 1 ? 'pote' : 'potes'} · ${esc(r.moeda + k.unitario)} por pote · total ${esc(r.moeda + k.total)}
-    <input data-field="kit-${esc(k.quantidade)}" type="number" min="1" max="99" value="${esc(r.originais?.[i] || '')}" placeholder="Quantidade na VSL original"></label>`).join('')}</div>`;
+   <p>Digite <b>quantos potes</b> tem cada kit na VSL original, não o preço. Se os kits são os mesmos, repita as quantidades (ex.: 2, 3 e 6).</p>
+   ${r.kits.map((k,i) => `<label class="f">Potes na VSL original → vira o kit de ${esc(k.quantidade)} ${k.quantidade === 1 ? 'pote' : 'potes'} · ${esc(r.moeda + k.unitario)} por pote · total ${esc(r.moeda + k.total)}
+    <input data-field="kit-${esc(k.quantidade)}" type="number" min="1" max="99" value="${esc(r.originais?.[i] || '')}" placeholder="Quantos potes? Ex.: ${esc(k.quantidade)}"></label>`).join('')}</div>`;
   const samples = (r.speakers || []).filter(x => x.amostra).map(x => `<span class="rm-rev-sample">Speaker ${esc(x.speaker)} ${player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker, 0, true)}</span>`).join('');
   if (['modo-uso', 'oferta'].includes(r.tipo)) return usageIntro(r) + steps(r.tipo, '',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}">
