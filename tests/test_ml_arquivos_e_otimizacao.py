@@ -194,5 +194,135 @@ class PricesOnlyRunJobTests(NPT.Isolated):
         self.assertEqual(state['produto'], 'NewBrand')
 
 
+def squad_task(kind='otimizacao', **extra):
+    return {'id': '7f1c2a9e-0b1d-4c55-9a77-3d2b8e1f0a01', 'name': 'FUNIL VSL 03 - GLUCOBASE', 'task_type': kind, 'status': 'em_edicao',
+            'funnel': 'Glucobase', 'old_product_name': None, 'deadline': '2026-12-20',
+            'price_table': {'name': '2/3/6', 'quantities': [2, 3, 6], 'unit_prices': [79, 69, 49]}, **extra}
+
+
+class FollowSquadTests(unittest.TestCase):
+    """A task mudou no Squad depois de a VSL começar: a demanda local acompanha."""
+    tearDown = esteira_base.FlowTests.tearDown
+    fake_start = esteira_base.FlowTests.fake_start
+
+    def setUp(self):
+        esteira_base.FlowTests.setUp(self)
+        self.did = 'squad-7f1c2a9e-0b1d-4c55-9a77-3d2b8e1f0a01'
+        demands = E.load()
+        demands[self.did] = {'id': self.did, 'titulo': 'FUNIL VSL 03 - GLUCOBASE', 'origem': 'squad', 'tipo_trabalho': 'ripagem',
+                             'produto_novo': 'Glucobase', 'produto_antigo': '', 'oferta': '', 'prazo': '2026-12-20',
+                             'editados': {'oferta': True}, 'iniciada': '2026-12-17T10:00:00'}
+        E.save(demands)
+        save = mock.patch('plataforma.squad.save_setup')
+        save.start()
+        self.addCleanup(save.stop)
+
+    def test_task_that_became_optimization_follows_with_the_prices(self):
+        E.follow_squad(self.did, squad_task())
+        demand = E.load()[self.did]
+        self.assertEqual(demand['tipo_trabalho'], 'otimizacao')
+        self.assertTrue(demand['oferta'], 'a tabela de preços da task vem junto')
+        self.assertTrue(E.prices_only(demand))
+        self.assertEqual(demand['squad_dados']['tipo_trabalho'], 'otimizacao')
+
+    def test_only_what_changed_in_squad_overrides_local_fixes(self):
+        E.follow_squad(self.did, squad_task('ripagem'))
+        E.set_fields(self.did, {'produto_novo': 'GlucoBase Max'})
+        E.follow_squad(self.did, squad_task('ripagem'))
+        self.assertEqual(E.load()[self.did]['produto_novo'], 'GlucoBase Max', 'o Squad não mudou: fica a correção do editor')
+        E.follow_squad(self.did, squad_task('ripagem', funnel='Glucoberry'))
+        self.assertEqual(E.load()[self.did]['produto_novo'], 'Glucoberry')
+
+    def test_detected_optimization_is_not_undone_by_an_unchanged_squad(self):
+        E.update(self.did, tipo_trabalho='otimizacao', otimizacao_detectada=True)
+        E.follow_squad(self.did, squad_task('ripagem'))
+        self.assertEqual(E.load()[self.did]['tipo_trabalho'], 'otimizacao')
+
+    def test_reviews_tracking_follows_the_task(self):
+        with mock.patch.object(E, 'convert_later') as convert:
+            E._track_reviews([squad_task()])
+        self.assertEqual(E.load()[self.did]['tipo_trabalho'], 'otimizacao')
+        convert.assert_called_once_with(self.did)
+
+    def test_board_rereads_squad_tasks_at_most_once_a_minute(self):
+        E._FOLLOW['at'] = 0.0
+        with mock.patch('plataforma.squad.demands', return_value={'tasks': [squad_task()]}) as demands, \
+                mock.patch.object(E, 'convert_later'), mock.patch.object(E.threading, 'Thread') as thread:
+            thread.side_effect = lambda target, **_k: SimpleNamespace(start=target)
+            E.follow_squad_tasks()
+            E.follow_squad_tasks()
+        demands.assert_called_once()
+        self.assertEqual(E.load()[self.did]['tipo_trabalho'], 'otimizacao')
+
+
+class SquadPricesProjectTests(NPT.Isolated):
+    """Ripagem já começada que virou otimização no Squad: só preços, guardando o que tinha sido feito."""
+    run_job = NPT.RunJobTests.run_job
+    setUp = PricesOnlyRunJobTests.setUp
+
+    def demand(self, **extra):
+        return {'squad-gb1': {'id': 'squad-gb1', 'tipo_trabalho': 'otimizacao', 'produto_novo': 'Glucobase',
+                              'oferta': 'para 2/3/6 (79/69/49 - 158/207/294)', **extra}}
+
+    def test_transcription_finishing_after_the_change_goes_straight_to_prices(self):
+        with mock.patch.object(E, 'load', return_value=self.demand()), mock.patch.object(E, 'update') as update:
+            out, final, _, _ = self.run_job(NPT.SCENARIOS['A'], {'product': '', 'novo': 'Glucobase', 'esteira': 'squad-gb1'})
+        self.assertFalse(NP.pending(out), 'não pergunta o nome')
+        self.assertTrue(OT.active(out))
+        self.assertEqual(final['frases'], [])
+        self.assertEqual(PROJ.read_meta(out)['tipo'], 'otimizacao')
+        self.assertNotIn('otimizacao_detectada', update.call_args.kwargs)
+
+    def test_started_ripagem_is_converted_and_continues(self):
+        out, _, _, _ = self.run_job(NPT.SCENARIOS['C'], {'product': 'Eregummy', 'novo': 'Glucobase',
+                                                        'automatico': {'vozes': {}, 'pasta': '/takes', 'forma': {'ativo': False}}})
+        from plataforma import trocas as T
+        T.write(T.plan_path(out), {'produto': 'Eregummy', 'itens': [{'id': 'x', 'audio': {'arquivo': 'a.mp3'}}]})
+        T.write(out / 'trocas' / 'ofertas.json', {'blocos': []})
+        state = A.load(out)
+        state.update(estado='pausado', fase='vozes', textos=True, falhas_voz={'x': 'erro'})
+        T.write(A.path(out), state)
+        with mock.patch.object(E, 'load', return_value=self.demand()), mock.patch.object(E, 'update'), \
+                mock.patch.object(A, 'submit') as submit:
+            self.assertTrue(E.to_prices('squad-gb1', out))
+        submit.assert_called_once()
+        self.assertTrue(OT.active(out))
+        self.assertFalse(T.plan_path(out).exists(), 'as falas são montadas de novo, só com os preços')
+        kept = out / 'trocas' / '_antes_da_otimizacao'
+        self.assertTrue((kept / 'plano.json').is_file() and (kept / 'ofertas.json').is_file(), 'o trabalho anterior fica guardado')
+        state = A.load(out)
+        self.assertEqual((state['fase'], state['textos'], state['produto']), ('textos', False, 'Glucobase'))
+        self.assertEqual(state['config']['pasta'], '')
+        self.assertIn('79/69/49', state['config']['demanda'])
+        self.assertNotIn('falhas_voz', state)
+        self.assertIn('virou otimização', state['mensagem'])
+        self.assertEqual(PROJ.read_meta(out)['tipo'], 'otimizacao')
+        # Já convertida: uma nova leitura do Squad não mexe de novo.
+        self.assertFalse(E.to_prices('squad-gb1', out))
+
+    def test_paused_by_the_editor_waits_for_continue(self):
+        out, _, _, _ = self.run_job(NPT.SCENARIOS['C'], {'product': 'Eregummy', 'novo': 'Glucobase', 'automatico': {'vozes': {}}})
+        from plataforma import trocas as T
+        state = A.load(out)
+        state.update(estado='pausado', pausa_manual=True)
+        T.write(A.path(out), state)
+        with mock.patch.object(E, 'load', return_value=self.demand()), mock.patch.object(E, 'update'), \
+                mock.patch.object(A, 'submit') as submit:
+            E.to_prices('squad-gb1', out)
+        submit.assert_not_called()
+        self.assertIn('Clique em Continuar', A.load(out)['mensagem'])
+
+    def test_after_delivery_asks_to_start_over(self):
+        out, _, _, _ = self.run_job(NPT.SCENARIOS['C'], {'product': 'Eregummy', 'novo': 'Glucobase', 'automatico': {'vozes': {}}})
+        from plataforma import trocas as T
+        state = A.load(out)
+        state['estado'] = 'concluido'
+        T.write(A.path(out), state)
+        with mock.patch.object(E, '_block') as block:
+            self.assertFalse(E.to_prices('squad-gb1', out))
+        self.assertIn('Recomeçar', block.call_args.args[2])
+        self.assertFalse(OT.active(out))
+
+
 if __name__ == '__main__':
     unittest.main()
