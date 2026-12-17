@@ -204,6 +204,40 @@ def _known_product(spellings):
     return ''
 
 
+def _same_product(a_names, b_names):
+    """Mesmo produto escrito de outro jeito (Erehoney/EreHoney/Erahoney). Mais estrito que o agrupamento do
+    detector: "GlucoTrust" e "GlucoTrust Pro" são produtos diferentes."""
+    from difflib import SequenceMatcher
+    for a in {MC.compact(n) for n in a_names if MC.compact(n)}:
+        for b in {MC.compact(n) for n in b_names if MC.compact(n)}:
+            if a == b or (min(len(a), len(b)) >= 5 and PD._sound(a) == PD._sound(b)):
+                return True
+            if min(len(a), len(b)) >= 6 and abs(len(a) - len(b)) <= 2 and SequenceMatcher(None, a, b, autojunk=False).ratio() >= .86:
+                return True
+    return False
+
+
+def keeps_product(d, prod):
+    """A VSL já fala do produto novo (ex.: VSL "MOD" do próprio funil): o trabalho é só ajustar os preços.
+
+    Vale quando o produto antigo informado é o novo, ou, sem nome informado, quando o produto mais falado na
+    transcrição é o novo. Nesses casos não há produto para trocar nem nome para confirmar."""
+    if prod is None or prod.get('otimizacao') or prod.get('demonstracao'):
+        return False
+    novo = str(prod.get('novo') or '').strip()
+    if not MC.compact(novo):
+        return False
+    product = str(prod.get('product') or '').strip()
+    if product:
+        return _same_product(MC.names(product, prod.get('aliases', '')), [novo])
+    words = MC.transcript_words(d)
+    ranked = PD.rank(words) if words else []
+    if not ranked:
+        return False
+    top = ranked[0]
+    return int(top.get('mencoes') or 0) >= 2 and _same_product(_spellings(top), [novo])
+
+
 def suggest(d):
     """Sugestão quando o nome não foi informado: nunca aceita sozinho, o editor confirma."""
     words = MC.transcript_words(d)
@@ -317,7 +351,8 @@ def waiting_state(prod, suggestion, new_product='', pad_ms=120):
         pad = 120
     # O piloto automático (esteira, Squad, painel) não usa os cortes de cada frase: a confirmação não corta nada.
     return suggestion | {'novo': new_product or '', 'cortar': bool((prod or {}).get('cut', True)) and not automatic,
-                         'pad_ms': pad, 'fonte': source, 'automatico': automatic}
+                         'pad_ms': pad, 'fonte': source, 'automatico': automatic,
+                         'esteira': str((prod or {}).get('esteira') or '')}
 
 
 # ------------------------------------------------------------------ confirmação (única para todas as telas)
@@ -346,6 +381,40 @@ def clean_spellings(values, name=''):
     return result[:MAX_SPELLINGS]
 
 
+def to_prices(out, product, saved=None):
+    """Transforma o trabalho em otimização de preços (a VSL já fala do produto novo) e segue sozinho."""
+    from . import automatico as AUTO, otimizacao as OT, projetos as PROJ, trocas as T
+    out = Path(out)
+    OT.prepare(out, product)
+    PROJ.write_meta(out, tipo='otimizacao', nome=f'{product} · Otimização', produto=product)
+    clear(out)
+    did = (saved or {}).get('esteira') or PROJ.read_meta(out).get('esteira')
+    if did:
+        try:
+            from . import esteira
+            esteira.update(did, tipo_trabalho='otimizacao', otimizacao_detectada=True)
+        except (ValueError, OSError):
+            pass
+    resume = False
+    with T.LOCK:
+        state = AUTO.load(out)
+        if state and state.get('estado') != 'concluido':
+            resume = bool(state.pop('aguardando_nome', False)) and not state.get('pausa_manual')
+            state.update(produto=product, textos=False)
+            state['mensagem'] = ('É o produto novo: só os preços serão ajustados. Continuando sozinho.' if resume
+                                 else 'É o produto novo: só os preços serão ajustados. Clique em Continuar para seguir.')
+            T.write(AUTO.path(out), state)
+    resumed = False
+    if resume:
+        try:
+            AUTO.submit(out)
+            resumed = True
+        except ValueError:
+            pass
+    return {'frases': [], 'resumo': f'A VSL já fala de {product}: só os preços e kits mudam.', 'produto': product,
+            'produto_aliases': '', 'produto_novo': product, 'otimizacao': True, 'automatico_retomado': resumed}
+
+
 def confirm(out, nome, grafias=(), novo=None):
     """O editor confirmou o nome: busca as frases com ele e as grafias marcadas e continua sozinho.
 
@@ -362,8 +431,9 @@ def confirm(out, nome, grafias=(), novo=None):
     meta = PROJ.read_meta(out)
     plan = T.load(out) if T.plan_path(out).exists() else {}
     novo = re.sub(r'\s+', ' ', str(novo or saved.get('novo') or plan.get('produto_novo') or meta.get('produto_novo') or '')).strip()
-    if novo and MC.compact(novo) == MC.compact(nome):
-        raise ValueError('O produto antigo e o novo estão com o mesmo nome. Confira o nome do produto antigo.')
+    if novo and _same_product([nome], [novo]):
+        # O editor confirmou que a VSL já fala do produto novo: não há o que trocar, só os preços.
+        return to_prices(out, novo, saved)
     search = SEARCH_PRODUCT
     if search is None:
         from . import esteira

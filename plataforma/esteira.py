@@ -790,8 +790,9 @@ def start_ml(did, row=None, people=None, cuts=None):
                                             for field in ('from', 'to')}}
                                      for key in ('start', 'end')})
         update(did, ml_task={'ml_cut': row.get('ml_cut'), 'name': row.get('name')})
+        files = {k: v for k, v in (demand.get('ml_arquivos') or {}).items() if v and Path(v).is_file()}
         try:
-            plan = SF.ml_plan(row, people, {'entrega': 'ambos'})
+            plan = SF.ml_plan(row, people, {'entrega': 'ambos', 'arquivos': files})
             job = D.submit(plan)
         except ValueError as error:
             return _block(did, 'ml', str(error))
@@ -802,7 +803,14 @@ def start_ml(did, row=None, people=None, cuts=None):
 def ml_view(demand, info):
     from . import ml_core as M
     job = M.JOBS.get(demand.get('ml_job'))
-    base = info | {'etapas': [], 'progresso': 0, 'ml_cortes': (demand.get('ml_task') or {}).get('ml_cut')}
+    cut = (demand.get('ml_task') or {}).get('ml_cut') or {}
+    files = demand.get('ml_arquivos') or {}
+    # Os dois vídeos da ML: link da task (para abrir no navegador) e o arquivo escolhido aqui, se houver.
+    videos = [{'papel': role, 'rotulo': label, 'link': str((cut.get(side) or {}).get('link') or ''),
+               'arquivo': ((demand.get('ml_nomes') or {}).get(role) or Path(files[role]).name)
+               if files.get(role) and Path(files[role]).is_file() else ''}
+              for role, side, label in (('inicio', 'start', 'Vídeo da abertura (ML)'), ('fim', 'end', 'VSL base'))]
+    base = info | {'etapas': [], 'progresso': 0, 'ml_cortes': cut or None, 'ml_videos': videos}
     if job and job.status in ('na_fila', 'executando'):
         return base | {'status': 'processando', 'mensagem': job.step, 'progresso': round(100 * job.pct),
                        'acao': None}
@@ -812,7 +820,10 @@ def ml_view(demand, info):
                        'ml_entrega': [{k: row[k] for k in ('arquivo', 'xml', 'aviso_pitch', 'erro_validacao') if row.get(k)}
                                       for row in result], 'acao': {'tipo': 'salvar-ml', 'rotulo': 'Salvar vídeo'}}
     error = (demand.get('bloqueio') or {}).get('mensagem') or (job.error if job else '')
-    return base | {'status': 'pendencia' if error else 'nova', 'mensagem': error or 'Monte a microlead com os trechos da task.',
+    chosen = [v['rotulo'] for v in videos if v['arquivo']]
+    idle = ('Vídeo escolhido: ' + ' e '.join(chosen) + '. Confira os trechos e clique em Montar microlead.' if chosen
+            else 'Monte a microlead com os trechos da task.')
+    return base | {'status': 'pendencia' if error else 'nova', 'mensagem': error or idle,
                    'acao': {'tipo': 'montar-ml', 'rotulo': 'Montar microlead'}}
 
 
@@ -3075,6 +3086,34 @@ def act(card_id, action, body=None, profile=None):
         set_fields(card_id, {'video_local': str(path)})
         return _public(open_demand(card_id, profile=profile))
     raise ValueError('Ação inválida.')
+
+
+def receive_ml_video(did, role, stream, length, name):
+    """Vídeo da ML escolhido no computador (o link da task não baixou): fica guardado e a montagem usa ele."""
+    from .uploads import receive
+    demand = load().get(did)
+    if not demand or demand.get('tipo_trabalho') != 'ml':
+        raise ValueError('Demanda de microlead não encontrada.')
+    if role not in ('inicio', 'fim'):
+        raise ValueError('Escolha o vídeo da abertura ou da VSL base.')
+    suffix = Path(name).suffix.lower()
+    if suffix not in MEDIA:
+        raise ValueError('Envie o vídeo (mp4, mov, m4v, mkv ou webm).')
+    keep = ROOT / 'videos' / f'{did}-ml-{role}{suffix}'
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    tmp = keep.with_name(keep.stem + '.' + uuid.uuid4().hex + suffix)
+    try:
+        receive(stream, length, tmp)
+        for old in keep.parent.glob(f'{did}-ml-{role}.*'):
+            if old.suffix.lower() in MEDIA and old not in (keep, tmp):
+                old.unlink(missing_ok=True)
+        tmp.replace(keep)
+    finally:
+        tmp.unlink(missing_ok=True)
+    # O erro da montagem anterior (link que não baixou) deixa de valer: a próxima montagem usa o arquivo.
+    update(did, ml_arquivos=dict(demand.get('ml_arquivos') or {}, **{role: str(keep)}),
+           ml_nomes=dict(demand.get('ml_nomes') or {}, **{role: Path(name).name[:120]}), bloqueio=None, ml_job=None)
+    return view(did)
 
 
 def receive_video(did, stream, length, name, profile=None):

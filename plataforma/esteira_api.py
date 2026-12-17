@@ -120,6 +120,11 @@ def handle(handler, method, path):
                                     and not E.project_dir(E.load().get(str(body.get('id', ''))) or {})):
                 profile = _fresh_profile(handler)
             _send(handler, 200, E.act(str(body.get('id', '')), action, body, profile))
+        elif method == 'POST' and path == '/api/esteira/ml-video':
+            did = unquote(query.get('id', [''])[0])
+            role = unquote(query.get('papel', [''])[0])
+            name = unquote(handler.headers.get('X-Filename', 'video.mp4'))
+            _send(handler, 200, E._public(E.receive_ml_video(did, role, handler.rfile, handler.headers.get('Content-Length', 0), name)))
         elif method == 'POST' and path == '/api/esteira/video':
             did = unquote(query.get('id', [''])[0])
             name = unquote(handler.headers.get('X-Filename', 'video.mp4'))

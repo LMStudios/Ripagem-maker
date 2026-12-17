@@ -4,6 +4,10 @@ O que não deu para testar no desenvolvimento: placa de vídeo real, chaves reai
 Cada PR acrescenta aqui uma seção com a versão. Quem testar marca o item com `[x]`, a data e o nome, ou descreve o que aconteceu.
 Use **Relatar problema** (Mais ferramentas, na tela da VSL) para mandar o que der errado.
 
+## 3.40.0
+- [ ] Task de ML com link do Drive sem acesso público: a tela diz qual vídeo falhou e mostra "Abrir link para baixar". Baixe pelo navegador, arraste o vídeo no quadro dele e clique em **Montar microlead**: sai o vídeo e o XML.
+- [ ] Task de ripagem de uma VSL MOD do próprio funil (o vídeo já fala do produto novo, ex.: Erehoney): depois da transcrição, não aparece o cartão do nome nem a troca de modo de uso; só os preços e kits mudam.
+
 ## 3.39.0
 - [ ] VSL real de uma task sem o nome do produto antigo: depois da transcrição, a VSL aparece em "Hoje" com "Confirmar nome" e nada foi buscado ainda. O cartão mostra o nome ouvido, as grafias da transcrição marcadas e até 3 frases. Corrija o nome (ex.: Arigami → Eregummy) e clique em **Confirmar e buscar**: as frases aparecem, incluindo as escritas do jeito errado, e a ripagem automática continua sozinha.
 - [ ] Task do Squad com o nome certo e transcrição batendo: nenhuma pergunta, segue como antes.
