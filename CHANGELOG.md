@@ -1,5 +1,8 @@
 # Notas de versão
 
+## 3.40.2
+- Inclui as mudanças da 3.40.1 e as correções de kits, confirmação de pendências e exportação de XML já preparadas para a equipe.
+
 ## 3.40.1
 - Task alterada no Squad depois de iniciada: o app acompanha. Se a task virou otimização (ex.: Glucobase marcada como ripagem por engano), a VSL que já tinha começado passa a mexer só nos preços e kits da tabela da task e continua sozinha. O que já tinha sido feito fica guardado na pasta do projeto. Se a VSL ainda estava transcrevendo, ela já termina como otimização.
 - Mudanças de produto, tabela de preços e prazo na task também chegam à VSL já iniciada. O que você corrigiu no app e não mudou no Squad continua como você deixou.
