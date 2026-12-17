@@ -50,7 +50,7 @@ test('suggested name is a hidden checked chip and an alternative chip carries it
 });
 
 test('Today line never says the app heard a name the transcript did not write', () => {
- const src = fs.readFileSync('plataforma/static/esteira.js', 'utf8');
+ const src = fs.readFileSync('plataforma/static/esteira.js', 'utf8').replace(/\r\n/g, '\n'); // checkout do Windows usa CRLF
  const start = src.indexOf('function nameTodo');
  const nameTodo = vm.runInNewContext('(' + src.slice(start, src.indexOf('\n}\n', start) + 2) + ')');
  assert.equal(nameTodo({origem: 'demanda', fonte: 'task', nome: 'Eregummy', ouvido: null}), 'A transcrição não escreveu Eregummy. Confirme o produto antigo.');
