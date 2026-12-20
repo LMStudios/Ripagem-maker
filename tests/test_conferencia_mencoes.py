@@ -64,6 +64,24 @@ class CoverageTests(unittest.TestCase):
   p={'produto':'Rosedil','produto_novo':'Briomary Growth'}
   value=F.proposed(self.out,p,'When she told me about Rosédeal, I thought it worked.')[0]
   self.assertEqual(value,'When she told me about Briomary Growth, I thought it worked.')
+ def test_full_new_name_protects_shared_prefix(self):
+  for old, new in [('Glycopyrrolate', 'Glycopyrrolate Pro'), ('Glycoreset', 'GLYCORESET PRO')]:
+   with self.subTest(old=old):
+    plan=T.load(self.out)
+    line=f"{new}'s formula."
+    row={'id':'test','inicio_ms':0,'fim_ms':1000,'original':old,'novo':line,
+         'speaker':'A','aprovado':True}
+    row['audio']={'fit':'existing.mp3','aprovado':True,'texto_hash':T.digest([line,'A'])}
+    plan.update(produto=old,produto_novo=new,itens=[row])
+    words=[{'text':token,'start':i*100,'end':i*100+90,'speaker':'A'}
+           for i,token in enumerate(f'{old} works. Try {new}.'.split())]
+    (self.out/'transcricao_bruta.json').write_text(json.dumps({'words':words}))
+    (self.out/'existing.mp3').write_bytes(b'audio')
+    report=C.scan(self.out,plan)
+    self.assertEqual([item['status'] for item in report['itens']],['coberta'])
+    self.assertFalse(report['pendencias'])
+    row['novo']=line+f' Compare it with {old}.'
+    self.assertEqual(C.scan(self.out,plan)['pendencias'][0]['status'],'texto_antigo')
  def test_price_only_does_not_require_product_swap(self):
   self.fixture();p=T.load(self.out);p['somente_valores']=True;T.write(T.plan_path(self.out),p);self.assertFalse(C.require(self.out)['pendencias']);self.assertTrue(C.scan(self.out)['ignorado'])
  def test_explicit_false_positive_is_scoped_and_survives_selection_changes(self):
