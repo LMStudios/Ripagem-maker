@@ -10,6 +10,19 @@ def lexical(word):
     return re.sub(r"['’]s(?=[^\w]*$)",'',str(word),flags=re.I)
 
 
+def _outside_new_name(hits, new_hits):
+    protected = {index for start, size, _ in new_hits for index in range(start, start + size)}
+    return [(start, size, score) for start, size, score in hits
+            if not protected.intersection(range(start, start + size))]
+
+
+def old_name_in_text(text, old_names, new_name):
+    tokens = [lexical(token) for token in text.split()]
+    old_hits = spans(tokens, old_names, approximate=False)
+    new_hits = spans(tokens, [new_name], approximate=False) if new_name else []
+    return bool(_outside_new_name(old_hits, new_hits))
+
+
 def sheet_spellings(plan):
     """Grafias do produto antigo aprendidas em VSLs anteriores (ficha da equipe)."""
     try:
@@ -78,7 +91,10 @@ def scan(out,plan=None):
     raw=json.loads(file.read_text());words=transcript_words(raw);known=aliases(plan,words);key=identity(out,plan,raw);ignored=decisions(out,key)
     groups=FV.sentences(words);lookup={id(w):group for group in groups for w in group}
     lexical_words=[dict(w,text=lexical(w['text'])) for w in words];rows=[]
-    for i,size,score in timed_spans(lexical_words,known,field='text',time='start',end='end',max_pause=850):
+    timing = dict(field='text', time='start', end='end', max_pause=850)
+    old_hits = timed_spans(lexical_words, known, **timing)
+    new_hits = timed_spans(lexical_words, [plan['produto_novo']], approximate=False, **timing)
+    for i,size,_ in _outside_new_name(old_hits, new_hits):
         a,b=int(words[i]['start']),int(words[i+size-1]['end']);group=lookup[id(words[i])];label=' '.join(w['text'] for w in words[i:i+size]);rid=T.digest([a,b,label])
         containing=[r for r in plan['itens'] if r['inicio_ms']<=a and r['fim_ms']>=b];selected=[r for r in containing if r.get('aprovado')]
         row=next(iter(selected or [r for r in containing if r.get('falha_voz_aceita')] or containing),None);status='sem_fala'
@@ -86,7 +102,7 @@ def scan(out,plan=None):
         elif row:
             audio=row.get('audio',{})
             if row.get('falha_voz_aceita') and not row.get('aprovado'):status='audio_pulado'
-            elif spans([lexical(t) for t in row['novo'].split()],known,approximate=False):status='texto_antigo'
+            elif old_name_in_text(row['novo'], known, plan['produto_novo']):status='texto_antigo'
             elif not row.get('aprovado'):status='fora_da_selecao'
             elif not audio.get('fit') or not (out/audio['fit']).is_file():status='sem_audio'
             elif audio.get('texto_hash')!=T.digest([row['novo'],row['speaker']]) or audio.get('modo_duracao','fixo')!=plan.get('modo_duracao','fixo'):status='audio_desatualizado'

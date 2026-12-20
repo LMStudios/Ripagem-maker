@@ -2161,7 +2161,8 @@ def decide_delivery_audit(out, body):
             raise ValueError('A pendência mudou. Atualize a VSL.')
         card = review['itens'][0]
         usage = review['categoria'] == 'uso'
-        item = (CU if usage else CM).scan(out, plan)['pendencias'][0]
+        audit = (CU if usage else CM).scan(out, plan)
+        item = audit['pendencias'][0]
         if body.get('decisao') == 'manter':
             reason = str(body.get('motivo') or '').strip()
             if not 10 <= len(reason) <= 500:
@@ -2177,7 +2178,7 @@ def decide_delivery_audit(out, body):
         speaker = body.get('speaker')
         if not text or len(text) > 8000 or speaker not in review['speakers']:
             raise ValueError('Confira o texto e escolha o speaker.')
-        if not usage and CM.spans([CM.lexical(t) for t in text.split()], CM.scan(out, plan)['aliases'], approximate=False):
+        if not usage and CM.old_name_in_text(text, audit['aliases'], plan['produto_novo']):
             raise ValueError('O texto corrigido ainda contém o nome antigo.')
         if usage and T.form_residue({'forma_detectada': True}, text, CU.config(plan)):
             raise ValueError('O texto corrigido ainda contém o modo de uso antigo.')

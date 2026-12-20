@@ -1,5 +1,8 @@
 # Notas de versão
 
+## 3.41.5
+- A revisão aceita o nome novo completo quando ele inclui o antigo, como Glycoreset Pro. A checagem ainda sinaliza ocorrências separadas de Glycoreset.
+
 ## 3.41.4
 - Resolva as pendências finais de modo de uso e de menções na própria tela da VSL. Ouça o trecho, corrija a fala ou mantenha o original com um motivo e continue para o XML.
 
