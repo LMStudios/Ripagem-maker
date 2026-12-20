@@ -1,5 +1,8 @@
 # Notas de versão
 
+## 3.41.2
+- Adaptações confirmadas entram na ficha do produto e podem ser reaproveitadas em demandas com o mesmo modo de uso. A equipe compartilha esses exemplos ao entrar na conta do Ripagem Maker.
+
 ## 3.41.1
 - Confirme uma adaptação de modo de uso por vez na tela da VSL. O app aproveita a instrução registrada na demanda ou na ficha antes de adaptar as falas.
 

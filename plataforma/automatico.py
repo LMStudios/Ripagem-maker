@@ -232,9 +232,23 @@ def adapt_usage(job, out, plan, state):
     conferência da confirmação manual ficam confirmadas. Só sobra para o editor o que não deu para adaptar.
 
     Cada fala é enviada uma vez (forma_ia_aplicada); devolve (plano, aviso para o editor ou '')."""
-    from . import credenciais as C, gemini_formas as GF
+    from . import credenciais as C, fichas as FI, gemini_formas as GF
     pending = {row['id'] for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')
                and not row.get('speaker_pendente')}
+    if not pending:
+        return plan, ''
+    memory = {(r['original'], r['base']): r for r in FI.adaptations_for(plan) if not r['revisar']}
+    for row in plan['itens']:
+        base = row.get('base_novo') or row['original']
+        example = memory.get((row['original'], base))
+        if row['id'] not in pending or row['novo'] != base or not example:
+            continue
+        try:
+            plan = T.save(out, [{'id': row['id'], 'novo': example['final'], 'forma_confirmada': True}],
+                          aprender_forma=False)
+        except ValueError:
+            continue
+        pending.remove(row['id'])
     if not pending:
         return plan, ''
     try:
@@ -259,7 +273,7 @@ def adapt_usage(job, out, plan, state):
     for row in T.load(out)['itens']:
         if row['id'] in pending and row.get('forma_ia_aplicada') and not row.get('forma_confirmada'):
             try:
-                T.save(out, [{'id': row['id'], 'forma_confirmada': True}])
+                T.save(out, [{'id': row['id'], 'forma_confirmada': True}], aprender_forma=False)
             except ValueError:
                 continue
     return T.load(out), note

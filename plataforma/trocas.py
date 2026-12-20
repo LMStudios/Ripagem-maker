@@ -207,9 +207,9 @@ def form_original_text(plan,row):
     return re.sub(pattern,lambda _:product,row['original'],flags=re.I)
 
 
-def save(out,updates):
+def save(out,updates,*,aprender_forma=True):
     with LOCK:
-        plan=load(out);before=digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']]);byid={r['id']:r for r in plan['itens']};learned=[]
+        plan=load(out);before=digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']]);byid={r['id']:r for r in plan['itens']};learned=[];manual_adaptations=[]
         for change in updates:
             if change.get('id') not in byid:raise ValueError('Trecho desconhecido; atualize a lista.')
             row=byid[change['id']]
@@ -280,9 +280,17 @@ def save(out,updates):
                 row.pop('oferta_original_mantida', None)
                 row.pop('falha_voz_aceita', None)
             row.update(novo=new,speaker=speaker,aprovado=accepted)
+            if (aprender_forma and change.get('forma_confirmada') is True
+                    and row.get('forma_detectada') and new != row['original'].strip()):
+                manual_adaptations.append(row)
         if digest([[r['id'],r['novo'],r['speaker'],r['aprovado']] for r in plan['itens']])!=before:plan['revisao']=None;plan.pop('previa',None)
         write(plan_path(out),plan)
-        from . import aprendizado as A
+        from . import aprendizado as A, fichas as FI
+        for row in manual_adaptations:
+            try:
+                FI.remember_adaptation(plan, row)
+            except (OSError, ValueError):
+                pass
         for row in {id(r):r for r in learned}.values():
             if row.get('forma_detectada') and plan.get('forma',{}).get('ativo'):A.form_row(out,row,plan['forma'])
             elif row.get('origem') in ('preco_kit','produto_e_preco'):A.offer_row(out,row)

@@ -31,11 +31,19 @@ def state(out):
     d['itens']=[r for r in d['itens'] if r['id'] in eligible]
     return d
 
-def examples(text,config,k=2):
-    """Decisões anteriores do editor em frases parecidas, para a mesma forma nova."""
+def examples(text, memory, k=2):
+    """Exemplos do mesmo produto e configuração, priorizados por proximidade da frase."""
     from . import aprendizado as A
-    rows=A.similar(text,['forma_corrigida','forma_aceita'],k,where=lambda r:r.get('destino_forma')==config.get('destino'))
-    return [{'original':r['original'][:600],'aprovado_pelo_editor':r['final'][:600]} for r in rows]
+    base = A.tokens(text)
+    ranked = []
+    for row in memory:
+        other = A.tokens(row['original'])
+        similarity = len(base & other) / max(1, len(base | other))
+        if similarity >= .5:
+            ranked.append((similarity, row))
+    ranked.sort(key=lambda pair: pair[0], reverse=True)
+    return [{'original': row['original'], 'aprovado_pelo_editor': row['final']} for _, row in ranked[:k]]
+
 
 def request(items,product,config,key,script=None):
     data={'produto_novo':product,'forma':config,'frases':items,**({'roteiro_formas':script} if script else {})}
@@ -128,6 +136,8 @@ def generate(job,out,key,only_pending=False,row_id=None):
         size+=len(r['original'])
         if size>8000:break
         script.append({'id':r['id'],'original':r['original']})
+    from . import fichas as FI
+    memory = FI.adaptations_for(plan)
     for offset in range(0,len(remaining),5):
         if job.cancel:raise M.Cancelled()
         batch=remaining[offset:offset+5];job.step=f'Gemini: adaptando {len(done)+1} a {min(len(done)+len(batch),len(rows))} de {len(rows)} frases';job.pct=len(done)/len(rows)
@@ -135,7 +145,7 @@ def generate(job,out,key,only_pending=False,row_id=None):
         for r in batch:
             before=context(r['inicio_ms']-30000,r['inicio_ms'])[-2000:]
             after=context(r['fim_ms'],r['fim_ms']+30000)[:2000]
-            items.append({'id':r['id'],'original':r['original'],'texto_atual':r['novo'],'contexto_anterior':before,'contexto_posterior':after,'papeis':[{k:hit[k] for k in ('palavra','forma','papel')} for hit in P.analyze(r['original'])],**({'exemplos':found} if (found:=examples(r['original'],config)) else {}),'oferta':bool(r.get('forma_oferta')),'bloco_de_modo_de_uso':r.get('forma_bloco') or {}})
+            items.append({'id':r['id'],'original':r['original'],'texto_atual':r['novo'],'contexto_anterior':before,'contexto_posterior':after,'papeis':[{k:hit[k] for k in ('palavra','forma','papel')} for hit in P.analyze(r['original'])],**({'exemplos':found} if (found:=examples(r['original'],memory)) else {}),'oferta':bool(r.get('forma_oferta')),'bloco_de_modo_de_uso':r.get('forma_bloco') or {}})
         review=[item for item in items if F.BROKEN_TRANSCRIPT.search(item['original'])]
         eligible=[item for item in items if item not in review]
         suggestions=request(eligible,plan['produto_novo'],config,key,script) if eligible else []

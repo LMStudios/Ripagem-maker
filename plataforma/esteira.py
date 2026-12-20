@@ -2417,9 +2417,17 @@ def review_for(out, message, *, plan=None):
         if pending:
             # O que a checagem já achou aparece no próprio trecho, antes de confirmar. Os trechos com aviso vêm
             # primeiro; os limpos podem ser confirmados de uma vez.
-            items = [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
-                      'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or '',
-                      'residuos': _usage_issues(plan, row, row['novo'])} for row in pending[:30]]
+            from . import fichas as FI
+            memory = {(r['original'], r['base']): r['final'] for r in FI.adaptations_for(plan)}
+            items = []
+            for row in pending[:30]:
+                base = row.get('base_novo') or row['original']
+                learned = memory.get((row['original'], base)) if row['novo'] == base else None
+                text = learned or row['novo']
+                items.append({'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
+                              'original': row['original'], 'novo': text, 'audio': row.get('original_audio') or '',
+                              'sugestao_aprendida': bool(learned and learned != row['novo']),
+                              'residuos': _usage_issues(plan, row, text)})
             items.sort(key=lambda x: (not x['residuos'], x['inicio_ms']))
             form = plan.get('forma') or {}
             # Sem o modo de uso do produto novo, cada dose vira uma pergunta: pergunta uma vez só.

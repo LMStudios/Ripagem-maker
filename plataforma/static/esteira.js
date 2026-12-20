@@ -610,6 +610,7 @@ function todoOf(item) {
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}">
     <p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.original)}</p>
     ${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
+    ${x.sugestao_aprendida ? '<p class="small mute">Sugestão de uma adaptação já confirmada para este produto.</p>' : ''}
     <label class="f">Texto para gravar<textarea data-review-text rows="3">${esc(x.novo)}</textarea></label>
     ${r.tipo === 'oferta' ? `<div class="rm-rev-choice">
      ${radio('o-' + x.id, 'aplicar', 'Usar texto adaptado', '')}
