@@ -289,6 +289,43 @@ def check(d, prod):
     return suggestion, learned
 
 
+def current(out):
+    """Aba Produto: o nome do produto antigo que o app usa, quantas vezes a transcrição o escreveu e como.
+
+    Serve para conferir (e corrigir) o nome a qualquer momento, não só quando o app pergunta. Com uma confirmação
+    pendente, devolve a mesma sugestão do cartão de confirmação."""
+    from . import projetos as PROJ, trocas as T
+    out = Path(out)
+    waiting = public(out)
+    if waiting:
+        return waiting | {'pendente': True}
+    try:
+        d = json.loads((out / 'transcricao_bruta.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    plan = T.load(out) if T.plan_path(out).exists() else {}
+    meta = PROJ.read_meta(out)
+    name = str(plan.get('produto') or meta.get('produto') or '').strip()
+    words = MC.transcript_words(d)
+    ranked = PD.rank(words) if words else []
+    given = MC.names(name, plan.get('produto_aliases', '')) if name else []
+    given_keys = {MC.compact(n) for n in given}
+    if given:
+        top = next((r for r in ranked if _similar_names(_spellings(r) + list(r.get('chaves', [])), given)), None)
+    else:
+        top = ranked[0] if ranked else None
+        name = top['nome'] if top else ''
+        given = [name] if name else []
+    heard_name = None
+    if top and any(MC.compact(s) not in given_keys for s in _spellings(top)):
+        heard_name = heard(words, top) | {'marcar': True}
+    suggestion = {'origem': 'atual', 'nome': name, 'grafias': given[1:], 'mencoes': exact_hits(words, given) if given else 0,
+                  'exemplos': examples(words, given) if given else [], 'ouvido': heard_name,
+                  'alternativas': [_alternative(r) for r in ranked[:5] if r is not top][:4],
+                  'novo': plan.get('produto_novo') or meta.get('produto_novo', '')}
+    return suggestion | {'opcoes': chips(suggestion)}
+
+
 def chips(suggestion):
     """Grafias mostradas como botões: as do grupo (e as que a transcrição escreveu) marcadas; alternativas desmarcadas.
 

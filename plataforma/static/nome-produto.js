@@ -18,7 +18,8 @@
       if (heard?.nome) return `${who} <b>${esc(s.nome)}</b>, mas a transcrição escreveu <b>${esc(heard.nome)}</b> ${times(heard.mencoes || 0)}.`;
       return `${who} <b>${esc(s.nome)}</b>, mas a transcrição não escreveu esse nome. Confira antes de buscar as frases.`;
     }
-    if (s.origem === 'atual') return 'Confira o nome e as grafias antes de buscar as frases de novo.';
+    if (s.origem === 'atual') return s.nome ? `O app procura <b>${esc(s.nome)}</b> nas falas: a transcrição escreveu esse nome ${times(s.mencoes || 0)}. Se o nome estiver errado, corrija e confirme para buscar as frases de novo.`
+      : 'Confira o nome e as grafias antes de buscar as frases de novo.';
     if (!s.nome) return 'O app não achou o nome do produto na VSL. Escreva o nome para buscar as frases.';
     return 'O app ouviu este nome na VSL. Confira antes de buscar as frases.';
   }
