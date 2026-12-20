@@ -84,6 +84,11 @@ def handle(handler, method, path):
         elif method == 'POST' and path == '/api/esteira/squad':
             body = _body(handler)
             _send(handler, 200, E.start_squad(body.get('id'), _fresh_profile(handler)))
+        elif method == 'GET' and path == '/api/esteira/produto':
+            _send(handler, 200, E.product_card(query.get('id', [''])[0]))
+        elif method == 'POST' and path == '/api/esteira/produto':
+            body = _body(handler)
+            _send(handler, 200, E.confirm_product(body.get('id'), body.get('nome'), body.get('grafias') or []))
         elif method == 'GET' and path == '/api/esteira/item':
             _send(handler, 200, E.detail(query.get('id', [''])[0]))
         elif method == 'GET' and path == '/api/esteira/relato':

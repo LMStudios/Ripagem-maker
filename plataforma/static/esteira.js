@@ -421,6 +421,15 @@ function todoOf(item) {
   return `<details class="card rm-vsl-pipeline" id="rm-vsl-stages-box"${state.stagesOpen ? ' open' : ''}><summary><h2>Andamento</h2><span>${esc(line)}</span></summary>${stagesHTML(item)}</details>`;
  }
 
+ // Aba Produto: confere ou corrige o produto antigo a qualquer momento, não só quando o app pergunta.
+ function productBox(item, card) {
+  if (item.produto_atual === undefined || item.aguardando_nome) return '';
+  const line = item.produto_atual ? `Produto antigo: ${esc(item.produto_atual)}` : 'Confira o nome do produto antigo';
+  const body = !state.productOpen ? '' : card?.erro ? `<p class="warn-text">${esc(card.erro)}</p>`
+   : card ? window.RMNomeProduto.html(card) : '<p class="meta">Lendo a transcrição…</p>';
+  return `<details class="card rm-vsl-pipeline rm-vsl-product" id="rm-vsl-product-box"${state.productOpen ? ' open' : ''} data-ajuda="O nome do produto antigo que o app procura nas falas. Corrija o nome ou marque outras grafias e clique em Confirmar e buscar: as frases são buscadas de novo e o trabalho continua."><summary><h2>Produto</h2><span>${line}</span></summary>${body}</details>`;
+ }
+
  const bridge = () => window.ripagemDesktop || window.pywebview?.api;
  async function chooseFolder() {
   const b = bridge();
@@ -878,7 +887,7 @@ function todoOf(item) {
   const view = $('#view');
   view.innerHTML = `<div class="rm-vsl rm-vsl-detail"><a class="rm-vsl-back" href="#/">← VSL / Demandas</a><div id="rm-vsl-body"><div class="empty">Abrindo a VSL…</div></div></div>`;
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
-  let item = null, extra = '', more = false, started = false, lastJSON = '';
+  let item = null, extra = '', more = false, started = false, lastJSON = '', productCard = null;
   let backFromStudio = params.get('voltou') === '1';
   const picks = {};
   voicePicks = picks;
@@ -894,6 +903,9 @@ function todoOf(item) {
    const keepContext = body.querySelector('.rm-vsl-context');
    const values = keepContext ? Object.fromEntries([...keepContext.querySelectorAll('input[data-field],#rm-vsl-takes')].map(n => [n.dataset.field || n.id, n.value])) : {};
    const nameMarks = window.RMNomeProduto?.snapshot(keepContext);
+   const productOld = $('#rm-vsl-product-box');
+   const productMarks = window.RMNomeProduto?.snapshot(productOld);
+   const productTyped = productOld ? [...productOld.querySelectorAll('input[data-field]')].map(n => [n.dataset.field, n.value]) : [];
    const usage = keepContext?.querySelector('[data-usage-question]') ? {answer: keepContext.querySelector('[name="rm-usage"]:checked')?.value,
     fields: Object.fromEntries([...keepContext.querySelectorAll('[data-usage]')].map(n => [n.dataset.usage, n.value]))} : null;
    body.innerHTML = `
@@ -917,8 +929,10 @@ function todoOf(item) {
      <div class="rm-vsl-more" id="rm-vsl-more-panel" ${more ? '' : 'hidden'}>${moreTools(item).map(([t, d, o]) => o.href ? `<a href="${esc(o.href)}"><b>${esc(t)}</b><small>${esc(d)}</small></a>` : `<button type="button" data-run="${esc(o.run)}"><b>${esc(t)}</b><small>${esc(d)}</small></button>`).join('')}</div>
      <div id="rm-vsl-extra">${extra}</div>
     </section>
+    ${productBox(item, productCard)}
     ${stagesBox(item)}`;
    const box = $('#rm-vsl-stages-box'); if (box) box.ontoggle = () => { state.stagesOpen = box.open; };
+   bindProduct(productTyped, productMarks);
    for (const [k, v] of Object.entries(values)) { const n = k === 'rm-vsl-takes' ? $('#rm-vsl-takes') : body.querySelector(`[data-field="${k}"]`); if (n) n.value = v; }
    window.RMNomeProduto?.restore(body, nameMarks);
    const usageBox = body.querySelector('[data-usage-question]');
@@ -936,6 +950,36 @@ function todoOf(item) {
    bindVideo();
    bindSquadPrevision();
   };
+
+  function bindProduct(typed, marks) {
+   const box = $('#rm-vsl-product-box');
+   if (!box) return;
+   for (const [field, value] of typed) { const n = box.querySelector(`input[data-field="${field}"]`); if (n) n.value = value; }
+   window.RMNomeProduto?.restore(box, marks);
+   box.ontoggle = () => {
+    if (box.open === state.productOpen) return;
+    state.productOpen = box.open;
+    if (!box.open) return;
+    draw();
+    api('/api/esteira/produto?id=' + encodeURIComponent(item.id))
+     .then(card => { productCard = card; }, e => { productCard = {erro: e.message}; })
+     .then(() => { if (state.productOpen) draw(); });
+   };
+   const button = box.querySelector('[data-name-confirm]');
+   if (!button) return;
+   button.onclick = async () => {
+    const status = box.querySelector('[data-name-status]');
+    button.disabled = true;
+    try {
+     const body = window.RMNomeProduto.read(box);
+     if (status) status.textContent = 'Buscando as frases…';
+     const r = await post('/api/esteira/produto', {id: item.id, ...body});
+     toast(r.otimizacao ? 'É o produto novo: só os preços e kits mudam.' : `Frases buscadas de novo com ${r.produto}: ${r.frases} trecho(s). O app continua sozinho.`);
+     productCard = null; state.productOpen = false; lastJSON = '';
+     await load();
+    } catch (e) { if (status) status.textContent = e.message; button.disabled = false; }
+   };
+  }
 
   const checkedTasks = new Set();
   function bindSquadPrevision() {

@@ -2079,6 +2079,45 @@ def _name_review(out, plan, raw, *, so_visual=False):
     return review
 
 
+def _card_folder(card_id):
+    if str(card_id).startswith('projeto:'):
+        out = STORAGE.job_folder(str(card_id).split(':', 1)[1])
+    else:
+        out = project_dir(load().get(card_id) or {})
+    if not out or not STORAGE.is_job(out):
+        raise ValueError('Projeto não encontrado.')
+    return out
+
+
+def product_card(card_id):
+    """Aba Produto: o nome usado, as grafias e as frases onde ele aparece."""
+    from . import nome_produto as NP, otimizacao as OT
+    out = _card_folder(card_id)
+    if OT.active(out):
+        raise ValueError('Esta VSL só ajusta preços: não há produto para trocar.')
+    card = NP.current(out)
+    if card is None:
+        raise ValueError('A transcrição desta VSL ainda não terminou.')
+    return card
+
+
+def confirm_product(card_id, name, spellings=()):
+    """O editor conferiu (ou corrigiu) o produto antigo: busca as frases de novo e o trabalho continua sozinho.
+
+    Falas que não mudam ficam como estavam (com o áudio); só as novas ou diferentes entram na lista."""
+    from . import automatico as AUTO, nome_produto as NP
+    out = _card_folder(card_id)
+    result = NP.confirm(out, name, list(spellings or []), None)
+    state = AUTO.load(out)
+    if (not result.get('automatico_retomado') and state and state.get('estado') != 'concluido'
+            and not state.get('pausa_manual') and not result.get('otimizacao')):
+        try:
+            AUTO.submit(out)
+        except ValueError:
+            pass
+    return {'produto': result.get('produto'), 'frases': len(result.get('frases') or []), 'otimizacao': bool(result.get('otimizacao'))}
+
+
 def project_state(out, detailed=False):
     """Estado de um projeto (com ou sem demanda): andamento real e a única próxima ação."""
     from . import automatico as AUTO, nome_produto as NP
@@ -2090,6 +2129,9 @@ def project_state(out, detailed=False):
     result = {'pasta': out.name, '_out': out, 'etapas': rows, 'progresso': _progress(rows), 'automatico': auto.get('ativo', False)}
     if detailed:
         result['estimativa'] = estimates(out, plan)
+        from . import otimizacao as OT
+        if (out / 'transcricao_bruta.json').is_file() and not OT.active(out):
+            result['produto_atual'] = plan.get('produto') or ''  # aba Produto da tela da VSL
     if (NP.pending(out) or AUTO.waiting_name(raw)) and not auto.get('job'):
         # Antes de buscar as frases, o editor confirma o nome (vale para projetos com ou sem piloto automático).
         review = _name_review(out, plan, raw)

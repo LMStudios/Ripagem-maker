@@ -227,6 +227,44 @@ def resume_on_edit(out, action):
         pass
 
 
+def adapt_usage(job, out, plan, state):
+    """Troca de modo de uso sem o editor: o Gemini reescreve as falas pendentes e as que passam na mesma
+    conferência da confirmação manual ficam confirmadas. Só sobra para o editor o que não deu para adaptar.
+
+    Cada fala é enviada uma vez (forma_ia_aplicada); devolve (plano, aviso para o editor ou '')."""
+    from . import credenciais as C, gemini_formas as GF
+    pending = {row['id'] for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')
+               and not row.get('speaker_pendente')}
+    if not pending:
+        return plan, ''
+    try:
+        key = C.key('gemini')
+    except RuntimeError:
+        return plan, ('Falta adaptar o modo de uso. Para o app adaptar sozinho, coloque a chave do Gemini em '
+                      'Ajustes → Integrações e APIs; ou adapte as falas em Falas.')
+    note = ''
+    fresh = {row['id'] for row in plan['itens'] if row['id'] in pending and not row.get('forma_ia_aplicada')}
+    if fresh:
+        job.step = 'Adaptando o modo de uso das falas'
+        try:
+            result = GF.generate(job, out, key, only_pending=True)
+            ready = [item['id'] for item in result['itens'] if item['id'] in fresh and not item['pendente'] and item['texto']]
+            if ready:
+                GF.apply(out, ready)
+        except M.Cancelled:
+            raise
+        except ValueError as error:
+            note = str(error)
+    # Rascunhos do Gemini (desta vez ou de antes) que passam nas mesmas checagens viram confirmados.
+    for row in T.load(out)['itens']:
+        if row['id'] in pending and row.get('forma_ia_aplicada') and not row.get('forma_confirmada'):
+            try:
+                T.save(out, [{'id': row['id'], 'forma_confirmada': True}])
+            except ValueError:
+                continue
+    return T.load(out), note
+
+
 def candidates(plan):
     return [row for row in plan['itens']
             if not row.get('falha_voz_aceita') and not row.get('sobreposicao_resolvida') and not row.get('oferta_original_mantida')
@@ -485,9 +523,16 @@ def run(job, out):
             raise ValueError('Nenhuma fala para trocar foi encontrada. Confira o produto ou a oferta em Falas.')
         if any(row.get('mencoes_revisar') and not row.get('aprovado') and not row.get('mencao_descartada') for row in candidates(plan)):
             raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
+        if not prices and (config.get('forma') or {}).get('ativo'):
+            plan, usage_note = adapt_usage(job, out, plan, state)
+        else:
+            usage_note = ''
         if config.get('fluxo_squad') and any(row.get('forma_pendente') and not row.get('forma_confirmada')
                                              for row in candidates(plan)):
-            raise ValueError('O modo de uso requer conferência antes de gerar as falas.')
+            left = sum(1 for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada'))
+            raise ValueError(usage_note or ('O modo de uso requer conferência antes de gerar as falas.' if not left else
+                             f'Falta adaptar {left} fala{"s" if left > 1 else ""} do modo de uso: o app não conseguiu reescrever '
+                             'sem inventar dose ou mecanismo. Confira só essas em Falas.'))
         if config.get('fluxo_squad') and any(offer_row(plan, row) and not row.get('aprovado') for row in candidates(plan)):
             raise ValueError('A oferta requer conferência antes de gerar as falas.')
         changes = [{'id': row['id'], 'aprovado': row['id'] in selected} for row in plan['itens']

@@ -27,6 +27,8 @@ def normalize(config):
     if route and ((target=='patch' and route!='cutanea') or (target not in ('patch','spray') and route=='cutanea')):raise ValueError('Confira a via de uso da forma selecionada.')
     description=str(c.get('descricao_nova','')).strip()
     if len(description)>2000:raise ValueError('Descrição confirmada: máximo de 2000 caracteres.')
+    if not route and target not in ('patch','spray') and SUBLINGUAL_ROUTE.search(after+' '+description):
+        route='sublingual'  # a instrução confirmada já diz "debaixo da língua": essa é a via do produto novo
     # Dados da ficha do produto novo; só entram na configuração quando preenchidos.
     extra={}
     for key,label in (('embalagem','Conteúdo da embalagem'),('sabor','Sabor e textura')):
@@ -322,7 +324,7 @@ UNIT = (r'(?:mcg|[µμ]g|mg|ml|hours?|horas?|times?|vez(?:es)?|drops?|gotas?|pil
         r'scoops?|sprays?|puffs?|actuations?|pumps?|borrifadas?|pulveriza[çc][oõ]es)')
 DOSE = re.compile(
     r'(?<!\w)(?:'+QUANTITY+r'\s*[-‐–]?\s*(?:(?:quick|small|tiny|little|easy|simple|short|full|big|large|single|pequen[oa]s?|r[aá]pid[oa]s?|simples)\s+){0,2}'+UNIT+r'|\d+\s*[x×]\s*(?:/\s*)?(?:a[o l]?\s+)?(?:d[ií]a|day|week|semana)|'
-    r'once(?!\s+(?:and\s+for\s+all|upon a time)\b)|twice|daily(?!\s+routine\b)|per (?:day|week)|'
+    r'once(?!\s+(?:and\s+for\s+all|upon a time|again|more|in a (?:while|lifetime)|(?:you|your|we|i|they|he|she|it|the|this|that|my|our|their|his|her|these|those|people|everyone|everything)\b))|twice|daily(?!\s+routine\b)|per (?:day|week)|'
     r'(?:every|each) (?:day|morning|night|evening)|por d[ií]a|ao dia|todos (?:os|los) d[ií]as|cada d[ií]a|al d[ií]a|24.hour)\b', re.I)
 # Continuações de uma instrução (só contam ao lado de uma frase de modo de uso já captada).
 FOLLOWUP={

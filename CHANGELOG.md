@@ -1,5 +1,10 @@
 # Notas de versão
 
+## 3.41.0
+- Troca de modo de uso feita pelo app: na ripagem automática, quando o produto novo tem outra forma (ex.: adesivo → conta-gotas), o Gemini reescreve as falas do modo de uso sozinho e o app confere cada uma com as mesmas regras da confirmação manual. As que passam ficam confirmadas e o trabalho continua. Só sobra para você o que não dá para adaptar sem inventar dose ou mecanismo, e a tela diz quantas são. Sem a chave do Gemini, a tela explica onde colocá-la.
+- Menos alertas falsos de dose: "Once your box arrives" ("quando a caixa chegar") não conta mais como "uma vez ao dia". Quando a instrução confirmada do produto novo já diz "debaixo da língua", falas com "under your tongue" deixam de ser marcadas como procedimento sem orientação.
+- Aba Produto na tela da VSL: mostra o nome do produto antigo que o app procura nas falas, quantas vezes a transcrição escreveu esse nome, as outras grafias (ex.: GLPro, GLP Pro, Gel Pro) e frases de exemplo. Dá para corrigir o nome ou marcar grafias a qualquer momento: "Confirmar e buscar" busca as frases de novo e o trabalho continua sozinho. Falas que não mudam ficam como estavam.
+
 ## 3.40.1
 - Task alterada no Squad depois de iniciada: o app acompanha. Se a task virou otimização (ex.: Glucobase marcada como ripagem por engano), a VSL que já tinha começado passa a mexer só nos preços e kits da tabela da task e continua sozinha. O que já tinha sido feito fica guardado na pasta do projeto. Se a VSL ainda estava transcrevendo, ela já termina como otimização.
 - Mudanças de produto, tabela de preços e prazo na task também chegam à VSL já iniciada. O que você corrigiu no app e não mudou no Squad continua como você deixou.

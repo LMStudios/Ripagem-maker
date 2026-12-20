@@ -4,6 +4,10 @@ O que não deu para testar no desenvolvimento: placa de vídeo real, chaves reai
 Cada PR acrescenta aqui uma seção com a versão. Quem testar marca o item com `[x]`, a data e o nome, ou descreve o que aconteceu.
 Use **Relatar problema** (Mais ferramentas, na tela da VSL) para mandar o que der errado.
 
+## 3.41.0
+- [ ] VSL com troca de modo de uso (ex.: adesivo → conta-gotas) no piloto automático, com a chave do Gemini em Ajustes: as falas de modo de uso são adaptadas e confirmadas sozinhas. Se sobrar alguma, a tela diz quantas faltam.
+- [ ] Na tela de uma VSL já transcrita, abra **Produto**: aparece o nome do produto antigo, quantas vezes a transcrição escreveu e as outras grafias. Corrija o nome (ex.: GLPro) e clique em **Confirmar e buscar**: as frases são buscadas de novo.
+
 ## 3.40.1
 - [ ] Inicie uma task de ripagem do Squad e, com a VSL já começada, mude a task para otimização no Squad. Em até 1 minuto, com o app aberto, a VSL mostra "No Squad esta task virou otimização" e segue só com os preços da tabela da task.
 
