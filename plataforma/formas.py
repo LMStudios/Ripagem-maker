@@ -196,6 +196,11 @@ def packaging(text, config, *, offer_context=False):
 
 BROKEN_TRANSCRIPT = re.compile(r'\b(?:take|took|taken)\s+(?:the\s+)?capsules?\s*[,;]\s*the\s+show\b', re.I)
 MONEY = re.compile(r'(?:US\$|R\$|[$€£])\s*\d[\d.,]*|\b\d[\d.,]*\s*(?:dollars?|d[oó]lares?|euros?|reais)\b', re.I)
+# Retira da checagem de dosagem apenas a periodicidade ligada diretamente a um valor monetário.
+PRICE_CADENCE = re.compile(
+    r'(?:' + MONEY.pattern + r')\s+(?:per (?:day|week)|(?:a|each) (?:day|week)|daily|'
+    r'por (?:d[ií]a|semana)|ao dia|al d[ií]a)\b', re.I)
+
 PACK_QTY = re.compile(r'\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s*[- ]\s*(?:box(?:es)?|bottles?|frascos?)\b', re.I)
 QTY_WORDS = {name:str(number) for number,name in enumerate(
     ('','one','two','three','four','five','six','seven','eight','nine','ten'),0) if name} | {'twelve':'12'}
@@ -215,7 +220,7 @@ def rewrite_issue(original, revised, config, *, current=None, offer_context=Fals
     if (patch_residue(revised,config) or SKIN_ROUTE.search(revised) and route in ('oral','ingerir','sublingual')
             or SUBLINGUAL_ROUTE.search(revised) and route in ('ingerir','cutanea')):
         return 'A fala ainda contém instrução ou mecanismo incompatível com a forma nova.'
-    unconfirmed = confirmed_evidence(revised, config)
+    unconfirmed = PRICE_CADENCE.sub(' ', confirmed_evidence(revised, config))
     method = SUBLINGUAL_ROUTE.sub(' ', unconfirmed) if route=='sublingual' else unconfirmed
     if route=='cutanea' and config['origem']=='patch':
         method = SKIN_ROUTE.sub(' ', method)
@@ -424,7 +429,7 @@ def residue(text,config):
         if dose.casefold() in confirmed:return True
         numbers=re.findall(r'\d+(?:[.,]\d+)?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|um|uma|dois|duas|tr[eê]s|un|una|dos|tres)\b',dose,re.I)
         return bool(numbers) and all(n.casefold() in tokens for n in numbers)
-    doses=[m[0] for m in DOSE.finditer(probe) if not known(m[0])]
+    doses=[m[0] for m in DOSE.finditer(PRICE_CADENCE.sub(' ', probe)) if not known(m[0])]
     if doses:reasons.append('Dose, quantidade ou frequência fora da instrução confirmada: '+', '.join(dict.fromkeys(d.lower() for d in doses))+'.')
     return reasons
 

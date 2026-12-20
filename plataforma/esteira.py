@@ -1275,7 +1275,7 @@ def automatic_config(demand, prefs):
             known = {}
         form = dict(form, **{k: v for k, v in known.items() if not form.get(k)})
     try:
-        form = FORMS.normalize({'ativo': True, 'uso_novo': str(demand.get('uso_novo') or '')[:1000], **form}) if form.get('origem') and form.get('destino') else {'ativo': False}
+        form = FORMS.normalize({**form, 'ativo': True, 'uso_novo': str(demand.get('uso_novo') or form.get('uso_novo') or '')[:1000]}) if form.get('origem') and form.get('destino') else {'ativo': False}
     except ValueError:
         form = {'ativo': False}
     return {'fluxo_squad': bool(demand.get('squad_identidade')), 'pasta': demand.get('pasta_takes') or ('' if demand.get('tipo_trabalho') == 'otimizacao' else find_takes(demand, prefs)), 'demanda': demand.get('oferta', ''),
@@ -2118,6 +2118,86 @@ def confirm_product(card_id, name, spellings=()):
     return {'produto': result.get('produto'), 'frases': len(result.get('frases') or []), 'otimizacao': bool(result.get('otimizacao'))}
 
 
+def delivery_audit_review(out, message, plan):
+    from . import conferencia_uso as CU, conferencia_mencoes as CM, falas_visuais as FV, trocas as T
+    usage = 'com o modo de uso antigo sem decisão' in message
+    mentions = 'do produto antigo sem substituição concluída' in message
+    if not (usage or mentions):
+        return None
+    pending = (CU if usage else CM).scan(out, plan)['pendencias']
+    if not pending:
+        return None
+    item = pending[0]
+    row = next((r for r in plan['itens'] if r['id'] == item['id_fala']), {})
+    candidate = None
+    if mentions and not row:
+        visual = FV.view(out)
+        candidate = next((r for r in visual['itens'] if r.get('origem_evidencia') == 'transcricao_integral'
+                          and r['inicio_ms'] <= item['inicio_ms'] < r['fim_ms']), None)
+    if usage and not row:
+        from . import formas
+        draft = formas.adapt(item['texto'], CU.config(plan))[0]
+    else:
+        draft = (candidate or row).get('novo', item['texto'])
+    source = '_fonte' + T.source(out).suffix
+    return {'tipo': 'pendencia-entrega', 'categoria': 'uso' if usage else 'mencao', 'fonte': source,
+            'total': len(pending), 'speakers': [sp for sp in plan['speakers'] if sp != 'A_CONFIRMAR'],
+            'itens': [{'id': item['id'], 'inicio_ms': (candidate or row or item)['inicio_ms'],
+                       'fim_ms': (candidate or row or item)['fim_ms'], 'original': (candidate or row).get('original', item['texto']),
+                       'novo': draft, 'speaker': (candidate or row).get('speaker', item.get('speaker')),
+                       'motivo': ' · '.join(item['motivos']) if usage else 'Menção do produto antigo em ' + item['termo'],
+                       'pode_corrigir': usage or bool(row or candidate)}]}
+
+
+def decide_delivery_audit(out, body):
+    from . import automatico as AUTO, conferencia_uso as CU, conferencia_mencoes as CM, falas_visuais as FV, trocas as T
+    with T.LOCK:
+        state = AUTO.load(out)
+        if state.get('fase') != 'entrega' or AUTO.active(out):
+            raise ValueError('A pendência mudou. Atualize a VSL.')
+        plan = T.load(out)
+        review = delivery_audit_review(out, state.get('mensagem', ''), plan)
+        if not review or review['itens'][0]['id'] != body.get('pendencia'):
+            raise ValueError('A pendência mudou. Atualize a VSL.')
+        card = review['itens'][0]
+        usage = review['categoria'] == 'uso'
+        item = (CU if usage else CM).scan(out, plan)['pendencias'][0]
+        if body.get('decisao') == 'manter':
+            reason = str(body.get('motivo') or '').strip()
+            if not 10 <= len(reason) <= 500:
+                raise ValueError('Explique em 10 a 500 caracteres por que o trecho pode ficar como está.')
+            if usage:
+                CU.dismiss(out, item['id'], reason)
+            else:
+                CM.dismiss(out, item['inicio_ms'], item['fim_ms'], reason)
+            return
+        if body.get('decisao') != 'corrigir' or not card['pode_corrigir']:
+            raise ValueError('Escolha como resolver este trecho.')
+        text = str(body.get('texto') or '').strip()
+        speaker = body.get('speaker')
+        if not text or len(text) > 8000 or speaker not in review['speakers']:
+            raise ValueError('Confira o texto e escolha o speaker.')
+        if not usage and CM.spans([CM.lexical(t) for t in text.split()], CM.scan(out, plan)['aliases'], approximate=False):
+            raise ValueError('O texto corrigido ainda contém o nome antigo.')
+        if usage and T.form_residue({'forma_detectada': True}, text, CU.config(plan)):
+            raise ValueError('O texto corrigido ainda contém o modo de uso antigo.')
+        rid = item['id_fala']
+        if not rid and usage:
+            rid = CU.include(out, item['id'])['id_fala']
+        elif not rid:
+            visual = FV.view(out)
+            candidate = next((r for r in visual['itens'] if r.get('origem_evidencia') == 'transcricao_integral'
+                              and r['inicio_ms'] <= item['inicio_ms'] < r['fim_ms']), None)
+            if not candidate:
+                raise ValueError('A sugestão mudou. Atualize a VSL.')
+            rid = FV.review(out, {'id': candidate['id'], 'base': visual['base'], 'acao': 'adicionar',
+                                  'confirmou_audio': True, 'novo': text, 'speaker': speaker})['id_fala']
+        updates = {'id': rid, 'novo': text, 'speaker': speaker, 'aprovado': True, 'confirmar_speaker': True}
+        if usage:
+            updates['forma_confirmada'] = True
+        T.save(out, [updates])
+
+
 def project_state(out, detailed=False):
     """Estado de um projeto (com ou sem demanda): andamento real e a única próxima ação."""
     from . import automatico as AUTO, nome_produto as NP
@@ -2197,6 +2277,20 @@ def project_state(out, detailed=False):
                     review = _name_review(out, plan, raw)
         if not review and phase == 'takes' and 'produto original em falas' in message.lower() and not plan.get('somente_valores'):
             review = _name_review(out, plan, raw, so_visual=True)
+        if phase == 'entrega' and not raw.get('pausa_manual') and (audit := delivery_audit_review(out, message, plan)):
+            from . import trocas as T
+            saved = T.flow_state(out) if plan.get('entrega_revisao') else {}
+            if audit['categoria'] == 'mencao' and saved.get('entrega_revisao_atual'):
+                return result | {'status': 'revisao', 'fase': phase,
+                                 'mensagem': 'XML de revisão pronto. Confira as pendências marcadas no Premiere.',
+                                 'entrega': saved['entrega_revisao'],
+                                 'acao': {'tipo': 'baixar-revisao', 'rotulo': 'Salvar XML de revisão'},
+                                 'secundaria': {'tipo': 'retomar', 'rotulo': 'Tentar entrega completa'}}
+            return result | {'status': 'revisao', 'fase': phase, 'revisao': audit,
+                             'mensagem': f'Confira as pendências da entrega ({audit["total"]} restantes).',
+                             'acao': {'tipo': 'pendencia-entrega', 'rotulo': 'Corrigir e continuar'},
+                             'secundaria': {'tipo': 'xml-revisao', 'rotulo': 'Entregar com pendências marcadas'}
+                             if audit['categoria'] == 'mencao' else None}
         if phase == 'entrega' and message.startswith('Há ') and 'do produto antigo sem substituição concluída' in message:
             from . import trocas as T
             saved = T.flow_state(out) if plan.get('entrega_revisao') else {}
@@ -2211,7 +2305,7 @@ def project_state(out, detailed=False):
                              'secundaria': {'tipo': 'retomar', 'rotulo': 'Tentar novamente'}}
         # Erros que só o editor resolve nos Ajustes: repetir sozinho dá o mesmo erro.
         account = not review and AUTO.account_error(message)
-        labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Confirmar e buscar'}
+        labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Confirmar e buscar', 'modo-uso': 'Confirmar adaptação'}
         action = ({'tipo': 'takes', 'rotulo': 'Escolher takes'} if takes_folder else
                   {'tipo': 'ajustes', 'rotulo': 'Abrir Ajustes → Integrações'} if account else
                   {'tipo': 'regenerar', 'rotulo': 'Regenerar trecho'} if review and review['tipo'] == 'falha-voz' else
@@ -2412,14 +2506,31 @@ def review_for(out, message, *, plan=None):
                     'itens': [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
                                'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or ''}
                               for row in rows if not row.get('aprovado')][:30]}
-    if 'modo de uso pendentes' in message.lower() or 'modo de uso requer' in message.lower():
-        pending = [row for row in AUTO.candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')]
+    form = plan.get('forma') or {}
+    approval_issues = {r['id']: issue for r in plan['itens'] if r.get('aprovado')
+                       and (issue := T.approval_usage_issue(r, form))}
+    usage_message = message.lower()
+    if ('modo de uso pendentes' in usage_message or 'modo de uso requer' in usage_message
+            or (usage_message.startswith('falta adaptar') and 'modo de uso' in usage_message)
+            or message in approval_issues.values()):
+        pending_ids = {row['id'] for row in AUTO.candidates(plan)
+                       if row.get('forma_pendente') and not row.get('forma_confirmada')}
+        pending_ids.update(approval_issues)
+        pending = [row for row in plan['itens'] if row['id'] in pending_ids]
         if pending:
             # O que a checagem já achou aparece no próprio trecho, antes de confirmar. Os trechos com aviso vêm
             # primeiro; os limpos podem ser confirmados de uma vez.
-            items = [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
-                      'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or '',
-                      'residuos': _usage_issues(plan, row, row['novo'])} for row in pending[:30]]
+            from . import fichas as FI
+            memory = {(r['original'], r['base']): r['final'] for r in FI.adaptations_for(plan)}
+            items = []
+            for row in pending[:30]:
+                base = row.get('base_novo') or row['original']
+                learned = memory.get((row['original'], base)) if row['novo'] == base else None
+                text = learned or row['novo']
+                items.append({'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
+                              'original': row['original'], 'novo': text, 'audio': row.get('original_audio') or '',
+                              'sugestao_aprendida': bool(learned and learned != row['novo']),
+                              'residuos': _usage_issues(plan, row, text)})
             items.sort(key=lambda x: (not x['residuos'], x['inicio_ms']))
             form = plan.get('forma') or {}
             # Sem o modo de uso do produto novo, cada dose vira uma pergunta: pergunta uma vez só.
@@ -2519,7 +2630,9 @@ def apply_review(out, action, body):
 
 def _apply_review(out, action, body):
     from . import automatico as AUTO, trocas as T
-    if action in ('pular-fala', 'pular-falhas'):
+    if action == 'pendencia-entrega':
+        decide_delivery_audit(out, body)
+    elif action in ('pular-fala', 'pular-falhas'):
         with T.LOCK:
             state = AUTO.load(out)
             review = review_for(out, state.get('mensagem', ''))
@@ -2677,6 +2790,12 @@ def _apply_review(out, action, body):
             if reason and not 10 <= len(reason) <= 500:
                 raise ValueError(where + 'escreva a justificativa em 10 a 500 caracteres.')
             issues = [] if reason else _usage_issues(plan, rows[rid], text)
+            # A confirmação explícita de um texto reescrito pelo editor valida apenas o procedimento
+            # deste trecho. Dose, mecanismo e resíduo da forma antiga continuam na conferência.
+            if (body.get('confirma_procedimento_editado') is True and text != rows[rid]['novo'].strip()
+                    and issues == ['A fala inclui um procedimento sem orientação confirmada para o produto novo.']):
+                reason = 'Editor confirmou o procedimento no texto que adaptou neste trecho.'
+                issues = []
             if issues:
                 raise ValueError(where + 'ainda há sinais do modo de uso antigo. ' + ' '.join(issues)
                                  + ' Reescreva a frase ou, se estiver correta, justifique abaixo para confirmar.')
@@ -2827,7 +2946,7 @@ def _assign_speakers(out, chosen, new=None):
 
 
 SEARCH_PRODUCT = None
-REVIEWS = {'pular-voz-recusada', 'pular-fala', 'pular-falhas', 'sobreposicao', 'alerta-roteiro', 'identificar', 'kits', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'}
+REVIEWS = {'pendencia-entrega', 'pular-voz-recusada', 'pular-fala', 'pular-falhas', 'sobreposicao', 'alerta-roteiro', 'identificar', 'kits', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'}
 
 
 def _public(state):
@@ -3088,7 +3207,9 @@ def act(card_id, action, body=None, profile=None):
         if not out or not STORAGE.is_job(out):
             raise ValueError('Projeto não encontrado.')
         with T.LOCK:
-            if AUTO.jobs_for(out) or (project_state(out).get('acao') or {}).get('tipo') != 'xml-revisao':
+            state = project_state(out)
+            actions = (state.get('acao') or {}, state.get('secundaria') or {})
+            if AUTO.jobs_for(out) or not any(a.get('tipo') == 'xml-revisao' for a in actions):
                 raise ValueError('A pendência mudou. Atualize a VSL antes de exportar.')
             T.fast_delivery_job(T.M.Job('entrega-rapida', 'XML de revisão', None), out, True,
                                 revisao_pendencias=True)

@@ -84,6 +84,24 @@ class SheetTests(unittest.TestCase):
         FI.sync('Origami', force=True)
         self.assertEqual(len(team.sent), sent, 'nada mudou: não envia de novo')
 
+    def test_adaptations_survive_sync_and_keep_product_and_usage_scope(self):
+        team = self.team()
+        plan = {'produto': 'Adesivo anterior', 'produto_novo': 'Origami',
+                'forma': {'ativo': True, 'origem': 'patch', 'destino': 'dropper'}}
+        row = {'original': 'It was on the skin.', 'novo': 'It was under the tongue.',
+               'forma_confirmada': True, 'forma_justificativa': 'Procedimento confirmado pelo editor.'}
+        FI.remember_adaptation(plan, row)
+        FI.sync('Origami', force=True)
+        self.assertEqual(team.sent[-1][2]['adaptacoes_uso'][0]['final'], row['novo'])
+        with tempfile.TemporaryDirectory() as other:
+            with patch.object(FI, 'root', return_value=Path(other)):
+                FI.sync('Origami', force=True)
+                memory = FI.adaptations_for(plan)
+                self.assertEqual([entry['final'] for entry in memory], [row['novo']])
+                self.assertTrue(memory[0]['revisar'])
+                self.assertEqual(FI.adaptations_for(plan | {'produto_novo': 'Outro produto'}), [])
+                self.assertEqual(FI.adaptations_for(plan | {'forma': plan['forma'] | {'via_uso': 'oral'}}), [])
+
     def test_without_network_the_local_sheet_still_works_and_is_sent_later(self):
         self.team(fail=True)
         FI.save('Origami', {'forma': 'gummy'})

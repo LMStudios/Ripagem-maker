@@ -232,9 +232,23 @@ def adapt_usage(job, out, plan, state):
     conferência da confirmação manual ficam confirmadas. Só sobra para o editor o que não deu para adaptar.
 
     Cada fala é enviada uma vez (forma_ia_aplicada); devolve (plano, aviso para o editor ou '')."""
-    from . import credenciais as C, gemini_formas as GF
+    from . import credenciais as C, fichas as FI, gemini_formas as GF
     pending = {row['id'] for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')
                and not row.get('speaker_pendente')}
+    if not pending:
+        return plan, ''
+    memory = {(r['original'], r['base']): r for r in FI.adaptations_for(plan) if not r['revisar']}
+    for row in plan['itens']:
+        base = row.get('base_novo') or row['original']
+        example = memory.get((row['original'], base))
+        if row['id'] not in pending or row['novo'] != base or not example:
+            continue
+        try:
+            plan = T.save(out, [{'id': row['id'], 'novo': example['final'], 'forma_confirmada': True}],
+                          aprender_forma=False)
+        except ValueError:
+            continue
+        pending.remove(row['id'])
     if not pending:
         return plan, ''
     try:
@@ -259,7 +273,7 @@ def adapt_usage(job, out, plan, state):
     for row in T.load(out)['itens']:
         if row['id'] in pending and row.get('forma_ia_aplicada') and not row.get('forma_confirmada'):
             try:
-                T.save(out, [{'id': row['id'], 'forma_confirmada': True}])
+                T.save(out, [{'id': row['id'], 'forma_confirmada': True}], aprender_forma=False)
             except ValueError:
                 continue
     return T.load(out), note
@@ -500,6 +514,15 @@ def run(job, out):
             T.build(out, state['produto'])
         plan = T.load(out)
         if not state['textos']:
+            destination = plan.get('produto_novo')
+            form = config.get('forma') or {}
+            if not prices and destination and form.get('ativo') and form.get('uso_novo'):
+                try:
+                    sheet = FI.get(destination) or {}
+                    if sheet.get('forma') in (None, form['destino']) and not sheet.get('uso_novo'):
+                        FI.from_form(destination, form)
+                except (OSError, ValueError):
+                    pass
             if (not prices and RECHECK_MENTIONS
                     and not any(row.get('aprovado') or row.get('audio') or row.get('mencoes_revisar')
                                 or row.get('novo') != row.get('base_novo', row.get('novo')) for row in plan['itens'])):
@@ -507,7 +530,13 @@ def run(job, out):
             if any(row.get('mencoes_revisar') and not row.get('aprovado') and not row.get('mencao_descartada')
                    for row in candidates(plan)):
                 raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
-            if not prices and config['forma']['ativo'] and not plan.get('forma', {}).get('ativo'):
+            current_form = plan.get('forma') or {}
+            if not prices and config['forma']['ativo'] and (not current_form.get('ativo') or (
+                    not current_form.get('uso_novo') and config['forma'].get('uso_novo')
+                    and (current_form.get('origem'), current_form.get('destino')) ==
+                    (config['forma'].get('origem'), config['forma'].get('destino'))
+                    and not any(row.get('aprovado') or row.get('forma_confirmada') or row.get('audio')
+                                or row.get('novo') != row.get('base_novo', row.get('novo')) for row in plan['itens']))):
                 plan = T.build(out, plan['produto'], plan.get('incluir_precos', False), config['forma'])
             if (prices or config.get('fluxo_squad') and config.get('demanda')) and not (out / 'trocas' / 'ofertas.json').exists():
                 if config.get('fluxo_squad') and KITS.is_task(config['demanda']):

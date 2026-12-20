@@ -16,7 +16,7 @@ from pathlib import Path
 from . import formas as F
 
 FIELDS = ('forma', 'uso_novo', 'descricao_nova', 'vantagens', 'via_uso', 'preco_cheio', 'dias_por_frasco',
-          'grafias', 'pasta_takes')
+          'grafias', 'pasta_takes', 'adaptacoes_uso')
 LISTS = {'vantagens': 20, 'grafias': 30}
 MAX_TEXT = 2000
 SYNC_EVERY_S = 120
@@ -42,10 +42,68 @@ def _now():
     return time.strftime('%Y-%m-%dT%H:%M:%S')
 
 
+def _adaptations(values):
+    """Memória limitada por produto, incluindo só dados necessários para reaproveitar a edição."""
+    if not isinstance(values, list):
+        return None
+    seen, result = set(), []
+    budget = 12_000
+    for row in values:
+        if not isinstance(row, dict):
+            continue
+        fields = ('original', 'base', 'final', 'escopo')
+        if not all(isinstance(row.get(k), str) and 0 < len(row[k]) <= 400 for k in fields):
+            continue
+        if not re.fullmatch(r'[0-9a-f]{64}', row['escopo']):
+            continue
+        identity = (row['escopo'], row['original'], row['base'])
+        if identity in seen:
+            continue
+        entry = {k: row[k] for k in fields} | {'revisar': row.get('revisar') is True}
+        size = len(json.dumps(entry, ensure_ascii=False).encode())
+        if size > budget:
+            continue
+        budget -= size
+        seen.add(identity)
+        result.append(entry)
+        if len(result) == 12:
+            break
+    return result or None
+
+
+def adaptation_scope(plan):
+    """Isola produto original e configuração confirmada, inclusive alterações na dose ou via."""
+    import hashlib
+    form = plan.get('forma') or {}
+    scope = [key(plan.get('produto')), form]
+    return hashlib.sha256(json.dumps(scope, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def remember_adaptation(plan, row):
+    name = plan.get('produto_novo')
+    if not key(name) or not row.get('forma_confirmada') or row.get('forma_descartada'):
+        return
+    entry = {'original': row['original'], 'base': row.get('base_novo') or row['original'],
+             'final': row['novo'], 'escopo': adaptation_scope(plan), 'revisar': bool(row.get('forma_justificativa'))}
+    if not _adaptations([entry]):
+        return
+    with _LOCK:
+        old = (get(name) or {}).get('adaptacoes_uso', [])
+        save(name, {'adaptacoes_uso': _adaptations([entry, *old])})
+
+
+def adaptations_for(plan):
+    scope = adaptation_scope(plan)
+    sheet = get(plan.get('produto_novo')) or {}
+    return [row for row in sheet.get('adaptacoes_uso', []) if row['escopo'] == scope]
+
+
 def _value(field, value):
     """Valor válido do campo ou None. Vale para o que o editor digitou e para o que veio do banco."""
     if value in (None, '', []):
         return None
+    if field == 'adaptacoes_uso':
+        return _adaptations(value)
     if field == 'forma':
         return value if isinstance(value, str) and value in F.FORMS else None
     if field == 'via_uso':
@@ -102,6 +160,9 @@ def merge(local, remote):
         if field == 'grafias' and len(options) == 2:
             # Grafias somam: uma grafia aprendida num computador não apaga a de outro.
             value = _value(field, options[0][field] + options[1][field])
+        elif field == 'adaptacoes_uso' and len(options) == 2:
+            other = options[1] if best is options[0] else options[0]
+            value = _adaptations(best[field] + other[field])
         else:
             value = best[field]
         result[field] = value

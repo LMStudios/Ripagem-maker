@@ -1,5 +1,17 @@
 # Notas de versão
 
+## 3.41.4
+- Resolva as pendências finais de modo de uso e de menções na própria tela da VSL. Ouça o trecho, corrija a fala ou mantenha o original com um motivo e continue para o XML.
+
+## 3.41.3
+- A validação distingue preço por dia de frequência de uso. Quando houver uma pendência real, a tela da VSL abre a fala que precisa de revisão.
+
+## 3.41.2
+- Adaptações confirmadas entram na ficha do produto e podem ser reaproveitadas em demandas com o mesmo modo de uso. A equipe compartilha esses exemplos ao entrar na conta do Ripagem Maker.
+
+## 3.41.1
+- Confirme uma adaptação de modo de uso por vez na tela da VSL. O app aproveita a instrução registrada na demanda ou na ficha antes de adaptar as falas.
+
 ## 3.41.0
 - Troca de modo de uso feita pelo app: na ripagem automática, quando o produto novo tem outra forma (ex.: adesivo → conta-gotas), o Gemini reescreve as falas do modo de uso sozinho e o app confere cada uma com as mesmas regras da confirmação manual. As que passam ficam confirmadas e o trabalho continua. Só sobra para você o que não dá para adaptar sem inventar dose ou mecanismo, e a tela diz quantas são. Sem a chave do Gemini, a tela explica onde colocá-la.
 - Menos alertas falsos de dose: "Once your box arrives" ("quando a caixa chegar") não conta mais como "uma vez ao dia". Quando a instrução confirmada do produto novo já diz "debaixo da língua", falas com "under your tongue" deixam de ser marcadas como procedimento sem orientação.

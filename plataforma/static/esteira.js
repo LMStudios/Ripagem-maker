@@ -575,9 +575,9 @@ function todoOf(item) {
  function usageIntro(r) {
   if (r.tipo !== 'modo-uso') return '';
   const clean = r.itens.filter(x => !x.residuos?.length).length;
-  return `${r.perguntar_uso ? `<div class="rm-usage-ask"><label class="f"><b>Qual é o modo de uso do produto novo${r.forma_nova ? ' (' + esc(r.forma_nova) + ')' : ''}?</b> Responda uma vez e o app readapta todas as frases com a dose certa.
+  return `${r.perguntar_uso ? `<details class="rm-usage-ask"><summary>Cadastrar instrução de uso do produto</summary><label class="f"><b>Qual é o modo de uso do produto novo${r.forma_nova ? ' (' + esc(r.forma_nova) + ')' : ''}?</b> Responda uma vez e o app readapta todas as frases com a dose certa.
     <input data-usage-new maxlength="500" placeholder="Ex.: Chew two gummies a day."></label>
-    <p class="small mute">Fica guardado para as próximas VSLs deste produto. Se preferir, deixe em branco e confira trecho a trecho.</p></div>` : ''}
+    <button type="button" class="btn" data-run="salvar-instrucao-uso">Salvar instrução e readaptar</button><p class="small mute">A instrução fica na ficha para as próximas VSLs deste produto.</p></details>` : ''}
    ${clean > 1 ? `<label class="rm-usage-clean"><input type="checkbox" data-confirm-clean> Confirmar de uma vez os ${clean} trechos sem aviso</label>` : ''}`;
  }
  function reviewHTML(item, newSpeakers = []) {
@@ -591,6 +591,19 @@ function todoOf(item) {
     ${player(clipOf(item, r, {...x, audio: x.original_audio}), 'o áudio original', x.fim_ms - x.inicio_ms)}
     <div class="rm-rev-choice">${radio('sobreposicao', x.id, 'Manter esta fala' + (r.sugestao === x.id ? ' · cobre o trecho inteiro' : ''), '')}</div>
    </div>`).join('')}</div>`;
+  if (r.tipo === 'pendencia-entrega') {
+   const x = r.itens[0];
+   return `<div class="rm-vsl-context rm-vsl-review" data-review="pendencia-entrega">
+    <div class="rm-rev"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
+    <p>${esc(x.original)}</p>${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
+    ${x.pode_corrigir ? `<label class="f">Texto corrigido<textarea data-audit-text rows="4" maxlength="8000">${esc(x.novo)}</textarea></label>
+    <label class="f">Speaker<select data-audit-speaker><option value="">Escolher speaker</option>
+    ${r.speakers.map(sp => `<option value="${esc(sp)}"${sp === x.speaker ? ' selected' : ''}>Speaker ${esc(sp)}</option>`).join('')}</select></label>` : ''}
+    <details><summary>Manter trecho como está</summary>
+    <label class="f">Motivo<textarea data-audit-reason rows="2" maxlength="500" placeholder="Explique por que este trecho pode ficar."></textarea></label>
+    <button type="button" class="btn ghost" data-run="manter-pendencia-entrega">Confirmar e manter</button>
+    </details></div></div>`;
+  }
   if (r.tipo === 'alerta-roteiro') {
    const x = r.itens[0];
    return `<div class="rm-vsl-context rm-vsl-review" data-review="alerta-roteiro">
@@ -610,15 +623,16 @@ function todoOf(item) {
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}">
     <p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.original)}</p>
     ${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
+    ${x.sugestao_aprendida ? '<p class="small mute">Sugestão de uma adaptação já confirmada para este produto.</p>' : ''}
     <label class="f">Texto para gravar<textarea data-review-text rows="3">${esc(x.novo)}</textarea></label>
     ${r.tipo === 'oferta' ? `<div class="rm-rev-choice">
      ${radio('o-' + x.id, 'aplicar', 'Usar texto adaptado', '')}
      ${radio('o-' + x.id, 'manter', 'Manter original', 'Preserva o áudio original deste trecho.')}
     </div>` : `${x.residuos?.length ? '' : '<p class="small mute" data-review-clean>Sem aviso da checagem.</p>'}<div class="rm-rev-why" data-review-why ${x.residuos?.length ? '' : 'hidden'}>
      <p class="small warn-text" data-review-issue>${x.residuos?.length ? 'O app achou: ' + esc(x.residuos.join(' ')) : ''}</p>
-     <label class="f">Está correto assim? Explique por quê e confirme sem reescrever (10 a 500 caracteres)<textarea data-review-reason rows="2" maxlength="500" placeholder="Ex.: uma goma por dia é a instrução do produto novo."></textarea></label>
+     <label class="f">Se o aviso estiver incorreto, justifique a adaptação (10 a 500 caracteres)<textarea data-review-reason rows="2" maxlength="500" placeholder="Ex.: uma goma por dia é a instrução do produto novo."></textarea></label>
     </div>
-    <label><input type="checkbox" data-review-confirm> Confirmo este trecho</label>`}
+    <label><input type="checkbox" data-review-confirm> Incluir na confirmação em lote</label>`}
    </div>`));
   if (r.tipo === 'falha-voz') return steps(r.tipo, '',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}">
@@ -835,7 +849,7 @@ function todoOf(item) {
     list.push(rel ? {label: e.xml ? 'Salvar XML' : a.rotulo, href: files(item.pasta, rel) + '?dl=1', download: true, xml: e.xml, kind: 'baixar'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
    } else if (a.tipo === 'ajustes') list.push({label: a.rotulo, href: '#/ajustes', kind: 'ajustes'});
    else if (a.tipo === 'relatorio-final') list.push(a.arquivo ? {label: a.rotulo, href: files(item.pasta, a.arquivo), kind: 'relatorio-final'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
-   else list.push({label: a.rotulo, run: a.tipo});
+   else if (a.tipo !== 'pendencia-entrega' || item.revisao?.itens?.[0]?.pode_corrigir) list.push({label: a.rotulo, run: a.tipo});
   }
   if (item.revisao?.tipo === 'alerta-roteiro')
    list.push({label: 'Manter trecho como está', run: 'manter-alerta', ghost: true});
@@ -1091,6 +1105,14 @@ function todoOf(item) {
      if (!choice) throw Error('Escolha a fala que deve ficar.');
      body = {ids: item.revisao.itens.map(x => x.id), manter: choice.value};
     }
+    if (kind === 'pendencia-entrega' || kind === 'manter-pendencia-entrega') {
+     const manter = kind === 'manter-pendencia-entrega';
+     body = {pendencia: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'corrigir',
+      motivo: container.querySelector('[data-audit-reason]')?.value.trim(),
+      texto: container.querySelector('[data-audit-text]')?.value.trim(),
+      speaker: container.querySelector('[data-audit-speaker]')?.value};
+     kind = 'pendencia-entrega';
+    }
     if (kind === 'alerta-roteiro' || kind === 'manter-alerta') {
      const manter = kind === 'manter-alerta';
      body = {alerta: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'editar',
@@ -1131,17 +1153,20 @@ function todoOf(item) {
      body = {manter: keep.map(row => row.dataset.id),
       textos: Object.fromEntries(rows.filter(row => !keep.includes(row)).map(row => [row.dataset.id, row.querySelector('textarea').value.trim()]))};
     }
-    const usageNew = kind === 'modo-uso' ? document.querySelector('[data-usage-new]')?.value.trim() : '';
-    if (usageNew) body = {uso_novo: usageNew};
-    else if (kind === 'modo-uso') {
+    if (kind === 'salvar-instrucao-uso') {
+     const instruction = container.querySelector('[data-usage-new]')?.value.trim();
+     if (!instruction) throw Error('Informe a instrução de uso confirmada do produto.');
+     body = {uso_novo: instruction};
+     kind = 'modo-uso';
+    } else if (kind === 'modo-uso') {
      const rows = stepCards();
-     const index = rows.findIndex(row => !row.querySelector('[data-review-confirm]')?.checked || !row.querySelector('[data-review-text]')?.value.trim());
-     if (index >= 0) { goStep(index); throw Error('Confira o texto e confirme este trecho.'); }
+     const selected = rows.filter((row, index) => index === stepAt || row.querySelector('[data-review-confirm]')?.checked);
+     const text = row => row.querySelector('[data-review-text]')?.value.trim() || '';
      const why = row => row.querySelector('[data-review-reason]')?.value.trim() || '';
-     const short = rows.findIndex(row => why(row) && why(row).length < 10);
-     if (short >= 0) { goStep(short); throw Error('Escreva a justificativa com pelo menos 10 caracteres.'); }
-     body = {textos: Object.fromEntries(rows.map(row => [row.dataset.id, row.querySelector('[data-review-text]').value.trim()])),
-      justificativas: Object.fromEntries(rows.filter(why).map(row => [row.dataset.id, why(row)]))};
+     const invalid = selected.find(row => !text(row) || (why(row) && why(row).length < 10));
+     if (invalid) { goStep(rows.indexOf(invalid)); throw Error('Confira o texto e, se precisar justificar, use pelo menos 10 caracteres.'); }
+     body = {confirma_procedimento_editado: true, textos: Object.fromEntries(selected.map(row => [row.dataset.id, text(row)])),
+      justificativas: Object.fromEntries(selected.filter(why).map(row => [row.dataset.id, why(row)]))};
     }
     if (kind === 'pular-fala' || kind === 'pular-falhas') {
      const accepted = button?.closest('details')?.querySelector('[data-accept-original]')?.checked === true;
@@ -1185,7 +1210,12 @@ function todoOf(item) {
     }
     item = await act(item.id, kind, body);
     lastJSON = JSON.stringify(item);
-    if (['sobreposicao', 'alerta-roteiro', 'kits', 'identificar', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); newSpeakers.length = 0; stepAt = 0; toast(summary ? `Revisão salva: ${summary}. O app continuou sozinho.` : 'Revisão salva. O app continuou sozinho.'); }
+    if (kind === 'modo-uso' && body.textos) {
+     for (const id of Object.keys(body.textos))
+      for (const key of ['text-', 'why-', 'confirm-', 'issue-']) delete picks[key + id];
+     stepAt = 0;
+     toast('Adaptação confirmada.');
+    } else if (['pendencia-entrega', 'sobreposicao', 'alerta-roteiro', 'kits', 'identificar', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); newSpeakers.length = 0; stepAt = 0; toast(summary ? `Revisão salva: ${summary}. O app continuou sozinho.` : 'Revisão salva. O app continuou sozinho.'); }
     if (kind === 'arquivar') { toast(item.arquivada ? 'Arquivada. Fica no histórico de VSL / Demandas.' : 'De volta à lista.'); }
     draw(); schedule();
    } catch (e) {
@@ -1294,6 +1324,9 @@ function todoOf(item) {
     if (confirmation.checked && confirmation.type === 'radio') delete picks[confirmation.name];
     confirmation.checked = false;
     picks['confirm-' + row.dataset.id] = false;
+    delete picks['issue-' + row.dataset.id];
+    const warning = row.querySelector('[data-review-issue]');
+    if (warning) warning.textContent = 'O texto editado será conferido ao confirmar.';
     markSteps();
    }
   });
