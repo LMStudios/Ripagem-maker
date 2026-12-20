@@ -296,23 +296,30 @@ def save(out,updates,*,aprender_forma=True):
             elif row.get('origem') in ('preco_kit','produto_e_preco'):A.offer_row(out,row)
         return plan
 
+def approval_usage_issue(row, config):
+    """Mesmo motivo usado para bloquear a geração e abrir a revisão da fala."""
+    from . import formas
+    if not config.get('ativo') or not (row.get('forma_detectada') or formas.match(row['novo'], config)):
+        return ''
+    if (row.get('forma_confirmada') and row.get('forma_justificativa')
+            and row.get('forma_justificativa_texto') == row['novo']) or formas.kept(row['novo'], config):
+        return ''
+    return (formas.rewrite_issue(row.get('original', ''), row['novo'], config, current=row.get('base_novo'),
+                                  offer_context=row.get('forma_oferta', False))
+            or formas.study_issue(row['novo'], config, row.get('forma_bloco')))
+
+
 def approved(plan,with_audio=False):
     rows=[r for r in plan['itens'] if r['aprovado']]
     if not rows and not any(r.get('falha_voz_aceita') for r in plan['itens']):raise ValueError('Aprove pelo menos uma frase.')
     price_start=plan.get('inicio_precos_ms')
     if price_start is not None and any(r['inicio_ms']<price_start for r in rows):
         raise ValueError('Há uma fala anterior à metade da VSL. Refaça a busca de preços em Falas.')
-    from . import formas
-    config=plan.get('forma') or {}
-    if config.get('ativo'):
-        for row in rows:
-            if not row.get('forma_detectada') and not formas.match(row['novo'],config):
-                continue
-            issue=formas.rewrite_issue(row.get('original',''),row['novo'],config,current=row.get('base_novo'),
-                                      offer_context=row.get('forma_oferta',False))
-            issue=issue or formas.study_issue(row['novo'],config,row.get('forma_bloco'))
-            if issue and not (row.get('forma_confirmada') and row.get('forma_justificativa') and row.get('forma_justificativa_texto')==row['novo']) and not formas.kept(row['novo'],config):
-                raise ValueError(issue)
+    config = plan.get('forma') or {}
+    for row in rows:
+        issue = approval_usage_issue(row, config)
+        if issue:
+            raise ValueError(issue)
     if any(r.get('forma_pendente') and not r.get('forma_confirmada') for r in rows):raise ValueError('Há adaptações de modo de uso pendentes. Informe a instrução real ou reescreva e confirme as frases na etapa Falas.')
     if any(r['speaker']=='A_CONFIRMAR' or r.get('speaker_pendente') for r in rows):raise ValueError('Há speaker a confirmar. Ouça o original e confirme a pessoa na etapa Falas.')
     for a,b in zip(rows,rows[1:]):

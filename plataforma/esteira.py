@@ -2412,8 +2412,17 @@ def review_for(out, message, *, plan=None):
                     'itens': [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
                                'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or ''}
                               for row in rows if not row.get('aprovado')][:30]}
-    if 'modo de uso pendentes' in message.lower() or 'modo de uso requer' in message.lower() or (message.lower().startswith('falta adaptar') and 'modo de uso' in message.lower()):
-        pending = [row for row in AUTO.candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')]
+    form = plan.get('forma') or {}
+    approval_issues = {r['id']: issue for r in plan['itens'] if r.get('aprovado')
+                       and (issue := T.approval_usage_issue(r, form))}
+    usage_message = message.lower()
+    if ('modo de uso pendentes' in usage_message or 'modo de uso requer' in usage_message
+            or (usage_message.startswith('falta adaptar') and 'modo de uso' in usage_message)
+            or message in approval_issues.values()):
+        pending_ids = {row['id'] for row in AUTO.candidates(plan)
+                       if row.get('forma_pendente') and not row.get('forma_confirmada')}
+        pending_ids.update(approval_issues)
+        pending = [row for row in plan['itens'] if row['id'] in pending_ids]
         if pending:
             # O que a checagem já achou aparece no próprio trecho, antes de confirmar. Os trechos com aviso vêm
             # primeiro; os limpos podem ser confirmados de uma vez.

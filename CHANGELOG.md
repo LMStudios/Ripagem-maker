@@ -1,5 +1,8 @@
 # Notas de versão
 
+## 3.41.3
+- A validação distingue preço por dia de frequência de uso. Quando houver uma pendência real, a tela da VSL abre a fala que precisa de revisão.
+
 ## 3.41.2
 - Adaptações confirmadas entram na ficha do produto e podem ser reaproveitadas em demandas com o mesmo modo de uso. A equipe compartilha esses exemplos ao entrar na conta do Ripagem Maker.
 
