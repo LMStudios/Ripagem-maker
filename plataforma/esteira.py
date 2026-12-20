@@ -1275,7 +1275,7 @@ def automatic_config(demand, prefs):
             known = {}
         form = dict(form, **{k: v for k, v in known.items() if not form.get(k)})
     try:
-        form = FORMS.normalize({'ativo': True, 'uso_novo': str(demand.get('uso_novo') or '')[:1000], **form}) if form.get('origem') and form.get('destino') else {'ativo': False}
+        form = FORMS.normalize({**form, 'ativo': True, 'uso_novo': str(demand.get('uso_novo') or form.get('uso_novo') or '')[:1000]}) if form.get('origem') and form.get('destino') else {'ativo': False}
     except ValueError:
         form = {'ativo': False}
     return {'fluxo_squad': bool(demand.get('squad_identidade')), 'pasta': demand.get('pasta_takes') or ('' if demand.get('tipo_trabalho') == 'otimizacao' else find_takes(demand, prefs)), 'demanda': demand.get('oferta', ''),
@@ -2211,7 +2211,7 @@ def project_state(out, detailed=False):
                              'secundaria': {'tipo': 'retomar', 'rotulo': 'Tentar novamente'}}
         # Erros que só o editor resolve nos Ajustes: repetir sozinho dá o mesmo erro.
         account = not review and AUTO.account_error(message)
-        labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Confirmar e buscar'}
+        labels = {'precos': 'Salvar e continuar', 'sobreposicao': 'Confirmar fala', 'alerta-roteiro': 'Salvar e continuar', 'speakers': 'Confirmar speakers', 'kits': 'Confirmar kits', 'identificar': 'Confirmar e buscar', 'modo-uso': 'Confirmar adaptação'}
         action = ({'tipo': 'takes', 'rotulo': 'Escolher takes'} if takes_folder else
                   {'tipo': 'ajustes', 'rotulo': 'Abrir Ajustes → Integrações'} if account else
                   {'tipo': 'regenerar', 'rotulo': 'Regenerar trecho'} if review and review['tipo'] == 'falha-voz' else
@@ -2412,7 +2412,7 @@ def review_for(out, message, *, plan=None):
                     'itens': [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
                                'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or ''}
                               for row in rows if not row.get('aprovado')][:30]}
-    if 'modo de uso pendentes' in message.lower() or 'modo de uso requer' in message.lower():
+    if 'modo de uso pendentes' in message.lower() or 'modo de uso requer' in message.lower() or (message.lower().startswith('falta adaptar') and 'modo de uso' in message.lower()):
         pending = [row for row in AUTO.candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')]
         if pending:
             # O que a checagem já achou aparece no próprio trecho, antes de confirmar. Os trechos com aviso vêm
@@ -2677,6 +2677,12 @@ def _apply_review(out, action, body):
             if reason and not 10 <= len(reason) <= 500:
                 raise ValueError(where + 'escreva a justificativa em 10 a 500 caracteres.')
             issues = [] if reason else _usage_issues(plan, rows[rid], text)
+            # A confirmação explícita de um texto reescrito pelo editor valida apenas o procedimento
+            # deste trecho. Dose, mecanismo e resíduo da forma antiga continuam na conferência.
+            if (body.get('confirma_procedimento_editado') is True and text != rows[rid]['novo'].strip()
+                    and issues == ['A fala inclui um procedimento sem orientação confirmada para o produto novo.']):
+                reason = 'Editor confirmou o procedimento no texto que adaptou neste trecho.'
+                issues = []
             if issues:
                 raise ValueError(where + 'ainda há sinais do modo de uso antigo. ' + ' '.join(issues)
                                  + ' Reescreva a frase ou, se estiver correta, justifique abaixo para confirmar.')

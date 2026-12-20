@@ -500,6 +500,15 @@ def run(job, out):
             T.build(out, state['produto'])
         plan = T.load(out)
         if not state['textos']:
+            destination = plan.get('produto_novo')
+            form = config.get('forma') or {}
+            if not prices and destination and form.get('ativo') and form.get('uso_novo'):
+                try:
+                    sheet = FI.get(destination) or {}
+                    if sheet.get('forma') in (None, form['destino']) and not sheet.get('uso_novo'):
+                        FI.from_form(destination, form)
+                except (OSError, ValueError):
+                    pass
             if (not prices and RECHECK_MENTIONS
                     and not any(row.get('aprovado') or row.get('audio') or row.get('mencoes_revisar')
                                 or row.get('novo') != row.get('base_novo', row.get('novo')) for row in plan['itens'])):
@@ -507,7 +516,13 @@ def run(job, out):
             if any(row.get('mencoes_revisar') and not row.get('aprovado') and not row.get('mencao_descartada')
                    for row in candidates(plan)):
                 raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
-            if not prices and config['forma']['ativo'] and not plan.get('forma', {}).get('ativo'):
+            current_form = plan.get('forma') or {}
+            if not prices and config['forma']['ativo'] and (not current_form.get('ativo') or (
+                    not current_form.get('uso_novo') and config['forma'].get('uso_novo')
+                    and (current_form.get('origem'), current_form.get('destino')) ==
+                    (config['forma'].get('origem'), config['forma'].get('destino'))
+                    and not any(row.get('aprovado') or row.get('forma_confirmada') or row.get('audio')
+                                or row.get('novo') != row.get('base_novo', row.get('novo')) for row in plan['itens']))):
                 plan = T.build(out, plan['produto'], plan.get('incluir_precos', False), config['forma'])
             if (prices or config.get('fluxo_squad') and config.get('demanda')) and not (out / 'trocas' / 'ofertas.json').exists():
                 if config.get('fluxo_squad') and KITS.is_task(config['demanda']):

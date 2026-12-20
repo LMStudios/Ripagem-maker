@@ -575,9 +575,9 @@ function todoOf(item) {
  function usageIntro(r) {
   if (r.tipo !== 'modo-uso') return '';
   const clean = r.itens.filter(x => !x.residuos?.length).length;
-  return `${r.perguntar_uso ? `<div class="rm-usage-ask"><label class="f"><b>Qual é o modo de uso do produto novo${r.forma_nova ? ' (' + esc(r.forma_nova) + ')' : ''}?</b> Responda uma vez e o app readapta todas as frases com a dose certa.
+  return `${r.perguntar_uso ? `<details class="rm-usage-ask"><summary>Cadastrar instrução de uso do produto</summary><label class="f"><b>Qual é o modo de uso do produto novo${r.forma_nova ? ' (' + esc(r.forma_nova) + ')' : ''}?</b> Responda uma vez e o app readapta todas as frases com a dose certa.
     <input data-usage-new maxlength="500" placeholder="Ex.: Chew two gummies a day."></label>
-    <p class="small mute">Fica guardado para as próximas VSLs deste produto. Se preferir, deixe em branco e confira trecho a trecho.</p></div>` : ''}
+    <button type="button" class="btn" data-run="salvar-instrucao-uso">Salvar instrução e readaptar</button><p class="small mute">A instrução fica na ficha para as próximas VSLs deste produto.</p></details>` : ''}
    ${clean > 1 ? `<label class="rm-usage-clean"><input type="checkbox" data-confirm-clean> Confirmar de uma vez os ${clean} trechos sem aviso</label>` : ''}`;
  }
  function reviewHTML(item, newSpeakers = []) {
@@ -616,9 +616,9 @@ function todoOf(item) {
      ${radio('o-' + x.id, 'manter', 'Manter original', 'Preserva o áudio original deste trecho.')}
     </div>` : `${x.residuos?.length ? '' : '<p class="small mute" data-review-clean>Sem aviso da checagem.</p>'}<div class="rm-rev-why" data-review-why ${x.residuos?.length ? '' : 'hidden'}>
      <p class="small warn-text" data-review-issue>${x.residuos?.length ? 'O app achou: ' + esc(x.residuos.join(' ')) : ''}</p>
-     <label class="f">Está correto assim? Explique por quê e confirme sem reescrever (10 a 500 caracteres)<textarea data-review-reason rows="2" maxlength="500" placeholder="Ex.: uma goma por dia é a instrução do produto novo."></textarea></label>
+     <label class="f">Se o aviso estiver incorreto, justifique a adaptação (10 a 500 caracteres)<textarea data-review-reason rows="2" maxlength="500" placeholder="Ex.: uma goma por dia é a instrução do produto novo."></textarea></label>
     </div>
-    <label><input type="checkbox" data-review-confirm> Confirmo este trecho</label>`}
+    <label><input type="checkbox" data-review-confirm> Incluir na confirmação em lote</label>`}
    </div>`));
   if (r.tipo === 'falha-voz') return steps(r.tipo, '',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}">
@@ -1131,17 +1131,20 @@ function todoOf(item) {
      body = {manter: keep.map(row => row.dataset.id),
       textos: Object.fromEntries(rows.filter(row => !keep.includes(row)).map(row => [row.dataset.id, row.querySelector('textarea').value.trim()]))};
     }
-    const usageNew = kind === 'modo-uso' ? document.querySelector('[data-usage-new]')?.value.trim() : '';
-    if (usageNew) body = {uso_novo: usageNew};
-    else if (kind === 'modo-uso') {
+    if (kind === 'salvar-instrucao-uso') {
+     const instruction = container.querySelector('[data-usage-new]')?.value.trim();
+     if (!instruction) throw Error('Informe a instrução de uso confirmada do produto.');
+     body = {uso_novo: instruction};
+     kind = 'modo-uso';
+    } else if (kind === 'modo-uso') {
      const rows = stepCards();
-     const index = rows.findIndex(row => !row.querySelector('[data-review-confirm]')?.checked || !row.querySelector('[data-review-text]')?.value.trim());
-     if (index >= 0) { goStep(index); throw Error('Confira o texto e confirme este trecho.'); }
+     const selected = rows.filter((row, index) => index === stepAt || row.querySelector('[data-review-confirm]')?.checked);
+     const text = row => row.querySelector('[data-review-text]')?.value.trim() || '';
      const why = row => row.querySelector('[data-review-reason]')?.value.trim() || '';
-     const short = rows.findIndex(row => why(row) && why(row).length < 10);
-     if (short >= 0) { goStep(short); throw Error('Escreva a justificativa com pelo menos 10 caracteres.'); }
-     body = {textos: Object.fromEntries(rows.map(row => [row.dataset.id, row.querySelector('[data-review-text]').value.trim()])),
-      justificativas: Object.fromEntries(rows.filter(why).map(row => [row.dataset.id, why(row)]))};
+     const invalid = selected.find(row => !text(row) || (why(row) && why(row).length < 10));
+     if (invalid) { goStep(rows.indexOf(invalid)); throw Error('Confira o texto e, se precisar justificar, use pelo menos 10 caracteres.'); }
+     body = {confirma_procedimento_editado: true, textos: Object.fromEntries(selected.map(row => [row.dataset.id, text(row)])),
+      justificativas: Object.fromEntries(selected.filter(why).map(row => [row.dataset.id, why(row)]))};
     }
     if (kind === 'pular-fala' || kind === 'pular-falhas') {
      const accepted = button?.closest('details')?.querySelector('[data-accept-original]')?.checked === true;
@@ -1185,7 +1188,12 @@ function todoOf(item) {
     }
     item = await act(item.id, kind, body);
     lastJSON = JSON.stringify(item);
-    if (['sobreposicao', 'alerta-roteiro', 'kits', 'identificar', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); newSpeakers.length = 0; stepAt = 0; toast(summary ? `Revisão salva: ${summary}. O app continuou sozinho.` : 'Revisão salva. O app continuou sozinho.'); }
+    if (kind === 'modo-uso' && body.textos) {
+     for (const id of Object.keys(body.textos))
+      for (const key of ['text-', 'why-', 'confirm-', 'issue-']) delete picks[key + id];
+     stepAt = 0;
+     toast('Adaptação confirmada.');
+    } else if (['sobreposicao', 'alerta-roteiro', 'kits', 'identificar', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); newSpeakers.length = 0; stepAt = 0; toast(summary ? `Revisão salva: ${summary}. O app continuou sozinho.` : 'Revisão salva. O app continuou sozinho.'); }
     if (kind === 'arquivar') { toast(item.arquivada ? 'Arquivada. Fica no histórico de VSL / Demandas.' : 'De volta à lista.'); }
     draw(); schedule();
    } catch (e) {
@@ -1294,6 +1302,9 @@ function todoOf(item) {
     if (confirmation.checked && confirmation.type === 'radio') delete picks[confirmation.name];
     confirmation.checked = false;
     picks['confirm-' + row.dataset.id] = false;
+    delete picks['issue-' + row.dataset.id];
+    const warning = row.querySelector('[data-review-issue]');
+    if (warning) warning.textContent = 'O texto editado será conferido ao confirmar.';
     markSteps();
    }
   });
