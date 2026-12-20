@@ -591,6 +591,19 @@ function todoOf(item) {
     ${player(clipOf(item, r, {...x, audio: x.original_audio}), 'o áudio original', x.fim_ms - x.inicio_ms)}
     <div class="rm-rev-choice">${radio('sobreposicao', x.id, 'Manter esta fala' + (r.sugestao === x.id ? ' · cobre o trecho inteiro' : ''), '')}</div>
    </div>`).join('')}</div>`;
+  if (r.tipo === 'pendencia-entrega') {
+   const x = r.itens[0];
+   return `<div class="rm-vsl-context rm-vsl-review" data-review="pendencia-entrega">
+    <div class="rm-rev"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
+    <p>${esc(x.original)}</p>${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
+    ${x.pode_corrigir ? `<label class="f">Texto corrigido<textarea data-audit-text rows="4" maxlength="8000">${esc(x.novo)}</textarea></label>
+    <label class="f">Speaker<select data-audit-speaker><option value="">Escolher speaker</option>
+    ${r.speakers.map(sp => `<option value="${esc(sp)}"${sp === x.speaker ? ' selected' : ''}>Speaker ${esc(sp)}</option>`).join('')}</select></label>` : ''}
+    <details><summary>Manter trecho como está</summary>
+    <label class="f">Motivo<textarea data-audit-reason rows="2" maxlength="500" placeholder="Explique por que este trecho pode ficar."></textarea></label>
+    <button type="button" class="btn ghost" data-run="manter-pendencia-entrega">Confirmar e manter</button>
+    </details></div></div>`;
+  }
   if (r.tipo === 'alerta-roteiro') {
    const x = r.itens[0];
    return `<div class="rm-vsl-context rm-vsl-review" data-review="alerta-roteiro">
@@ -836,7 +849,7 @@ function todoOf(item) {
     list.push(rel ? {label: e.xml ? 'Salvar XML' : a.rotulo, href: files(item.pasta, rel) + '?dl=1', download: true, xml: e.xml, kind: 'baixar'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
    } else if (a.tipo === 'ajustes') list.push({label: a.rotulo, href: '#/ajustes', kind: 'ajustes'});
    else if (a.tipo === 'relatorio-final') list.push(a.arquivo ? {label: a.rotulo, href: files(item.pasta, a.arquivo), kind: 'relatorio-final'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
-   else list.push({label: a.rotulo, run: a.tipo});
+   else if (a.tipo !== 'pendencia-entrega' || item.revisao?.itens?.[0]?.pode_corrigir) list.push({label: a.rotulo, run: a.tipo});
   }
   if (item.revisao?.tipo === 'alerta-roteiro')
    list.push({label: 'Manter trecho como está', run: 'manter-alerta', ghost: true});
@@ -1092,6 +1105,14 @@ function todoOf(item) {
      if (!choice) throw Error('Escolha a fala que deve ficar.');
      body = {ids: item.revisao.itens.map(x => x.id), manter: choice.value};
     }
+    if (kind === 'pendencia-entrega' || kind === 'manter-pendencia-entrega') {
+     const manter = kind === 'manter-pendencia-entrega';
+     body = {pendencia: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'corrigir',
+      motivo: container.querySelector('[data-audit-reason]')?.value.trim(),
+      texto: container.querySelector('[data-audit-text]')?.value.trim(),
+      speaker: container.querySelector('[data-audit-speaker]')?.value};
+     kind = 'pendencia-entrega';
+    }
     if (kind === 'alerta-roteiro' || kind === 'manter-alerta') {
      const manter = kind === 'manter-alerta';
      body = {alerta: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'editar',
@@ -1194,7 +1215,7 @@ function todoOf(item) {
       for (const key of ['text-', 'why-', 'confirm-', 'issue-']) delete picks[key + id];
      stepAt = 0;
      toast('Adaptação confirmada.');
-    } else if (['sobreposicao', 'alerta-roteiro', 'kits', 'identificar', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); newSpeakers.length = 0; stepAt = 0; toast(summary ? `Revisão salva: ${summary}. O app continuou sozinho.` : 'Revisão salva. O app continuou sozinho.'); }
+    } else if (['pendencia-entrega', 'sobreposicao', 'alerta-roteiro', 'kits', 'identificar', 'mencoes', 'vozes', 'audios', 'speakers', 'modo-uso', 'oferta', 'precos'].includes(kind)) { Object.keys(picks).forEach(k => delete picks[k]); newSpeakers.length = 0; stepAt = 0; toast(summary ? `Revisão salva: ${summary}. O app continuou sozinho.` : 'Revisão salva. O app continuou sozinho.'); }
     if (kind === 'arquivar') { toast(item.arquivada ? 'Arquivada. Fica no histórico de VSL / Demandas.' : 'De volta à lista.'); }
     draw(); schedule();
    } catch (e) {

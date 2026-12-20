@@ -1,5 +1,8 @@
 # Notas de versão
 
+## 3.41.4
+- Resolva as pendências finais de modo de uso e de menções na própria tela da VSL. Ouça o trecho, corrija a fala ou mantenha o original com um motivo e continue para o XML.
+
 ## 3.41.3
 - A validação distingue preço por dia de frequência de uso. Quando houver uma pendência real, a tela da VSL abre a fala que precisa de revisão.
 
