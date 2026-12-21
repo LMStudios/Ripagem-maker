@@ -218,12 +218,36 @@ def preview_task(out,body,*,insert_kits=True):
     return {'config':cfg,'base':base,'blocos':result['blocos'],'novas_ofertas':result['novas_ofertas'],'ofertas':result['ofertas'],'revisar':result['revisar'],
             'observacao':(note+' ' if note else '')+'Somente os preços dos kits foram trocados; bônus e outros valores ficam como estão. Nenhuma voz foi gerada e os textos ainda precisam de aprovação.'}
 
+def same_kits(raw,cfg,base,price_pattern,price_key):
+    """Os kits são os mesmos e só os preços mudam: troca o número dentro da fala original.
+
+    Reescrever a frase por um modelo apagava o resto dela ("When that number hits zero, the price snaps back to $79"
+    virava "That works out to $49 a bottle"). None = a oferta não foi reconhecida assim; segue o modelo completo."""
+    from . import kits_otimizacao as K
+    try:
+        result=K.adapt(raw,cfg,sentences,other_kits=True)
+    except ValueError:
+        return None
+    if not result['blocos']:return None
+    cfg={**cfg,'moeda':result['moeda'],'dias_origem':'informado' if cfg['dias_por_frasco'] else 'ausente','mapa_precos':result['mapa_precos']}
+    items=result['blocos'];allowed=set()
+    if cfg.get('preco_cheio') or cfg['dias_por_frasco']:
+        # Economia, desconto e custo por dia só são refeitos com dado confirmado; o resto fica como está.
+        extra,allowed=derived(raw,[b for b in items if b['preco_detectado']],{k['original']:k for k in cfg['kits']},cfg,price_pattern,price_key,result['moeda'])
+        items=sorted(items+[r for r in extra if not r['pendente'] and r['novo']!=r['text']],key=lambda r:r['start'])
+    cfg['valores_permitidos']=sorted(allowed)
+    return {'config':cfg,'base':base,'blocos':items,'novas_ofertas':result['novas_ofertas'],'ofertas':result['ofertas'],'revisar':result['revisar'],'derivados_pendentes':[],
+            'observacao':'Só os preços dos kits foram trocados, dentro da fala original. Bônus e outros valores ficam como estão. Nenhuma voz foi gerada.'}
+
 def preview(out,body,price_pattern,price_key,*,combined=False):
     if not (OT.active(out) or combined):raise ValueError('Escolha Otimização de preços e kits no início.')
     from . import kits_otimizacao as K
     if K.is_task(body.get('demanda','')):return preview_task(out,body)
     if OT.price_start(out) is not None:raise ValueError('Altere os valores em Preços da segunda metade. As quantidades dos kits são preservadas.')
     cfg=config(body);base=fingerprint(out);plan=T.load(out);raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
+    if all(k['original']==k['quantidade'] for k in cfg['kits']):
+        same=same_kits(raw,cfg,base,price_pattern,price_key)
+        if same:return same
     source=blocks(raw,price_pattern,price_key);product=plan.get('produto_novo') or plan['produto']
     tiers={r['original']:r for r in cfg['kits']};items=[];detected=set()
     currencies={c for b in source if b['quantidade'] in tiers for c in b['moedas']}

@@ -228,7 +228,8 @@ def swap_name(sw, picks, novo):
             k += size
         else:
             out.append(sw[k]["text"]); k += 1
-    return " ".join(out)
+    from plataforma.mencoes import fix_article
+    return fix_article(" ".join(out), [" ".join(w["text"].strip(".,!?;:\"'()") for w in sw[i:i + size]) for i, size, _ in picks], novo)
 
 
 def find_phrases(d, product, aliases="", novo=""):

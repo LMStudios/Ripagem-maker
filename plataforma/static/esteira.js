@@ -777,34 +777,26 @@ function todoOf(item) {
   </section>`;
  }
 
- // Troca de modo de uso: respondida antes de começar, para o projeto não terminar sem adaptar o modo de uso.
+ // Forma do produto novo: respondida uma vez por produto. O app ouve a VSL e decide sozinho se o modo de uso muda.
  function usageQuestionHTML(c) {
-  const options = first => `<option value="">${first}</option>` + (c.formas || []).map(f => `<option value="${esc(f.valor)}">${esc(f.rotulo)}</option>`).join('');
   return `<fieldset class="rm-vsl-usage" data-usage-question>
    <legend>${esc(c.rotulo)}</legend>
-   <p class="small mute">Exemplo: a VSL fala de gotas e o produto novo é em cápsulas. Com a troca, o app encontra as frases de uso e pede a sua conferência antes de gerar as falas.</p>
-   <div class="rm-rev-choice" role="radiogroup">
-    <label><input type="radio" name="rm-usage" value="nao"> Não, mesma forma e mesmo modo de uso</label>
-    <label><input type="radio" name="rm-usage" value="sim"> Sim, muda</label>
+   <p class="small mute">O app compara com a forma da VSL e adapta as frases de uso sozinho. A resposta fica na ficha: as próximas VSLs deste produto não perguntam.</p>
+   <div data-usage-detail>
+    <label class="f">Forma do produto novo<select data-usage="forma_destino"><option value="">Escolha</option>${(c.formas || []).map(f => `<option value="${esc(f.valor)}">${esc(f.rotulo)}</option>`).join('')}</select></label>
+    <label class="f" data-ajuda="Copie do rótulo ou da ficha do produto. Se não souber, deixe vazio: o app tira a dose antiga e usa uma frase neutra, sem inventar.">Como se usa (opcional)<textarea data-usage="uso_novo" rows="2" maxlength="1000" placeholder="Ex.: Take 10 drops under your tongue every morning."></textarea></label>
    </div>
-   <div data-usage-detail hidden>
-    <div class="row"><label class="f">Forma na VSL original<select data-usage="forma_origem">${options('Escolha')}</select></label>
-    <label class="f">Forma do produto novo<select data-usage="forma_destino">${options('Escolha')}</select></label></div>
-    <label class="f" data-ajuda="Copie da task ou da ficha do produto. Se não souber, deixe vazio: o app não inventa e pede a sua conferência nas frases de uso.">Modo de uso do produto novo (opcional)<textarea data-usage="uso_novo" rows="2" maxlength="1000" placeholder="Ex.: tome 2 cápsulas por dia com água"></textarea></label>
-   </div>
+   <label class="rm-usage-clean"><input type="checkbox" name="rm-usage" value="nao"> Trocar só o nome nesta VSL, sem mexer no modo de uso</label>
   </fieldset>`;
  }
 
  function readUsageQuestion(container) {
   const box = container.querySelector('[data-usage-question]');
   if (!box) return {};
-  const answer = box.querySelector('[name="rm-usage"]:checked')?.value;
-  if (!answer) throw Error('Responda se o produto novo tem outra forma ou outro modo de uso.');
-  if (answer === 'nao') return {troca_uso: 'nao'};
+  if (box.querySelector('[name="rm-usage"]').checked) return {troca_uso: 'nao'};
   const value = key => box.querySelector(`[data-usage="${key}"]`).value.trim();
-  if (!value('forma_origem') || !value('forma_destino')) { box.querySelector('[data-usage="forma_origem"]').focus(); throw Error('Escolha a forma original e a forma nova.'); }
-  if (value('forma_origem') === value('forma_destino')) throw Error('A forma original e a nova precisam ser diferentes.');
-  return {troca_uso: 'sim', forma_origem: value('forma_origem'), forma_destino: value('forma_destino'), uso_novo: value('uso_novo')};
+  if (!value('forma_destino')) { box.querySelector('[data-usage="forma_destino"]').focus(); throw Error('Escolha a forma do produto novo.'); }
+  return {troca_uso: 'auto', forma_destino: value('forma_destino'), uso_novo: value('uso_novo')};
  }
 
  function contextHTML(item, newSpeakers) {
@@ -954,7 +946,7 @@ function todoOf(item) {
    const usageBox = body.querySelector('[data-usage-question]');
    if (usageBox) {
     // A tela se redesenha sozinha a cada poucos segundos: a resposta em andamento não pode sumir.
-    const sync = () => { usageBox.querySelector('[data-usage-detail]').hidden = usageBox.querySelector('[name="rm-usage"]:checked')?.value !== 'sim'; };
+    const sync = () => { usageBox.querySelector('[data-usage-detail]').hidden = usageBox.querySelector('[name="rm-usage"]').checked; };
     if (usage?.answer) usageBox.querySelector(`[name="rm-usage"][value="${usage.answer}"]`).checked = true;
     for (const [k, v] of Object.entries(usage?.fields || {})) { const n = usageBox.querySelector(`[data-usage="${k}"]`); if (n) n.value = v; }
     usageBox.addEventListener('change', sync); sync();

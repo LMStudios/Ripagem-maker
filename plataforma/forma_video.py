@@ -24,6 +24,20 @@ def detect(out):
     return P.detect([' '.join(w['text'] for w in group) for group in FV.sentences(words)])
 
 
+ALIKE = {'dropper', 'liquid'}  # gotas e líquido se usam do mesmo jeito na fala
+
+
+def different(out, target):
+    """Forma que a VSL vende, quando não é a do produto novo e a transcrição mostra isso com segurança; senão ''."""
+    if target not in F.FORMS:
+        return ''
+    found = detect(out) or {}
+    form = found.get('forma')
+    if not form or found.get('confianca') not in ('alta', 'media') or form == target or {form, target} == ALIKE:
+        return ''
+    return form
+
+
 def state(out):
     saved = load(out)
     found = detect(out)

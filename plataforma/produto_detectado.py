@@ -13,7 +13,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 
-from .mencoes import compact, is_common_speech_word
+from .mencoes import compact, is_common_speech_word, is_drug
 
 _DEMONYMS = frozenset("""
 american americans brazilian brazilians korean koreans japanese chinese indian indians mexican mexicans canadian canadians
@@ -206,6 +206,8 @@ def rank(words, *, limit=6):
                 break
         else:
             groups.append({'key': key, 'keys': {key}, 'spelled': Counter(spelled[key])})
+
+    groups = [g for g in groups if not is_drug(g['key'])]
 
     # 3. Conta todas as ocorrências (qualquer capitalização) e o contexto de produto.
     lead = [' '.join(keys[max(0, i - 2):i]) for i in range(len(tokens))]

@@ -48,7 +48,7 @@ def validate(config, prices):
             O.config({'demanda': demand, **extra})
     requested = config.get('forma') or {}
     # A demanda pode trazer a troca de forma; o que foi preenchido na tela tem prioridade.
-    if not requested.get('ativo') and (parsed.get('forma') or {}).get('ativo') and not prices:
+    if not requested.get('ativo') and config.get('manter_uso') is not True and (parsed.get('forma') or {}).get('ativo') and not prices:
         requested = parsed['forma']
     form = FORMS.normalize(requested)
     voices = config.get('vozes', {})
@@ -65,7 +65,10 @@ def validate(config, prices):
     return {**extra, **({'forma_produto': product_form} if product_form else {}), 'avisos_demanda': parsed['avisos'],
             'pasta': '' if optional else str(Path(root).resolve()), 'demanda': demand, 'forma': form,
             'vozes': voices, 'autoriza': True, 'fluxo_squad': config.get('fluxo_squad') is True, 'renderizar_video': config.get('renderizar_video') is True,
-            'aguardar_vozes': config.get('aguardar_vozes') is True}
+            'aguardar_vozes': config.get('aguardar_vozes') is True,
+            # Forma do produto novo informada na demanda, e o pedido explícito de não mexer no modo de uso.
+            **({'forma_nova': config['forma_nova']} if config.get('forma_nova') in FORMS.FORMS else {}),
+            **({'manter_uso': True} if config.get('manter_uso') is True else {})}
 
 
 NAME_MESSAGE = 'Confirme o nome do produto original para o app buscar as frases.'
@@ -228,16 +231,13 @@ def resume_on_edit(out, action):
 
 
 def adapt_usage(job, out, plan, state):
-    """Troca de modo de uso sem o editor: o Gemini reescreve as falas pendentes e as que passam na mesma
-    conferência da confirmação manual ficam confirmadas. Só sobra para o editor o que não deu para adaptar.
+    """Troca de modo de uso sem o editor: a IA lê cada trecho com sinal de uso, decide se fala do produto e reescreve
+    (plataforma/uso_ia.py). Inclui as frases que ficariam com o áudio original, antes de gastar com vozes.
 
-    Cada fala é enviada uma vez (forma_ia_aplicada); devolve (plano, aviso para o editor ou '')."""
-    from . import credenciais as C, fichas as FI, gemini_formas as GF
-    pending = {row['id'] for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')
-               and not row.get('speaker_pendente')}
-    if not pending:
-        return plan, ''
-    memory = {(r['original'], r['base']): r for r in FI.adaptations_for(plan) if not r['revisar']}
+    Só sobra para o editor o que não passou na conferência. Devolve (plano, aviso para o editor ou '')."""
+    from . import credenciais as C, fichas as FI, uso_ia as UI
+    pending = {row['id'] for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')}
+    memory = {(r['original'], r['base']): r for r in FI.adaptations_for(plan) if not r['revisar']} if pending else {}
     for row in plan['itens']:
         base = row.get('base_novo') or row['original']
         example = memory.get((row['original'], base))
@@ -249,34 +249,37 @@ def adapt_usage(job, out, plan, state):
         except ValueError:
             continue
         pending.remove(row['id'])
-    if not pending:
+    if not UI.undecided(out, plan):
         return plan, ''
     try:
         key = C.key('gemini')
     except RuntimeError:
         return plan, ('Falta adaptar o modo de uso. Para o app adaptar sozinho, coloque a chave do Gemini em '
-                      'Ajustes → Integrações e APIs; ou adapte as falas em Falas.')
-    note = ''
-    fresh = {row['id'] for row in plan['itens'] if row['id'] in pending and not row.get('forma_ia_aplicada')}
-    if fresh:
-        job.step = 'Adaptando o modo de uso das falas'
-        try:
-            result = GF.generate(job, out, key, only_pending=True)
-            ready = [item['id'] for item in result['itens'] if item['id'] in fresh and not item['pendente'] and item['texto']]
-            if ready:
-                GF.apply(out, ready)
-        except M.Cancelled:
-            raise
-        except ValueError as error:
-            note = str(error)
-    # Rascunhos do Gemini (desta vez ou de antes) que passam nas mesmas checagens viram confirmados.
-    for row in T.load(out)['itens']:
-        if row['id'] in pending and row.get('forma_ia_aplicada') and not row.get('forma_confirmada'):
-            try:
-                T.save(out, [{'id': row['id'], 'forma_confirmada': True}], aprender_forma=False)
-            except ValueError:
-                continue
-    return T.load(out), note
+                      'Ajustes → Integrações e APIs; ou adapte as falas em Falas.') if pending else ''
+    job.step = 'Adaptando o modo de uso das falas'
+    try:
+        UI.run(job, out, key)
+    except ValueError as error:
+        return T.load(out), str(error)
+    return T.load(out), ''
+
+
+def discover_form(out, config, product):
+    """A VSL vende uma forma e o produto novo é de outra: liga a troca de modo de uso sem perguntar.
+
+    A forma do produto novo vem da ficha da equipe (respondida uma vez) ou da demanda; a da VSL, da transcrição."""
+    from . import fichas as FI, forma_video as FVID
+    if (config.get('forma') or {}).get('ativo') or config.get('manter_uso') or not product:
+        return None
+    try:
+        sheet = FI.get(product) or {}
+    except (OSError, ValueError):
+        sheet = {}
+    target = config.get('forma_nova') or sheet.get('forma')
+    found = FVID.different(out, target)
+    if not found:
+        return None
+    return FORMS.normalize({'ativo': True, 'origem': found, 'destino': target, **FI.usage_for(product, target)})
 
 
 def candidates(plan):
@@ -515,11 +518,18 @@ def run(job, out):
         plan = T.load(out)
         if not state['textos']:
             destination = plan.get('produto_novo')
+            if not prices and not (plan.get('forma') or {}).get('ativo'):
+                found = discover_form(out, config, destination)
+                if found:
+                    config['forma'] = found
+                    state['forma_automatica'] = {'origem': found['origem'], 'destino': found['destino']}
+                    T.write(path(out), state)
             form = config.get('forma') or {}
-            if not prices and destination and form.get('ativo') and form.get('uso_novo'):
+            if not prices and destination and form.get('ativo'):
+                # A forma fica na ficha mesmo sem instrução de uso: a próxima VSL deste produto não pergunta.
                 try:
                     sheet = FI.get(destination) or {}
-                    if sheet.get('forma') in (None, form['destino']) and not sheet.get('uso_novo'):
+                    if sheet.get('forma') in (None, form['destino']) and not (sheet.get('forma') and sheet.get('uso_novo')):
                         FI.from_form(destination, form)
                 except (OSError, ValueError):
                     pass
@@ -556,6 +566,8 @@ def run(job, out):
             plan, usage_note = adapt_usage(job, out, plan, state)
         else:
             usage_note = ''
+        if usage_note and transient(ValueError(usage_note)):
+            raise ValueError(usage_note)  # internet ou limite do Gemini: tenta de novo sozinho, antes de gastar com vozes
         if config.get('fluxo_squad') and any(row.get('forma_pendente') and not row.get('forma_confirmada')
                                              for row in candidates(plan)):
             left = sum(1 for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada'))

@@ -504,11 +504,21 @@ def missing_fields(demand):
     return missing
 
 
-USAGE_QUESTION = 'O produto novo tem outra forma ou outro modo de uso?'
+USAGE_QUESTION = 'Em que forma é o produto novo?'
+
+
+def product_form(name):
+    """Forma do produto novo já respondida pela equipe (ficha), ou ''."""
+    from . import fichas as FI
+    try:
+        return (FI.get(name or '') or {}).get('forma') or ''
+    except (OSError, ValueError):
+        return ''
 
 
 def usage_question_open(demand):
-    """A troca de modo de uso é decidida antes de começar: sem resposta, o projeto terminaria sem adaptar o modo de uso."""
+    """O app só precisa saber a forma do produto novo, uma vez por produto: depois de ouvir a VSL ele compara e
+    decide sozinho se o modo de uso muda (automatico.discover_form)."""
     if demand.get('tipo_trabalho') in ('otimizacao', 'ml') or prices_only(demand):
         return False
     form = demand.get('forma') or {}
@@ -516,7 +526,9 @@ def usage_question_open(demand):
         return False
     if demand.get('troca_uso') is None and NO_USAGE_CHANGE.search(str(demand.get('modo_uso') or '')):
         return False  # a demanda já diz por escrito que não muda
-    return demand.get('troca_uso') != 'nao'
+    if demand.get('troca_uso') == 'auto' and form.get('destino'):
+        return False
+    return demand.get('troca_uso') != 'nao' and not product_form(demand.get('produto_novo'))
 
 
 NO_USAGE_CHANGE = re.compile(r'^\s*(?:n[aã]o\b|nenhuma?\b|sem (?:troca|mudan[cç]a|altera[cç][aã]o)|mesm[oa]s?\b|igual|mant[eé]m|manter)', re.I)
@@ -525,6 +537,15 @@ NO_USAGE_CHANGE = re.compile(r'^\s*(?:n[aã]o\b|nenhuma?\b|sem (?:troca|mudan[c�
 def usage_answer(demand):
     """'sim', 'nao' ou '' (sem resposta): o que já se sabe sobre a troca de modo de uso desta demanda."""
     form = demand.get('forma') or {}
+    target = form.get('destino') or product_form(demand.get('produto_novo'))
+    if demand.get('troca_uso') != 'nao' and target and not form.get('origem'):
+        out = project_dir(demand)
+        if out:
+            from . import forma_video as FVID
+            try:
+                return 'sim' if FVID.different(out, target) else 'nao'
+            except (OSError, ValueError):
+                return ''
     if demand.get('troca_uso') in ('sim', 'nao'):
         return demand['troca_uso']
     if form.get('origem') and form.get('destino'):
@@ -538,14 +559,20 @@ def form_options():
 
 
 def _usage_answer(clean):
-    """troca_uso=nao, ou sim com forma original e nova (o modo de uso novo só entra se o editor escrever)."""
+    """auto com a forma do produto novo (o app compara com a VSL), nao para não mexer no modo de uso, ou sim com as
+    duas formas. O modo de uso novo só entra se o editor escrever."""
     from . import formas as FORMS
     answer = clean.pop('troca_uso')
     source, target, usage = clean.pop('forma_origem', ''), clean.pop('forma_destino', ''), clean.pop('uso_novo', '')
     if answer == 'nao':
         return {'troca_uso': 'nao', 'forma': {}, 'modo_uso': 'Sem troca de modo de uso'}
+    if answer == 'auto':
+        if target not in FORMS.FORMS:
+            raise ValueError('Escolha a forma do produto novo.')
+        return {'troca_uso': 'auto', 'forma': {'destino': target}, 'uso_novo': usage,
+                'modo_uso': 'Produto novo: ' + next(o['rotulo'] for o in form_options() if o['valor'] == target).lower()}
     if answer != 'sim':
-        raise ValueError('Responda se o produto novo tem outra forma ou outro modo de uso.')
+        raise ValueError('Responda em que forma é o produto novo.')
     if source not in FORMS.FORMS or target not in FORMS.FORMS:
         raise ValueError('Escolha a forma original e a forma nova do produto.')
     FORMS.normalize({'ativo': True, 'origem': source, 'destino': target, 'uso_novo': usage})
@@ -1000,7 +1027,7 @@ def set_fields(did, values):
     clean = {k: re.sub(r'\s+', ' ', str(v or '')).strip()[:1000 if k == 'uso_novo' else 400] for k, v in values.items()}
     usage = _usage_answer(clean) if 'troca_uso' in clean else {}
     if not usage and any(k in clean for k in ('forma_origem', 'forma_destino', 'uso_novo')):
-        raise ValueError('Responda se o produto novo tem outra forma ou outro modo de uso.')
+        raise ValueError('Responda em que forma é o produto novo.')
     if 'vsl_url' in clean and clean['vsl_url'] and not URL.fullmatch(clean['vsl_url']):
         raise ValueError('Cole o link completo da VSL.')
     if 'video_local' in clean and clean['video_local'] and not Path(clean['video_local']).is_absolute():
@@ -1013,7 +1040,16 @@ def set_fields(did, values):
         if 'modo_uso' in clean:
             clean['forma'] = form_change(clean['modo_uso'])
             clean['troca_uso'] = 'sim' if clean['forma'] else current.get('troca_uso')
-        return update(did, **clean, **usage, editados=edited, bloqueio=None)
+        saved = update(did, **clean, **usage, editados=edited, bloqueio=None)
+        if usage.get('troca_uso') == 'auto' and saved.get('produto_novo'):
+            # Respondida uma vez: as próximas VSLs deste produto, de qualquer editor, não perguntam.
+            from . import fichas as FI
+            try:
+                if not product_form(saved['produto_novo']):
+                    FI.save(saved['produto_novo'], {'forma': usage['forma']['destino'], 'uso_novo': usage['uso_novo']})
+            except (OSError, ValueError):
+                pass
+        return saved
 
 
 def archive(did, value=True):
@@ -1280,6 +1316,7 @@ def automatic_config(demand, prefs):
         form = {'ativo': False}
     return {'fluxo_squad': bool(demand.get('squad_identidade')), 'pasta': demand.get('pasta_takes') or ('' if demand.get('tipo_trabalho') == 'otimizacao' else find_takes(demand, prefs)), 'demanda': demand.get('oferta', ''),
             'forma': form, 'vozes': dict(prefs['vozes']), 'autoriza': True,
+            'forma_nova': (demand.get('forma') or {}).get('destino') or '', 'manter_uso': demand.get('troca_uso') == 'nao',
             'renderizar_video': prefs['renderizar_video'], 'pasta_opcional': True,
             # Preparada sozinha: as vozes gastam créditos e esperam o editor, salvo se ele liberou tudo nos Ajustes.
             'aguardar_vozes': bool(demand.get('preparo_automatico') and not prefs['autoriza_consumo'] and not demand.get('autorizado'))}
@@ -1881,6 +1918,11 @@ def _view(did, demand=None, *, detailed=False):
     block = demand.get('bloqueio')
     if out:
         state = info | project_state(out, detailed=detailed)
+        from . import automatico as AUTO
+        found = (AUTO.load(out) or {}).get('forma_automatica')
+        if found:
+            names = {o['valor']: o['rotulo'] for o in form_options()}
+            state['modo_uso'] = f"{names[found['origem']]} → {names[found['destino']].lower()} (o app percebeu na VSL)"
         if demand.get('squad_status') == 'em_ajustes':
             from . import ciclo_revisao as CR
             back = CR.last_return(out)

@@ -96,6 +96,7 @@ def load(out):
 def build(out,product,include_prices=False,form_config=None,only_prices=False):
     with LOCK:
         from . import otimizacao as OT
+        from . import mencoes as MC
         only_prices=bool(only_prices or OT.active(out))
         if only_prices:include_prices=True
         candidates=[]
@@ -117,7 +118,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
                 same=next((r for r in phrases if r['start']==p['start'] and r['end']==p['end'] and r['text']==p['text']),None)
                 changed=p.get('novo') or p['text']
                 if meta.get('produto_novo'):
-                    changed=re.sub(r'(?<!\w)'+re.escape(product)+r'(?!\w)',lambda _:meta['produto_novo'],changed,flags=re.I)
+                    changed=MC.swap_name(changed,[product],meta['produto_novo'])
                 if same:
                     same.update(novo=changed,origem='produto_e_preco')
                     for key in ('ofertas_incluidas', 'kits_inseridos', 'revisar'):
@@ -141,7 +142,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
                 old_name=p.get('produto_novo')
                 if old_name and old_name!=meta.get('produto_novo'):p['novo']=p['novo'].replace(old_name,meta.get('produto_novo') or product)
                 phrases.append(p)
-        if not only_prices:phrases= formas.augment(phrases,raw,form,[product]+[a.strip() for a in str(meta.get('produto_aliases') or '').split(',')],meta.get('produto_novo') or '')
+        if not only_prices:phrases= formas.augment(phrases,raw,form,MC.names(product,meta.get('produto_aliases')),meta.get('produto_novo') or '')
         old={r['id']:r for r in previous.get('itens',[]) if previous.get('somente_valores',False)==only_prices}
         info=probe(source(out));rows=[]
         for p in sorted(phrases,key=lambda r:r['start']):
@@ -199,12 +200,8 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
         return plan
 
 def form_original_text(plan,row):
-    from .mencoes import names
-    product=plan.get('produto_novo')
-    old=sorted(names(plan.get('produto'),plan.get('produto_aliases')),key=len,reverse=True)
-    if not product or not old:return row['original']
-    pattern=r'(?<!\w)(?:'+ '|'.join(map(re.escape,old)) +r')(?!\w)'
-    return re.sub(pattern,lambda _:product,row['original'],flags=re.I)
+    from .mencoes import names,swap_name
+    return swap_name(row['original'],names(plan.get('produto'),plan.get('produto_aliases')),plan.get('produto_novo'))
 
 
 def save(out,updates,*,aprender_forma=True):

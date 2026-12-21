@@ -411,7 +411,7 @@ def clean_spellings(values, name=''):
     for value in values:
         text = re.sub(r'\s+', ' ', str(value or '')).strip() if isinstance(value, (str, int, float)) else ''
         key = MC.compact(text)
-        if not key or key in seen or len(text) > MAX_NAME:
+        if not key or key in seen or len(text) > MAX_NAME or MC.is_drug(text):
             continue
         seen.add(key)
         result.append(text)
