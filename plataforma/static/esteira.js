@@ -704,19 +704,21 @@ function todoOf(item) {
    setTimeout(() => loadAccountVoices(r.provider || 'elevenlabs'), 0);
    return `<div class="rm-vsl-review" data-review="vozes" data-provider="${esc(r.provider || 'elevenlabs')}">
     <p class="small mute">Ouça a amostra e escolha quem grava as falas novas. Clonar usa a voz do próprio speaker. Não precisa copiar ID.</p>
-    ${r.speakers.map(x => `<div class="rm-rev" data-speaker="${esc(x.speaker)}">
+    ${[...r.speakers].sort((a,b)=>Number(!!a.referencia)-Number(!!b.referencia)).map(x => `<div class="rm-rev" data-speaker="${esc(x.speaker)}">
      <div class="rm-rev-top"><b>Speaker ${esc(x.speaker)}</b>${x.voz_recusada ? `<span class="small mute">Voz recusada: <code>${esc(x.voz_recusada)}</code></span>` : ''}</div>
      ${x.amostra ? player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker) : ''}
      ${x.aviso ? `<p class="small warn-text">${esc(x.aviso)}</p>` : ''}
+     ${x.comparar ? `<p>Comparar com speaker ${esc(x.referencia)}</p>${player(files(item.pasta,x.comparar),'referência '+x.referencia)}` : ''}
      ${x.pendentes ? `<details><summary>Continuar com o áudio original</summary>
       <p>${x.pendentes} fala(s) deste speaker manterão o áudio original e ficarão marcadas no XML para revisão.</p>
       <label><input type="checkbox" data-accept-original> Aceito manter o áudio original nessas falas</label>
       <button type="button" class="btn ghost" data-run="pular-voz-recusada" disabled>Confirmar e continuar</button>
      </details>` : ''}
-     <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-atual="${esc(x.atual || '')}">
+     <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-ref="${esc(x.referencia || '')}" data-atual="${esc(x.atual || '')}">
+      ${x.pendentes ? '<option value="__original">Manter áudio original e marcar no XML</option>' : ''}
       ${!x.clonavel && !x.atual ? '<option value="" selected disabled>Escolha uma voz</option>' : ''}
-      ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)} (recomendado)</option>` : ''}
-      ${x.atual ? `<option value="${esc(x.atual)}" selected>Voz já usada neste speaker</option>` : ''}
+      ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)}${x.loop15 ? ' · repetir até 15 s' : ' (recomendado)'}</option>` : ''}
+      ${x.atual ? `<option value="${esc(x.atual)}" selected>${x.referencia ? 'Sugestão · Speaker '+esc(x.referencia) : 'Voz já usada neste speaker'}</option>` : ''}
       <optgroup label="Vozes da sua conta" data-voice-list><option disabled>Carregando as vozes da conta…</option></optgroup>
       <option value="__colar">Colar um ID…</option>
      </select></label>
@@ -749,7 +751,7 @@ function todoOf(item) {
    if (!got || got.loading) continue;
    const voices = got.voices || [];
    const known = voices.find(v => v.id === atual);
-   if (known) { const saved = select.querySelector(`option[value="${CSS.escape(atual)}"]:not([data-conta])`); if (saved) saved.textContent = known.nome + ' (já usada neste speaker)'; }
+   if (known) { const saved = select.querySelector(`option[value="${CSS.escape(atual)}"]:not([data-conta])`); if (saved) saved.textContent = known.nome + (select.dataset.ref ? ' · sugestão '+select.dataset.ref : ' (já usada neste speaker)'); }
    group.innerHTML = got.erro ? `<option disabled>${esc(got.erro)}</option>` : voices.length
     ? voices.filter(v => v.id !== atual).map(v => `<option value="${esc(v.id)}" data-conta>${esc(v.nome)}${v.tipo === 'clonada' ? ' · sua' : ''}</option>`).join('')
     : '<option disabled>Nenhuma voz na conta</option>';
@@ -763,7 +765,7 @@ function todoOf(item) {
   const paste = root.querySelector(`[data-voice-paste="${CSS.escape(select.dataset.voice)}"]`);
   if (paste) { paste.hidden = select.value !== '__colar'; if (voicePicks['vp-' + select.dataset.voice]) paste.value = voicePicks['vp-' + select.dataset.voice]; }
   const keep = root.querySelector(`[data-voice-default="${CSS.escape(select.dataset.voice)}"]`);
-  if (keep) { keep.disabled = select.value === 'CLONAR'; if (keep.disabled) keep.checked = false; }
+  if (keep) { keep.disabled = ['CLONAR','__original'].includes(select.value); if (keep.disabled) keep.checked = false; }
  }
 
  // Task do Squad: a previsão sai depois da transcrição, com a quantidade de menções contada pelo app.
@@ -1197,15 +1199,17 @@ function todoOf(item) {
      }
     }
     if (kind === 'vozes') {
-     const vozes = {};
+     const vozes = {}, originais = [];
      for (const input of document.querySelectorAll('[data-review="vozes"] [data-voice]')) {
       let v = input.value.trim();
       if (v === '__colar') { const paste = document.querySelector(`[data-voice-paste="${CSS.escape(input.dataset.voice)}"]`); v = paste.value.trim(); if (!v) { paste.focus(); throw Error('Cole o Voice ID do speaker ' + input.dataset.voice + '.'); } }
       if (!v) { input.focus(); throw Error('Escolha a voz de cada speaker.'); }
+      if(v==='__original'){ originais.push(input.dataset.voice); continue; }
       vozes[input.dataset.voice] = v;
      }
      const defaults = [...document.querySelectorAll('[data-review="vozes"] [data-voice-default]')];
-     body = {vozes, padrao: defaults.filter(c => c.checked).map(c => c.dataset.voiceDefault)};
+     if(originais.length && !window.confirm('Manter o áudio original de '+originais.join(', ')+' e marcar esses trechos no XML para revisão?')) return;
+     body = {vozes, originais, aceita_audio_original:originais.length>0, padrao: defaults.filter(c => c.checked).map(c => c.dataset.voiceDefault)};
      summary = Object.values(vozes).includes('CLONAR') ? 'as vozes marcadas serão clonadas na geração' : '';
     }
     item = await act(item.id, kind, body);

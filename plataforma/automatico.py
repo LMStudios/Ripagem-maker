@@ -640,6 +640,9 @@ def run(job, out):
                     for target in [config] + ([saved['config']] if saved else []):
                         target['vozes'] = {sp: v for sp, v in target['vozes'].items() if sp not in refused}
                         target['clonar'] = sorted(set(target.get('clonar') or []) - refused)
+                        if short_samples and provider=='elevenlabs':
+                            attempted=short_samples & clone
+                            target['loop_15_recusado']=sorted(set(target.get('loop_15_recusado',[])) | attempted)
                         target['clone_recusado'] = sorted(set(target.get('clone_recusado') or []) | refused)
                     if saved:
                         T.write(path(out), saved)
@@ -661,6 +664,8 @@ def run(job, out):
                 if blocked:
                     reasons.append('O ElevenLabs bloqueou a voz de: ' + ', '.join(sorted(blocked)) + '. Escolha outra voz autorizada.')
                 if short_samples:
+                    from .comparar_amostras import preparar
+                    preparar(out)
                     reasons.append('A amostra é curta demais para clonar a voz de: ' + ', '.join(sorted(short_samples)) +
                                    '. Escolha uma voz existente ou mantenha o áudio original.')
                 if unverified - blocked:

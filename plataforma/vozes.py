@@ -145,12 +145,36 @@ def retrying(call,job=None,label='Serviço de voz',*,only_rate_limit=False,delay
                 if job is not None and job.cancel:raise M.Cancelled()
                 (sleep or time.sleep)(min(.25,max(0,deadline-time.monotonic())))
 
+def amostra_15s(path, pasta, job=None):
+    """Usa só a referência de clonagem, sem alterar o áudio da montagem."""
+    import subprocess
+    duracao=T.probe(path)['duration']
+    if duracao>=15:
+        return Path(path)
+    if not duracao or duracao<=0:
+        raise ValueError('Amostra sem áudio utilizável.')
+    destino=Path(pasta)/'amostra-15s.mp3'
+    cmd=[M.FFMPEG,'-nostdin','-v','error','-y','-i',str(path),'-map','0:a:0','-af',
+         'aresample=44100,aformat=channel_layouts=mono,aloop=loop=-1:size=661500,atrim=end_sample=661500,asetpts=N/SR/TB',
+         '-t','15','-c:a','libmp3lame','-b:a','192k',str(destino)]
+    if job is not None:
+        M.run_proc(job,cmd)
+    else:
+        subprocess.run(cmd,timeout=45,check=True)
+    if T.probe(destino)['duration']<14.99:
+        raise ValueError('Não foi possível completar os 15 segundos da amostra.')
+    return destino
+
 def clone(provider,key,path,label,job=None):
     if provider=='elevenlabs':
         def add():
-            with open(path,'rb') as fp:r=requests.post('https://api.elevenlabs.io/v1/voices/add',headers={'xi-api-key':key},data={'name':label,'remove_background_noise':'true'},files=[('files',(Path(path).name,fp,'audio/mpeg'))],timeout=(20,180))
+            with open(referencia,'rb') as fp:r=requests.post('https://api.elevenlabs.io/v1/voices/add',headers={'xi-api-key':key},data={'name':label,'remove_background_noise':'true'},files=[('files',(Path(path).name,fp,'audio/mpeg'))],timeout=(20,180))
             return response_ok(r,key).json()
-        data=retrying(add,job,'Clonagem',only_rate_limit=True);voice=data.get('voice_id')
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory(prefix='ripagem-voz-') as pasta:
+            referencia=amostra_15s(path,pasta,job)
+            data=retrying(add,job,'Clonagem',only_rate_limit=True)
+        voice=data.get('voice_id')
         if not voice:raise ValueError('ElevenLabs não retornou o identificador da voz.')
         return voice,bool(data.get('requires_verification'))
     if T.probe(path)['duration']<10:raise ValueError('MiniMax exige pelo menos 10 segundos de amostra deste speaker. Use um ID de voz existente ou outro trecho.')
