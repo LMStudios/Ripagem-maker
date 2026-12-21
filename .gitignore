@@ -16,6 +16,10 @@
 !/plataforma/*.py
 !/plataforma/srt_perfil_golden_brain.json
 !/plataforma/static
+!/plataforma/executor
+/plataforma/executor/*
+!/plataforma/executor/*.py
+!/plataforma/executor/*.html
 !/electron
 /electron/*
 !/electron/*.cjs
@@ -70,3 +74,13 @@ node_modules/
 *.pfx
 .supabase/
 .temp/
+
+# Skill /ripagem e documentação do executor
+!/.claude
+/.claude/*
+!/.claude/skills
+/.claude/skills/*
+!/.claude/skills/ripagem
+!/docs
+/docs/*
+!/docs/ripagem

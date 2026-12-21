@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Ripagem · Revisão</title>
+<style>
+:root{
+  --bg:#05070b; --painel:#0c1118; --painel2:#121a24; --linha:#1d2733; --texto:#e8eef5; --sutil:#8a97a8;
+  --miami:#19c8ff; --miami-forte:#00a6e6; --miami-fundo:rgba(25,200,255,.12);
+  --ok:#3ddc97; --alerta:#ffb547; --ruim:#ff5f6d; --rosa:#ff4fa3;
+  --raio:12px; --sombra:0 8px 30px rgba(0,0,0,.35);
+  color-scheme:dark;
+}
+html[data-tema=claro]{
+  --bg:#f4f7fb; --painel:#ffffff; --painel2:#eef3f8; --linha:#d9e2ec; --texto:#0d1621; --sutil:#5b6b7d;
+  --miami:#0091cf; --miami-forte:#007bb0; --miami-fundo:rgba(0,145,207,.10); --sombra:0 6px 20px rgba(13,22,33,.08);
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--texto);font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;cursor:pointer;border:1px solid var(--linha);background:var(--painel2);color:var(--texto);border-radius:10px;padding:9px 14px;min-height:40px}
+button:hover:not(:disabled){border-color:var(--miami)}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--miami);outline-offset:2px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.primario{background:var(--miami);border-color:var(--miami);color:#001018;font-weight:650}
+.primario:hover:not(:disabled){background:var(--miami-forte)}
+.perigo{border-color:color-mix(in srgb,var(--alerta) 60%,transparent);color:var(--alerta)}
+.sutil{color:var(--sutil)}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--painel2);border:1px solid var(--linha);color:var(--sutil);white-space:nowrap}
+.chip.sim{color:var(--rosa);border-color:color-mix(in srgb,var(--rosa) 45%,transparent)}
+.chip.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+.chip.al{color:var(--alerta);border-color:color-mix(in srgb,var(--alerta) 45%,transparent)}
+
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;padding:12px 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--linha)}
+header h1{font-size:16px;margin:0;font-weight:650;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header h1 b{color:var(--miami);font-weight:650}
+.andamento{flex:1;min-width:120px}
+.barra{height:6px;border-radius:99px;background:var(--painel2);overflow:hidden}
+.barra i{display:block;height:100%;background:var(--miami);width:0;transition:width .4s}
+.andamento small{display:block;margin-top:4px;color:var(--sutil);font-size:12px}
+.topo-acoes{display:flex;gap:8px;align-items:center}
+
+main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;padding:16px 20px 24px;max-width:1500px;margin:0 auto}
+.palco{min-width:0;grid-column:1;grid-row:1}
+.player{background:#000;border-radius:var(--raio);overflow:hidden;position:relative;box-shadow:var(--sombra)}
+.videos{display:grid;grid-template-columns:1fr;gap:2px;background:#000}
+.videos.comparar{grid-template-columns:1fr 1fr}
+.videos figure{margin:0;position:relative}
+.videos video{width:100%;max-height:62vh;display:block;background:#000;object-fit:contain}
+.videos figcaption{position:absolute;left:10px;top:10px;font-size:12px;background:rgba(0,0,0,.6);color:#fff;padding:3px 8px;border-radius:6px}
+.modos{display:flex;gap:6px;padding:10px;background:var(--painel);border-top:1px solid var(--linha);align-items:center;flex-wrap:wrap}
+.modos button{min-height:34px;padding:6px 12px}
+.modos button[aria-pressed=true]{background:var(--miami-fundo);border-color:var(--miami);color:var(--miami)}
+.modos .tempo{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--sutil);font-size:13px}
+
+.detalhe{margin-top:14px;background:var(--painel);border:1px solid var(--linha);border-radius:var(--raio);padding:16px 18px}
+.detalhe h2{font-size:15px;margin:0 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.textos{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.textos div{background:var(--painel2);border-radius:10px;padding:10px 12px;font-size:14px}
+.textos label{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--sutil);margin-bottom:4px}
+mark{background:none;color:var(--alerta);font-weight:650}
+mark.novo{color:var(--miami)}
+.meta{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.motivo{color:var(--alerta);font-size:14px;margin:6px 0}
+.acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.corrigir{margin-top:12px;display:none;gap:8px;flex-direction:column}
+.corrigir.aberto{display:flex}
+.corrigir input{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--linha);background:var(--painel2);color:var(--texto)}
+details.mais{margin-top:10px;color:var(--sutil);font-size:13px}
+
+aside{grid-column:2;grid-row:1 / span 2;align-self:start;background:var(--painel);border:1px solid var(--linha);border-radius:var(--raio);display:flex;flex-direction:column;max-height:calc(100vh - 100px);position:sticky;top:76px}
+.contadores{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--linha);border-radius:var(--raio) var(--raio) 0 0;overflow:hidden}
+.contadores div{background:var(--painel);padding:10px 8px;text-align:center}
+.contadores b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.contadores span{font-size:11px;color:var(--sutil)}
+.filtros{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--linha)}
+.filtros button{flex:1;min-height:34px;padding:6px}
+.filtros button[aria-pressed=true]{background:var(--miami-fundo);border-color:var(--miami);color:var(--miami)}
+.fila{overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px;flex:1}
+.cartao{text-align:left;width:100%;display:block;padding:10px 12px;border-radius:10px;background:var(--painel2);border:1px solid transparent}
+.cartao[aria-current=true]{border-color:var(--miami);background:var(--miami-fundo)}
+.cartao .l1{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--sutil);font-variant-numeric:tabular-nums}
+.cartao .l2{margin-top:3px;font-weight:600}
+.cartao .l2 s{color:var(--sutil);font-weight:400}
+.vazio{padding:24px;text-align:center;color:var(--sutil)}
+.entrega{padding:12px;border-top:1px solid var(--linha);display:flex;flex-direction:column;gap:8px}
+.entrega small{color:var(--sutil)}
+.entrega a.botao{display:flex;align-items:center;justify-content:center;min-height:40px;border-radius:10px;text-decoration:none;font-weight:650;background:var(--ok);color:#00170d}
+.entrega a.botao.sec{background:var(--painel2);color:var(--texto);border:1px solid var(--linha);font-weight:500}
+.entrega details{font-size:13px;color:var(--sutil)}
+.entrega details button{width:100%;margin-top:6px}
+.render-barra{height:6px;border-radius:99px;background:var(--painel2);overflow:hidden}
+.render-barra i{display:block;height:100%;background:var(--ok);width:0;transition:width .3s}
+.auditoria{border-top:1px solid var(--linha);padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:6px;max-height:34vh;overflow:auto}
+.auditoria h3{font-size:13px;margin:0;display:flex;gap:8px;align-items:center}
+.auditoria ul{margin:0;padding-left:16px}
+.auditoria li button{all:unset;cursor:pointer;color:var(--miami);text-decoration:underline}
+.auditoria .nv{color:var(--sutil)}
+
+.linha-tempo{grid-column:1;grid-row:2;min-width:0;background:var(--painel);border:1px solid var(--linha);border-radius:var(--raio);padding:10px 12px}
+.lt-topo{display:flex;align-items:center;gap:10px;margin-bottom:8px;font-size:13px;color:var(--sutil)}
+.lt-topo input{width:140px;accent-color:var(--miami)}
+.lt-rolagem{overflow-x:auto}
+.lt-trilhas{position:relative;min-width:100%}
+.trilha{display:flex;align-items:center;height:26px;position:relative;border-bottom:1px dashed var(--linha)}
+.trilha:last-child{border-bottom:0}
+.trilha .nome{position:sticky;left:0;width:34px;font-size:11px;color:var(--sutil);z-index:2;background:var(--painel);height:100%;display:flex;align-items:center}
+.trilha .area{position:absolute;left:34px;right:0;top:3px;bottom:3px}
+.bloco{position:absolute;top:0;bottom:0;border-radius:4px;background:#2a3a4d;border:0;padding:0;min-height:0;font-size:10px;color:#cfe6ff;overflow:hidden}
+.bloco.voz{background:var(--miami)}
+.bloco.pote{background:var(--rosa)}
+.bloco.legenda{background:#f5c542}
+.bloco.marca{background:var(--alerta);width:3px!important;border-radius:1px}
+.bloco.marca.feita{background:var(--ok)}
+.cabeca{position:absolute;top:0;bottom:0;width:2px;background:#fff;left:34px;pointer-events:none;z-index:3;mix-blend-mode:difference}
+
+dialog{background:var(--painel);color:var(--texto);border:1px solid var(--linha);border-radius:var(--raio);max-width:520px;width:calc(100% - 32px)}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+.aviso{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--painel2);border:1px solid var(--linha);padding:10px 14px;border-radius:10px;box-shadow:var(--sombra);display:none;gap:12px;align-items:center;z-index:50;max-width:calc(100% - 24px)}
+.aviso.mostra{display:flex}
+.bloqueio{max-width:520px;margin:15vh auto;padding:24px;background:var(--painel);border:1px solid var(--linha);border-radius:var(--raio);text-align:center}
+
+@media (max-width:900px){
+  header{padding:8px 12px;gap:6px 10px;flex-wrap:wrap}
+  header h1{flex:1 0 100%;font-size:15px}
+  .andamento small{display:none}
+  .topo-acoes button{min-height:34px;padding:5px 10px}
+  main{grid-template-columns:1fr;padding:0 0 24px;gap:10px}
+  .palco{position:sticky;top:57px;z-index:10;background:var(--bg)}
+  .player{border-radius:0}
+  .videos video{max-height:38vh}
+  .modos{flex-wrap:nowrap;overflow-x:auto}
+  .modos button{padding:6px 10px;white-space:nowrap}
+  .modos .tempo{display:none}
+  .detalhe{margin:0 10px 0;border-radius:var(--raio)}
+  .palco .detalhe{display:none}
+  aside{grid-column:1;grid-row:auto;position:static;max-height:none;margin:0 10px}
+  .linha-tempo{grid-column:1;grid-row:auto}
+  .textos{grid-template-columns:1fr}
+  .linha-tempo{margin:0 10px}
+  .cartao-detalhe .detalhe{display:block;margin:6px 0 4px}
+}
+@media (prefers-reduced-motion:reduce){.barra i{transition:none}}
+</style>
+</head>
+<body>
+<div id="app" hidden>
+<header>
+  <h1 id="titulo">Ripagem</h1>
+  <div class="andamento"><div class="barra"><i id="barra"></i></div><small id="etapa">—</small></div>
+  <div class="topo-acoes">
+    <span class="chip" id="custo" title="Gasto real nesta VSL">US$ 0,00</span>
+    <button id="pausa" title="Pausar ou retomar o executor">Pausar</button>
+    <button id="tema" aria-label="Alternar tema claro/escuro" title="Tema">◐</button>
+  </div>
+</header>
+<main>
+  <section class="palco">
+    <div class="player">
+      <div class="videos" id="videos">
+        <figure id="figOriginal" hidden><video id="vOriginal" playsinline preload="metadata"></video><figcaption>Original</figcaption></figure>
+        <figure id="figPrevia"><video id="vPrevia" playsinline preload="metadata" controls></video><figcaption id="capPrevia">Montagem</figcaption></figure>
+      </div>
+      <div class="modos" role="group" aria-label="Modo do player">
+        <button data-modo="original" aria-pressed="false">Original</button>
+        <button data-modo="previa" aria-pressed="true">Montagem</button>
+        <button data-modo="final" aria-pressed="false" hidden>Vídeo final</button>
+        <button data-modo="comparar" aria-pressed="false">Comparar</button>
+        <span class="tempo" id="relogio">0:00.0</span>
+      </div>
+    </div>
+    <div id="detalheDesktop"></div>
+  </section>
+  <aside aria-label="Fila de revisão">
+    <div class="contadores">
+      <div><b id="cDet">0</b><span>detectado</span></div>
+      <div><b id="cSub">0</b><span>substituído</span></div>
+      <div><b id="cConf">0</b><span>conferido</span></div>
+      <div><b id="cPend">0</b><span>pendente</span></div>
+    </div>
+    <div class="filtros" role="group" aria-label="Filtro">
+      <button data-filtro="pendencias" aria-pressed="true">Pendências</button>
+      <button data-filtro="alteracoes" aria-pressed="false">Alterações</button>
+      <button data-filtro="todos" aria-pressed="false">Todos</button>
+    </div>
+    <div class="fila" id="fila"></div>
+    <div class="auditoria" id="auditoria" hidden></div>
+    <div class="entrega">
+      <div id="renderAndamento" hidden><div class="render-barra"><i id="renderBarra"></i></div></div>
+      <button class="primario" id="renderizar" disabled>Aprovar e renderizar</button>
+      <button class="perigo" id="comPendencias" hidden>Renderizar com pendências marcadas</button>
+      <button id="aceitarAuditoria" hidden>Aceitar alertas com motivo</button>
+      <a class="botao" id="baixarFinal" hidden download>Baixar vídeo final</a>
+      <a class="botao sec" id="baixarLegenda" hidden download>Baixar legenda (.srt)</a>
+      <small id="entregaInfo"></small>
+      <details><summary>Mais ferramentas</summary>
+        <button id="salvarXml">Exportar XML para o Premiere (opcional)</button>
+      </details>
+    </div>
+  </aside>
+  <section class="linha-tempo" aria-label="Linha do tempo">
+    <div class="lt-topo"><span>Linha do tempo</span><label>Zoom <input type="range" id="zoom" min="1" max="12" value="1" step="0.5"></label><span id="ltInfo"></span></div>
+    <div class="lt-rolagem"><div class="lt-trilhas" id="trilhas"></div></div>
+  </section>
+</main>
+</div>
+
+<div class="bloqueio" id="semAcesso" hidden>
+  <h2>Link inválido ou vencido</h2>
+  <p class="sutil">Peça um novo link com <code>/ripagem revisar</code>. Cada link vale só para um projeto e tem prazo.</p>
+</div>
+
+<dialog id="dlgPendencias">
+  <h3>Renderizar com pendências marcadas?</h3>
+  <p id="dlgResumo"></p>
+  <p class="sutil">O vídeo final fica com o áudio original nesses trechos. Cada pendência aceita aparece no relatório e vira marcador no XML opcional.</p>
+  <label><input type="checkbox" id="dlgConfirmo"> Confirmo a entrega com essas pendências.</label>
+  <div class="acoes"><button id="dlgCancelar">Voltar</button><button class="perigo" id="dlgEntregar" disabled>Renderizar</button></div>
+</dialog>
+
+<div class="aviso" id="aviso" role="status" aria-live="polite"><span id="avisoTexto"></span><button id="avisoDesfazer" hidden>Desfazer</button></div>
+
+<script>
+(() => {
+  'use strict';
+  const pid = location.pathname.split('/').pop();
+  const chave = 'ripagem-token-' + pid;
+  const doHash = new URLSearchParams(location.hash.slice(1)).get('t');
+  if (doHash) { sessionStorage.setItem(chave, doHash); history.replaceState(null, '', location.pathname); }
+  const token = sessionStorage.getItem(chave);
+  const $ = (id) => document.getElementById(id);
+  const tema = localStorage.getItem('ripagem-tema');
+  if (tema) document.documentElement.dataset.tema = tema;
+
+  let dados = null, atual = null, filtro = 'pendencias', modo = 'previa', desfazer = null, trechoFim = null, timer = null;
+
+  const api = async (caminho, corpo) => {
+    const r = await fetch('/api/p/' + pid + caminho, {
+      method: corpo ? 'POST' : 'GET',
+      headers: Object.assign({'X-Ripagem-Token': token || ''}, corpo ? {'Content-Type': 'application/json'} : {}),
+      body: corpo ? JSON.stringify(corpo) : undefined, cache: 'no-store'
+    });
+    const j = await r.json().catch(() => ({erro: 'Resposta inválida do executor.'}));
+    if (r.status === 401) { mostrarSemAcesso(); throw new Error(j.erro); }
+    if (!r.ok) { const e = new Error(j.erro || 'Falha'); e.dados = j; e.status = r.status; throw e; }
+    return j;
+  };
+  const midia = (tipo, v) => '/api/p/' + pid + '/midia/' + tipo + '?t=' + encodeURIComponent(token) + (v ? '&v=' + encodeURIComponent(v) : '');
+  const relogio = (s) => { if (s == null || isNaN(s)) return '—'; const m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(1).padStart(4, '0'); };
+  const el = (tag, attrs, ...filhos) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== null && v !== undefined && v !== false) n.setAttribute(k, v === true ? '' : v); } for (const f of filhos.flat()) if (f !== null && f !== undefined) n.append(f.nodeType ? f : String(f)); return n; };
+  const realce = (texto, classe) => { const i = texto.indexOf('['), j = texto.indexOf(']', i); if (i < 0 || j < 0) return [texto]; return [texto.slice(0, i), el('mark', {class: classe}, texto.slice(i + 1, j)), texto.slice(j + 1)]; };
+  const aviso = (texto, podeDesfazer) => { $('avisoTexto').textContent = texto; $('avisoDesfazer').hidden = !podeDesfazer; $('aviso').classList.add('mostra'); clearTimeout(aviso.t); aviso.t = setTimeout(() => $('aviso').classList.remove('mostra'), podeDesfazer ? 8000 : 4000); };
+  const mostrarSemAcesso = () => { $('app').hidden = true; $('semAcesso').hidden = false; clearTimeout(timer); };
+
+  if (!token) { mostrarSemAcesso(); return; }
+
+  const vPrev = $('vPrevia'), vOrig = $('vOriginal');
+  const mestre = () => modo === 'original' ? vOrig : vPrev;
+  let fonteMontagem = null;  // 'previa' ou 'final': o player da direita mostra um ou outro
+  function trocarFonte(tipo) {
+    const v = tipo === 'final' ? dados.final : dados.previa_versao;
+    if (!v) return;
+    const chaveFonte = tipo + ':' + v;
+    if (fonteMontagem === chaveFonte) return;
+    const t = vPrev.currentTime || 0; fonteMontagem = chaveFonte;
+    vPrev.src = midia(tipo, v); vPrev.addEventListener('loadedmetadata', () => { vPrev.currentTime = t; }, {once: true});
+    $('capPrevia').textContent = tipo === 'final' ? 'Vídeo final' : 'Montagem (prévia)';
+  }
+
+  function aplicarModo(m) {
+    modo = m;
+    document.querySelectorAll('[data-modo]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.modo === m)));
+    $('videos').classList.toggle('comparar', m === 'comparar');
+    if (dados) trocarFonte(m === 'final' || (m === 'comparar' && dados.final && dados.resumo.estado !== 'renderizando') ? 'final' : 'previa');
+    $('figOriginal').hidden = m === 'previa';
+    $('figPrevia').hidden = m === 'original';
+    vOrig.controls = m === 'original';
+    vPrev.controls = m !== 'original';
+    if (m === 'final') { $('figOriginal').hidden = true; $('figPrevia').hidden = false; vPrev.controls = true; }
+    if (m === 'comparar') { vOrig.muted = true; vPrev.muted = false; vOrig.currentTime = vPrev.currentTime; }
+    else { vOrig.muted = false; if (m === 'original') vPrev.pause(); else vOrig.pause(); }
+  }
+  document.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click', () => aplicarModo(b.dataset.modo)));
+  // Comparação sincronizada: a montagem conduz, o original segue.
+  vPrev.addEventListener('play', () => { if (modo === 'comparar') { vOrig.currentTime = vPrev.currentTime; vOrig.play().catch(() => {}); } });
+  vPrev.addEventListener('pause', () => { if (modo === 'comparar') vOrig.pause(); });
+  vPrev.addEventListener('seeked', () => { if (modo === 'comparar') vOrig.currentTime = vPrev.currentTime; });
+  const aoTempo = (v) => () => {
+    if (v !== mestre()) return;
+    $('relogio').textContent = relogio(v.currentTime);
+    if (modo === 'comparar' && Math.abs(vOrig.currentTime - vPrev.currentTime) > 0.15) vOrig.currentTime = vPrev.currentTime;
+    if (trechoFim !== null && v.currentTime >= trechoFim) { v.pause(); trechoFim = null; }
+    moverCabeca(v.currentTime);
+  };
+  vPrev.addEventListener('timeupdate', aoTempo(vPrev));
+  vOrig.addEventListener('timeupdate', aoTempo(vOrig));
+
+  function tocarTrecho(p) {
+    // Dois segundos de contexto antes e depois do trecho.
+    const v = mestre(), a = Math.max(0, p.tempo_final.inicio - 2), b = Math.min(dados.duracao || 1e9, p.tempo_final.fim + 2);
+    trechoFim = b; v.currentTime = a; if (modo === 'comparar') vOrig.currentTime = a;
+    v.play().catch(() => {});
+  }
+
+  function filtradas() {
+    const ps = dados.pendencias;
+    if (filtro === 'pendencias') return ps.filter(p => !p.decisao);
+    if (filtro === 'alteracoes') return ps.filter(p => p.decisao && p.decisao !== 'mantido_original');
+    return ps;
+  }
+
+  const rotuloDecisao = {aprovada: 'Aprovada', corrigida: 'Corrigida', mantido_original: 'Mantido original'};
+
+  function detalhe(p) {
+    const voz = p.voz || {}, pote = p.pote || {}, leg = p.legenda || {};
+    const rotuloLegenda = {pronta: 'trocada no estilo original', sem_legenda: 'sem legenda gravada no trecho', sem_fonte: 'fonte não identificada'};
+    const box = el('div', {class: 'detalhe'},
+      el('h2', {}, '“' + p.trecho + '” → “' + p.substituto + '”',
+        p.decisao ? el('span', {class: 'chip ok'}, rotuloDecisao[p.decisao] || p.decisao) : el('span', {class: 'chip al'}, 'Pendente')),
+      el('div', {class: 'meta'},
+        el('span', {class: 'chip'}, 'Original ' + relogio(p.tempo.inicio) + '–' + relogio(p.tempo.fim)),
+        el('span', {class: 'chip'}, 'Final ' + relogio(p.tempo_final.inicio) + '–' + relogio(p.tempo_final.fim)),
+        el('span', {class: 'chip'}, 'Speaker: ' + p.speaker),
+        el('span', {class: 'chip'}, 'Confiança ' + Math.round(p.confianca * 100) + '%'),
+        el('span', {class: 'chip' + (voz.status === 'simulada' ? ' sim' : '')}, 'Voz: ' + (voz.provedor || voz.status || '—') + (voz.status === 'simulada' ? ' (simulada)' : '')),
+        el('span', {class: 'chip' + (pote.sintetico ? ' sim' : '')}, 'Pote: ' + (pote.provedor || '—') + (pote.sintetico ? ' (sintético)' : '')),
+        leg.status ? el('span', {class: 'chip' + (leg.status === 'pronta' ? ' ok' : leg.status === 'sem_fonte' ? ' al' : ''),
+          title: leg.status === 'pronta' ? 'Quadros ' + leg.quadros[0] + '–' + leg.quadros[1] + ' · ' + (leg.fonte || '') : ''},
+          'Legenda: ' + (rotuloLegenda[leg.status] || leg.status)) : null),
+      p.motivo_revisao ? el('p', {class: 'motivo'}, p.motivo_revisao) : null,
+      voz.erro ? el('p', {class: 'motivo'}, 'Falha na voz: ' + voz.erro) : null,
+      el('div', {class: 'textos'},
+        el('div', {}, el('label', {}, 'Texto original'), ...realce(p.texto_original, '')),
+        el('div', {}, el('label', {}, 'Texto novo'), ...realce(p.texto_novo, 'novo'))),
+      leg.status === 'pronta' ? el('div', {class: 'textos'},
+        el('div', {}, el('label', {}, 'Legenda na tela (original)'), el('p', {}, leg.texto_original.join(' / '))),
+        el('div', {}, el('label', {}, 'Legenda na tela (nova)'), el('p', {}, leg.texto_novo.join(' / ')))) : null,
+      p.decisao && p.motivo ? el('p', {class: 'sutil'}, 'Motivo: ' + p.motivo + ' · ' + (p.responsavel || '')) : null);
+    const corr = el('div', {class: 'corrigir'},
+      el('label', {for: 'txt-' + p.id}, 'Texto falado no trecho'),
+      el('input', {id: 'txt-' + p.id, value: p.substituto, autocomplete: 'off'}),
+      el('div', {class: 'acoes'},
+        el('button', {class: 'primario', onclick: () => {
+          const novo = $('txt-' + p.id).value.trim(); if (!novo) return;
+          const i = p.texto_novo.indexOf('['), j = p.texto_novo.indexOf(']', i);
+          const texto = i >= 0 && j > i ? p.texto_novo.slice(0, i + 1) + novo + p.texto_novo.slice(j) : novo;
+          decidir(p, 'corrigir', {texto_novo: texto});
+        }}, 'Salvar correção'),
+        el('button', {onclick: () => corr.classList.remove('aberto')}, 'Cancelar')),
+      el('p', {class: 'sutil'}, 'Só a voz e a legenda gravada deste trecho são refeitas; o resto do vídeo é reaproveitado.'));
+    const acoes = p.decisao
+      ? el('div', {class: 'acoes'},
+          el('button', {onclick: () => tocarTrecho(p)}, '▶ Ouvir trecho'),
+          el('button', {onclick: () => decidir(p, 'reabrir')}, 'Revisar esta decisão'))
+      : el('div', {class: 'acoes'},
+          el('button', {onclick: () => tocarTrecho(p)}, '▶ Ouvir trecho'),
+          el('button', {class: 'primario', onclick: () => decidir(p, 'aprovar')}, 'Aprovar'),
+          el('button', {onclick: () => { corr.classList.add('aberto'); $('txt-' + p.id).focus(); }}, 'Corrigir'),
+          el('button', {onclick: () => decidir(p, 'manter_original', {motivo: prompt('Motivo para manter o original (opcional):') || ''})}, 'Manter original'));
+    box.append(acoes, corr,
+      el('details', {class: 'mais'}, el('summary', {}, 'Mais ferramentas'),
+        el('p', {}, 'Evidência: ' + (p.evidencia ? p.evidencia.fonte + ', palavras ' + p.evidencia.palavras.join('–') + ', prob. média ' + p.evidencia.probabilidade_media : '—')),
+        el('p', {}, 'Regra ' + p.versao_regra + ' · ID ' + p.id + ' · decisões anteriores: ' + p.historico)));
+    return box;
+  }
+
+  function renderFila() {
+    const fila = $('fila'); fila.replaceChildren();
+    const lista = filtradas();
+    if (!lista.length) fila.append(el('div', {class: 'vazio'}, filtro === 'pendencias' ? 'Nenhuma pendência. Pronto para renderizar.' : 'Nada aqui.'));
+    const movel = matchMedia('(max-width:900px)').matches;
+    for (const p of lista) {
+      const ativo = atual === p.id;
+      const c = el('button', {class: 'cartao', 'aria-current': String(ativo), onclick: () => selecionar(p.id, true)},
+        el('div', {class: 'l1'}, el('span', {}, relogio(p.tempo.inicio) + ' · ' + p.speaker), el('span', {}, p.decisao ? (rotuloDecisao[p.decisao] || p.decisao) : (p.motivo_revisao ? 'Conferir' : 'Pendente'))),
+        el('div', {class: 'l2'}, el('s', {}, p.trecho), ' → ', p.substituto));
+      fila.append(c);
+      if (movel && ativo) fila.append(el('div', {class: 'cartao-detalhe'}, detalhe(p)));
+    }
+    const alvo = $('detalheDesktop'); alvo.replaceChildren();
+    const sel = dados.pendencias.find(p => p.id === atual);
+    if (sel && !movel) alvo.append(detalhe(sel));
+  }
+
+  function selecionar(id, tocar) {
+    atual = id; renderFila();
+    const p = dados.pendencias.find(x => x.id === id);
+    if (p && tocar) tocarTrecho(p);
+  }
+
+  async function decidir(p, acao, extra) {
+    try {
+      const antes = p.id;
+      dados = await api('/decisao', Object.assign({pendencia: p.id, acao, versao: dados.resumo.versao}, extra || {}));
+      desfazer = acao === 'reabrir' ? null : antes;
+      aviso(acao === 'reabrir' ? 'Decisão reaberta.' : 'Decisão salva.', acao !== 'reabrir');
+      // Avança para a próxima pendência depois de salvar.
+      const prox = dados.pendencias.find(x => !x.decisao && x.id !== antes);
+      atual = acao === 'reabrir' ? antes : (prox ? prox.id : antes);
+      render(); agendar();
+    } catch (e) {
+      if (e.status === 409 && e.dados && e.dados.estado) { dados = e.dados.estado; render(); }
+      aviso(e.message);
+    }
+  }
+  $('avisoDesfazer').addEventListener('click', () => { const p = dados.pendencias.find(x => x.id === desfazer); if (p) decidir(p, 'reabrir'); $('aviso').classList.remove('mostra'); });
+
+  const rotuloEstado = {na_fila: 'na fila', executando: 'atualizando a montagem', aguardando_revisao: 'aguardando revisão',
+    pronto_para_render: 'pronto para renderizar', renderizando: 'renderizando', alertas_auditoria: 'auditoria com alertas',
+    entregue: 'entregue', pausado: 'pausado', cancelado: 'cancelado', erro: 'erro'};
+
+  function renderEntrega(r, c, ocupado) {
+    const est = r.estado, prog = dados.progresso_render;
+    $('renderizar').hidden = ['entregue', 'alertas_auditoria'].includes(est) && !!dados.final;
+    $('renderizar').disabled = est !== 'pronto_para_render';
+    $('renderizar').textContent = est === 'renderizando' ? 'Renderizando…' : dados.render_pedido ? 'Render pedido: aguardando a montagem' : 'Aprovar e renderizar';
+    $('comPendencias').hidden = !(est === 'aguardando_revisao' && c.pendente > 0);
+    $('aceitarAuditoria').hidden = est !== 'alertas_auditoria';
+    $('renderAndamento').hidden = est !== 'renderizando';
+    if (prog) $('renderBarra').style.width = (prog.segmento / prog.total * 100) + '%';
+    const pronto = dados.final && ['entregue', 'alertas_auditoria'].includes(est);
+    $('baixarFinal').hidden = !pronto; $('baixarLegenda').hidden = !(pronto && dados.legenda);
+    if (pronto) { $('baixarFinal').href = midia('final', dados.final) + '&baixar=1'; $('baixarLegenda').href = midia('legenda', dados.legenda); }
+    $('baixarFinal').textContent = est === 'alertas_auditoria' ? 'Baixar vídeo final (com alertas)' : 'Baixar vídeo final';
+    let info = r.proxima_acao;
+    if (est === 'renderizando') info = prog ? 'Segmento ' + prog.segmento + ' de ' + prog.total + ' · ' + prog.codificador + (prog.reusados ? ' · ' + prog.reusados + ' reaproveitado(s)' : '') : 'Preparando o render final…';
+    else if (ocupado) info = 'Atualizando a montagem…';
+    else if (pronto && dados.render.final) info = 'Render: ' + dados.render.final.codificador + ', ' + dados.render.final.segmentos + ' segmentos (' + dados.render.final.reusados + ' reaproveitados).';
+    if (dados.erros.length && est === 'erro') info = 'Erro: ' + dados.erros[dados.erros.length - 1].erro;
+    if (dados.final_anterior && !dados.final) info += ' O vídeo anterior não vale mais: renderize de novo.';
+    $('entregaInfo').textContent = info;
+    $('salvarXml').disabled = ocupado || est === 'renderizando' || c.pendente > 0;
+    const aud = dados.auditoria, box = $('auditoria');
+    box.hidden = !aud; box.replaceChildren();
+    if (aud) {
+      box.append(el('h3', {}, 'Auditoria do vídeo final', el('span', {class: 'chip ' + (aud.status === 'aprovada' ? 'ok' : 'al')}, aud.status === 'aprovada' ? 'Aprovada' : aud.alertas + ' alerta(s)' + (aud.aceita ? ' aceitos' : ''))));
+      const ul = el('ul');
+      for (const i of aud.itens) ul.append(el('li', {}, '[' + i.tipo + '] ', i.tempo != null ? el('button', {onclick: () => { aplicarModo('final'); trocarFonte('final'); vPrev.currentTime = Math.max(0, i.tempo - 2); vPrev.play().catch(() => {}); }}, relogio(i.tempo)) : null, ' ' + i.detalhe));
+      if (!aud.itens.length) ul.append(el('li', {}, 'Formato, sincronia, quadros pretos, áudio, cortes, fala e legenda conferidos.'));
+      box.append(ul);
+      if (aud.nao_verificado.length) box.append(el('div', {class: 'nv'}, 'Não verificado: ' + aud.nao_verificado.join(' ')));
+    }
+  }
+
+  function renderTimeline() {
+    const total = dados.duracao || 1, zoom = +$('zoom').value;
+    const tr = $('trilhas'); tr.replaceChildren(); tr.style.width = (zoom * 100) + '%';
+    const pos = (s) => (s / total * 100) + '%';
+    const faixas = [['V3', 'legenda'], ['V2', 'pote'], ['V1', 'original'], ['A1', 'original'], ['A2', 'voz']];
+    for (const [f] of faixas) {
+      const area = el('div', {class: 'area'});
+      for (const c of dados.cortes.filter(c => c.faixa === f)) {
+        const b = el('button', {class: 'bloco ' + c.tipo, title: f + ' · ' + c.arquivo + ' · ' + relogio(c.inicio) + '–' + relogio(c.fim), 'aria-label': f + ' ' + c.tipo + ' ' + relogio(c.inicio),
+          onclick: () => { if (c.pendencia) selecionar(c.pendencia, true); else { mestre().currentTime = c.inicio; } }});
+        b.style.left = pos(c.inicio); b.style.width = 'calc(' + pos(c.fim - c.inicio) + ' - 1px)';
+        area.append(b);
+      }
+      tr.append(el('div', {class: 'trilha'}, el('span', {class: 'nome'}, f), area));
+    }
+    const marcas = el('div', {class: 'area'});
+    for (const p of dados.pendencias) {
+      const b = el('button', {class: 'bloco marca' + (p.decisao ? ' feita' : ''), title: p.trecho + ' · ' + relogio(p.tempo.inicio), 'aria-label': 'Marcador ' + p.trecho, onclick: () => selecionar(p.id, true)});
+      b.style.left = pos(p.tempo_final.inicio); marcas.append(b);
+    }
+    tr.append(el('div', {class: 'trilha'}, el('span', {class: 'nome'}, 'Marc.'), marcas));
+    tr.append(el('div', {class: 'cabeca', id: 'cabeca'}));
+    $('ltInfo').textContent = Object.entries(dados.cortes.reduce((a, c) => (a[c.faixa] = (a[c.faixa] || 0) + 1, a), {})).map(([k, v]) => k + ': ' + v).join(' · ');
+    moverCabeca(mestre().currentTime || 0);
+  }
+  function moverCabeca(t) { const c = $('cabeca'); if (c && dados) c.style.left = 'calc(34px + (100% - 34px) * ' + (t / (dados.duracao || 1)) + ')'; }
+  $('zoom').addEventListener('input', renderTimeline);
+
+  function render() {
+    const r = dados.resumo, c = r.contadores;
+    document.title = 'Revisão · ' + dados.produto_novo;
+    $('titulo').replaceChildren(dados.produto_antigo + ' → ', el('b', {}, dados.produto_novo));
+    const feitas = dados.etapas.filter(e => e.status === 'concluida').length;
+    $('barra').style.width = (feitas / dados.etapas.length * 100) + '%';
+    $('etapa').textContent = (rotuloEstado[r.estado] || r.estado) + ' · ' + r.etapa + ' · ' + r.etapas_concluidas + (r.simulacao ? ' · simulação' : '');
+    $('custo').textContent = 'US$ ' + r.custo.gasto_usd.toFixed(2).replace('.', ',') + (r.custo.teto_usd ? ' / ' + r.custo.teto_usd.toFixed(2).replace('.', ',') : '');
+    $('pausa').textContent = r.estado === 'pausado' ? 'Retomar' : 'Pausar';
+    $('pausa').disabled = !['pausado', 'executando', 'na_fila', 'renderizando', 'erro'].includes(r.estado);
+    $('cDet').textContent = c.detectado; $('cSub').textContent = c.substituido; $('cConf').textContent = c.conferido; $('cPend').textContent = c.pendente;
+    const ocupado = ['na_fila', 'executando'].includes(r.estado);
+    renderEntrega(r, c, ocupado);
+    if (dados.midias.original && !vOrig.src) vOrig.src = midia('original');
+    document.querySelector('[data-modo=final]').hidden = !dados.final;
+    if (modo === 'final' && !dados.final) aplicarModo('previa');
+    trocarFonte(modo === 'final' ? 'final' : 'previa');
+    if (!atual || !dados.pendencias.some(p => p.id === atual)) { const p = dados.pendencias.find(x => !x.decisao) || dados.pendencias[0]; atual = p ? p.id : null; }
+    renderFila(); renderTimeline();
+  }
+
+  document.querySelectorAll('[data-filtro]').forEach(b => b.addEventListener('click', () => {
+    filtro = b.dataset.filtro; document.querySelectorAll('[data-filtro]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderFila();
+  }));
+  $('tema').addEventListener('click', () => { const novo = document.documentElement.dataset.tema === 'claro' ? '' : 'claro'; document.documentElement.dataset.tema = novo; localStorage.setItem('ripagem-tema', novo); });
+  $('pausa').addEventListener('click', async () => { try { dados = await api(dados.resumo.estado === 'pausado' || dados.resumo.estado === 'erro' ? '/retomar' : '/pausar', {}); render(); agendar(); } catch (e) { aviso(e.message); } });
+  $('salvarXml').addEventListener('click', async () => { try { dados = await api('/exportar', {}); render(); aviso('XML salvo: ' + dados.xml); } catch (e) { aviso(e.message); } });
+  $('renderizar').addEventListener('click', async () => { try { dados = await api('/renderizar', {}); render(); agendar(); aviso('Render final iniciado.'); } catch (e) { aviso(e.message); } });
+  $('aceitarAuditoria').addEventListener('click', async () => {
+    const motivo = prompt('Motivo para aceitar os alertas da auditoria:'); if (!motivo || !motivo.trim()) return;
+    try { dados = await api('/aceitar_auditoria', {motivo, versao: dados.resumo.versao}); render(); aviso('Alertas aceitos. Vídeo liberado.'); } catch (e) { aviso(e.message); }
+  });
+  $('comPendencias').addEventListener('click', () => {
+    const abertas = dados.pendencias.filter(p => !p.decisao);
+    $('dlgResumo').textContent = abertas.length + ' pendência(s) sem decisão: ' + abertas.map(p => '“' + p.trecho + '” em ' + relogio(p.tempo.inicio)).join(', ') + '.';
+    $('dlgConfirmo').checked = false; $('dlgEntregar').disabled = true; $('dlgPendencias').showModal();
+  });
+  $('dlgConfirmo').addEventListener('change', () => { $('dlgEntregar').disabled = !$('dlgConfirmo').checked; });
+  $('dlgCancelar').addEventListener('click', () => $('dlgPendencias').close());
+  $('dlgEntregar').addEventListener('click', async () => {
+    try { dados = await api('/renderizar', {com_pendencias: true, confirmo: true}); $('dlgPendencias').close(); render(); agendar(); aviso('Render final iniciado com pendências marcadas.'); }
+    catch (e) { aviso(e.message); }
+  });
+  addEventListener('resize', () => dados && renderFila());
+
+  async function atualizar() {
+    try { dados = await api('/estado'); $('app').hidden = false; render(); } catch (e) { if (e.message && !$('app').hidden) aviso(e.message); }
+    agendar();
+  }
+  function agendar() {
+    clearTimeout(timer);
+    if (!dados) { timer = setTimeout(atualizar, 3000); return; }
+    timer = setTimeout(atualizar, ['na_fila', 'executando', 'renderizando'].includes(dados.resumo.estado) || dados.render_pedido ? 1500 : 10000);
+  }
+  atualizar();
+})();
+</script>
+</body>
+</html>
