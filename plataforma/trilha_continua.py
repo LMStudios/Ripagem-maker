@@ -43,9 +43,8 @@ def model_path():
     return M.WS / 'componentes' / 'separacao' / MODEL_NAME
 
 
-def ensure_model(job=None):
-    """Baixa o modelo uma vez (cerca de 67 MB) e confere o arquivo. Sem rede, levanta erro e nada muda."""
-    target = model_path()
+def fetch_model(target, url, sha256, step, wrong, job=None):
+    """Baixa um modelo uma vez e confere o arquivo. Sem rede, levanta erro e nada muda."""
     if target.is_file():
         return target
     import requests
@@ -53,8 +52,8 @@ def ensure_model(job=None):
     part = target.with_suffix('.part')
     digest = hashlib.sha256()
     if job is not None:
-        job.step = 'Baixando o separador de música (uma vez)'
-    with requests.get(MODEL_URL, stream=True, timeout=60) as response:
+        job.step = step
+    with requests.get(url, stream=True, timeout=60) as response:
         response.raise_for_status()
         with open(part, 'wb') as handle:
             for chunk in response.iter_content(1 << 20):
@@ -62,11 +61,17 @@ def ensure_model(job=None):
                     raise M.Cancelled()
                 digest.update(chunk)
                 handle.write(chunk)
-    if digest.hexdigest() != MODEL_SHA256:
+    if digest.hexdigest() != sha256:
         part.unlink(missing_ok=True)
-        raise ValueError('O separador de música baixado não confere.')
+        raise ValueError(wrong)
     part.replace(target)
     return target
+
+
+def ensure_model(job=None):
+    """Separador de música (cerca de 67 MB)."""
+    return fetch_model(model_path(), MODEL_URL, MODEL_SHA256, 'Baixando o separador de música (uma vez)',
+                       'O separador de música baixado não confere.', job)
 
 
 def _session():

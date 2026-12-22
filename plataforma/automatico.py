@@ -69,7 +69,8 @@ def validate(config, prices):
             # Forma do produto novo informada na demanda, e o pedido explícito de não mexer no modo de uso.
             **({'forma_nova': config['forma_nova']} if config.get('forma_nova') in FORMS.FORMS else {}),
             **({'manter_uso': True} if config.get('manter_uso') is True else {}),
-            **({'confirmar_precos': False} if config.get('confirmar_precos') is False else {})}
+            **({'confirmar_precos': False} if config.get('confirmar_precos') is False else {}),
+            **({'escolher_vozes': False} if config.get('escolher_vozes') is False else {})}
 
 
 NAME_MESSAGE = 'Confirme o nome do produto original para o app buscar as frases.'
@@ -481,7 +482,7 @@ def run(job, out):
     from . import credenciais as C, editorial as E, experiencia as X
     from . import finalizacao as F, legendas as L, legendas_video as LV, otimizacao as OT, valores as VAL
     from . import visuais as VIS, vozes as V, workflow as W
-    from . import conferencia_falas as CFA
+    from . import comparar_amostras as CA, conferencia_falas as CFA, vozes_auto as VA
 
     out = Path(out)
     state = load(out)
@@ -628,18 +629,43 @@ def run(job, out):
             if retry in state['falhas_voz']:
                 options['row_ids'] = [retry]
             rows = V.selected_rows(T.load(out), options, out)
-            mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items()
-                                         if voice.strip() and speaker not in (config.get('clone_recusado') or [])}
-            # Speakers marcados para clonar usam a amostra do próprio speaker: sem ID para copiar.
-            samples = T.load(out).get('samples') or {}
-            clone = {sp for sp in (config.get('clonar') or [])
-                     if (samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file()}
-            for sp in clone:
-                mapping.pop(sp, None)
-            missing = sorted({r['speaker'] for r in rows if r['speaker'] not in clone and not mapping.get(r['speaker'], '').strip()})
-            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and sp not in clone and V.voice_id_problem(mapping.get(sp))}
-            if missing or invalid:
+            automatic = config.get('escolher_vozes') is not False
+
+            def assigned():
+                voices = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items()
+                                            if voice.strip() and speaker not in (config.get('clone_recusado') or [])}
+                # Speakers marcados para clonar usam a amostra do próprio speaker: sem ID para copiar.
+                samples = T.load(out).get('samples') or {}
+                clone = {sp for sp in (config.get('clonar') or [])
+                         if (samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file()}
+                for sp in clone:
+                    voices.pop(sp, None)
+                # Mesma pessoa de outro speaker: usa a voz dele, já pronta ou clonada nesta geração.
+                links, same = config.get('mesma_voz') or {}, {}
+                for sp in links:
+                    source = VA.owner(links, sp)
+                    if sp in clone or voices.get(sp, '').strip():
+                        continue
+                    if voices.get(source, '').strip():
+                        voices[sp] = voices[source]
+                    elif source in clone:
+                        same[sp] = source
+                return voices, clone, same, sorted({r['speaker'] for r in rows if r['speaker'] not in clone and r['speaker'] not in same
+                                                    and not voices.get(r['speaker'], '').strip()})
+
+            mapping, clone, same, missing = assigned()
+            doubts, sampled = {}, False
+            if missing and automatic:
                 T.sample_job(job, out)
+                sampled = True
+                chosen, doubts = VA.decide(job, out, config, missing, mapping, provider)
+                checkpoint('vozes', 'Vozes escolhidas pelas amostras dos speakers', duvidas_voz=doubts,
+                           vozes_escolhidas=(state.get('vozes_escolhidas') or {}) | chosen)
+                mapping, clone, same, missing = assigned()
+            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and sp not in clone and sp not in same and V.voice_id_problem(mapping.get(sp))}
+            if missing or invalid:
+                if not sampled:
+                    T.sample_job(job, out)
                 why = ''.join(f' O speaker {sp}: {reason}.' for sp, reason in invalid.items())
                 raise ValueError('Defina a voz para speaker ' + ', '.join(sorted([*missing, *invalid])) +
                                  ' em Gerar falas por speaker. As amostras locais estão disponíveis.' + why +
@@ -647,6 +673,9 @@ def run(job, out):
             options['voices'] = mapping
             if clone:
                 options['autoriza_clonagem'] = True
+                options['mesma_voz'] = same
+                options['amostras'] = {sp: file for sp, file in (config.get('amostras_juntas') or {}).items()
+                                       if sp in clone and (out / file).is_file()}
             key = V.validate(out, options)
             T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
@@ -655,6 +684,11 @@ def run(job, out):
             unverified = {sp for sp, error in failures_by_speaker if 'exige verificação' in error}
             blocked = {sp for sp, error in failures_by_speaker if 'detected_blocked_voice' in error}
             short_samples = {sp for sp, error in failures_by_speaker if 'voice_sample_too_short' in error or 'amostra é curta demais' in error}
+            # Quem emprestou a voz foi recusado junto, mesmo sem fala própria nesta geração.
+            links = config.get('mesma_voz') or {}
+            lenders = {sp: VA.owner(links, sp) for sp in links if mapping.get(sp) == mapping.get(VA.owner(links, sp))}
+            unverified, blocked, short_samples = ({*group, *(lenders[sp] for sp in group if sp in lenders)}
+                                                  for group in (unverified, blocked, short_samples))
             refused = unverified | blocked | short_samples
             created = {sp: v for sp, v in created.items() if sp not in refused}
             if refused:
@@ -664,9 +698,12 @@ def run(job, out):
                         target['vozes'] = {sp: v for sp, v in target['vozes'].items() if sp not in refused}
                         target['clonar'] = sorted(set(target.get('clonar') or []) - refused)
                         if short_samples and provider=='elevenlabs':
-                            attempted=short_samples & clone
+                            attempted=short_samples & (clone | same.keys())
                             target['loop_15_recusado']=sorted(set(target.get('loop_15_recusado',[])) | attempted)
                         target['clone_recusado'] = sorted(set(target.get('clone_recusado') or []) | refused)
+                        target['voz_bloqueada'] = sorted(set(target.get('voz_bloqueada') or []) | unverified | blocked)
+                        target['mesma_voz'] = {sp: source for sp, source in (target.get('mesma_voz') or {}).items()
+                                               if sp not in refused and source not in refused}
                     if saved:
                         T.write(path(out), saved)
             if created:
@@ -679,16 +716,29 @@ def run(job, out):
                         saved['config']['vozes'] = dict(saved['config'].get('vozes') or {}, **created)
                         saved['config']['clonar'] = config['clonar']
                         T.write(path(out), saved)
+                # As próximas gerações desta execução usam o clone pronto, em vez de criar outro na conta.
+                options['voices'] = mapping | created
             # Voz inexistente na conta: repetir não adianta. Volta para a escolha da voz do speaker.
             wrong = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and
                             r['speaker'] not in refused and V.unusable_voice(r.get('erro'))})
+            if refused and automatic:
+                needed = refused & {r['speaker'] for r in rows}
+                chosen, doubts = VA.decide(job, out, config, needed, {sp: v for sp, v in options['voices'].items()
+                                                                      if sp not in refused}, provider)
+                checkpoint('vozes', 'Trocando a voz recusada pela de outro speaker da mesma pessoa', duvidas_voz=doubts,
+                           vozes_escolhidas=(state.get('vozes_escolhidas') or {}) | chosen)
+                if not doubts:
+                    if retry:
+                        checkpoint('vozes', state['mensagem'], repetir_fala=retry)
+                    return run(job, out)  # cada volta aumenta a lista de recusados: não repete para sempre
+                refused = set(doubts)
+                unverified, blocked, short_samples = unverified & refused, blocked & refused, short_samples & refused
             if refused:
                 reasons = []
                 if blocked:
                     reasons.append('O ElevenLabs bloqueou a voz de: ' + ', '.join(sorted(blocked)) + '. Escolha outra voz autorizada.')
                 if short_samples:
-                    from .comparar_amostras import preparar
-                    preparar(out)
+                    CA.comparar(out, T.load(out).get('samples') or {}, job)
                     reasons.append('A amostra é curta demais para clonar a voz de: ' + ', '.join(sorted(short_samples)) +
                                    '. Escolha uma voz existente ou mantenha o áudio original.')
                 if unverified - blocked:

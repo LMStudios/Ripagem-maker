@@ -43,6 +43,7 @@ DEFAULTS = {
     'autoriza_consumo': False,     # transcrição e vozes sem confirmação por projeto
     'preparar_ao_chegar': False,   # task nova do Squad: baixa, transcreve e prepara sozinha; as vozes esperam o editor
     'confirmar_precos': True,      # preço que bate com a tabela da task segue sozinho; dúvida continua com o editor
+    'escolher_vozes': True,        # clona a voz de cada speaker pela amostra; dúvida continua com o editor
     'limite_minutos_mes': 0,       # 0 = sem limite
     'limite_minutos_video': 0,
     'idioma': 'auto',
@@ -221,6 +222,7 @@ def _clean_pref(key, value):
 
 
 CLONE = 'CLONAR'
+SAME_VOICE = 'MESMA_'                # + speaker: usa a voz de outro speaker da VSL, já pronta ou clonada na geração
 
 
 def _valid_voice(voice):
@@ -1319,6 +1321,7 @@ def automatic_config(demand, prefs):
             'forma': form, 'vozes': dict(prefs['vozes']), 'autoriza': True,
             'forma_nova': (demand.get('forma') or {}).get('destino') or '', 'manter_uso': demand.get('troca_uso') == 'nao',
             'renderizar_video': prefs['renderizar_video'], 'pasta_opcional': True, 'confirmar_precos': prefs['confirmar_precos'],
+            'escolher_vozes': prefs['escolher_vozes'],
             # Preparada sozinha: as vozes gastam créditos e esperam o editor, salvo se ele liberou tudo nos Ajustes.
             'aguardar_vozes': bool(demand.get('preparo_automatico') and not prefs['autoriza_consumo'] and not demand.get('autorizado'))}
 
@@ -1927,6 +1930,9 @@ def _view(did, demand=None, *, detailed=False):
         elif prices.get('precos_confirmados'):
             count = prices['precos_confirmados']
             state['precos_conferidos'] = f'{count} fala{"s" if count > 1 else ""} conferida{"s" if count > 1 else ""} pelo app com a task'
+        if prices.get('vozes_escolhidas'):
+            from .vozes_auto import summary
+            state['vozes_conferidas'] = summary(prices['vozes_escolhidas'])
         if found:
             names = {o['valor']: o['rotulo'] for o in form_options()}
             state['modo_uso'] = f"{names[found['origem']]} → {names[found['destino']].lower()} (o app percebeu na VSL)"
@@ -2675,8 +2681,9 @@ def review_for(out, message, *, plan=None):
         guidance = message.split(' em Gerar falas por speaker. ', 1)[-1]
         rejected = refused | (set(speakers) if 'não encontrou o Voice ID' in guidance else set())
         previous = _project_voices(out, plan)
-        from .comparar_amostras import ler
-        pairs = ler(out,samples) if refused else {}
+        from . import comparar_amostras as CA
+        notes = CA.ler(out, samples)
+        doubts = state.get('duvidas_voz') or {}
         short = set()
         for names in re.findall(r'curta demais para clonar a voz de: ([^.]*)',guidance):
             short.update(s.strip() for s in names.split(','))
@@ -2686,26 +2693,36 @@ def review_for(out, message, *, plan=None):
                and sp not in config.get('loop_15_recusado',[])}
         suggestions = {}
         for sp in (short & refused) - loops:
-            for other in pairs.get(sp,[]):
+            for other in CA.parecidos(notes, sp):
                 voice = _valid_voice((config.get('vozes') or {}).get(other))
                 if other not in refused and voice and voice != previous.get(sp) and voice != CLONE:
                     suggestions[sp]=(other,voice)
                     break
+        # Dúvida da escolha automática: mostra o motivo e deixa ouvir o speaker que lembra esta voz.
+        near = {sp: d['parecido'] for sp, d in doubts.items() if sp in speakers and sp not in suggestions and d.get('parecido')}
+        lenders = [sp for sp in plan.get('speakers') or [] if sp != 'A_CONFIRMAR' and sp not in refused and sp not in speakers
+                   and (_valid_voice((config.get('vozes') or {}).get(sp)) or (samples.get(sp) or {}).get('arquivo'))]
         pending_counts = {sp: 0 for sp in refused.intersection(speakers)}
         for row in plan['itens']:
             sp = row['speaker']
             if sp in pending_counts and row.get('aprovado') and not AUTO.ready_audio(out, plan, row):
                 pending_counts[sp] += 1
-        return {'tipo': 'vozes', 'provider': provider, 'motivo': guidance if rejected else '', 'titulo': (f'{len(loops)} amostra(s) serão repetidas até 15 s. Confira e continue.' if loops else f'{len(speakers)} vozes para revisar · {len(suggestions)} sugestões. Confira antes de gerar.'),
+        return {'tipo': 'vozes', 'provider': provider, 'motivo': guidance if rejected else '', 'titulo': (('Só esta voz ficou em dúvida. ' if len(speakers) == 1 else f'Só estas {len(speakers)} vozes ficaram em dúvida. ')
+                           + ('O app já escolheu as outras.' if state.get('vozes_escolhidas') else 'Ouça e escolha.')
+                           if set(speakers) <= doubts.keys() and not rejected else f'{len(loops)} amostra(s) serão repetidas até 15 s. Confira e continue.' if loops else f'{len(speakers)} vozes para revisar · {len(suggestions)} sugestões. Confira antes de gerar.'),
                 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp),
                               'clonavel': bool((samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file())
                                           and (sp not in refused or sp in loops),
                               'loop15': sp in loops,
-                              'referencia': suggestions.get(sp, ('',))[0],
-                              'comparar': _speaker_sample(out,samples,suggestions[sp][0]) if sp in suggestions else '',
+                              'referencia': suggestions.get(sp, (near.get(sp, ''),))[0],
+                              'comparar': _speaker_sample(out, samples, suggestions[sp][0] if sp in suggestions else near[sp])
+                                          if sp in suggestions or sp in near else '',
+                              'duvida': sp in doubts and sp not in rejected,
+                              'iguais': sorted(lenders, key=lambda other: (other != near.get(sp), other)),
                               'atual': suggestions.get(sp, ('',''))[1] if sp in rejected else _valid_voice(config.get('vozes', {}).get(sp)) or _valid_voice(saved.get(sp)),
                               'aviso': 'Usar a voz deste speaker em loop de 15 s somente para clonagem.' if sp in loops else (f"Amostra curta ({samples.get(sp,{}).get('duracao_s',0):.1f} s). " +
-                                        (f"Voz semelhante ao speaker {suggestions[sp][0]}. Compare antes de confirmar." if sp in suggestions else "Escolha uma voz ou mantenha o áudio original.")) if sp in short else guidance if sp in rejected else ''}
+                                        (f"Voz semelhante ao speaker {suggestions[sp][0]}. Compare antes de confirmar." if sp in suggestions else "Escolha uma voz ou mantenha o áudio original.")) if sp in short else guidance if sp in rejected
+                                       else (doubts.get(sp) or {}).get('motivo', '')}
                              | ({'voz_recusada': previous[sp]} if sp in rejected and previous.get(sp) else {})
                              | ({'pendentes': pending_counts[sp]} if pending_counts.get(sp) else {})
                              for sp in speakers]}
@@ -2933,7 +2950,8 @@ def _apply_review(out, action, body):
         voices = {k: v.strip() for k, v in voices.items()}
         # CLONAR: o app cria a voz a partir da amostra do próprio speaker, sem ID para copiar.
         cloned = sorted(k for k, v in voices.items() if v == CLONE)
-        chosen = {k: v for k, v in voices.items() if v != CLONE}
+        same = {k: v[len(SAME_VOICE):] for k, v in voices.items() if v.startswith(SAME_VOICE)}
+        chosen = {k: v for k, v in voices.items() if v != CLONE and k not in same}
         from . import vozes as VOICES
         for speaker, voice in chosen.items():
             problem = VOICES.voice_id_problem(voice)
@@ -2948,6 +2966,21 @@ def _apply_review(out, action, body):
             state = AUTO.load(out)
             if not state:
                 raise ValueError('Este projeto não está no modo automático.')
+            lent = {}
+            if same:
+                # A voz emprestada vem pronta do outro speaker ou é clonada da amostra dele na geração.
+                from .vozes_auto import owner
+                links = {k: v for k, v in (state['config'].get('mesma_voz') or {}).items() if k not in voices} | same
+                samples = T.load(out).get('samples') or {}
+                ready = _project_voices(out, T.load(out)) | chosen
+                for speaker in same:
+                    source = owner(links, speaker)
+                    if source in same or not _valid_voice(ready.get(source)) and not (
+                            source not in (state['config'].get('clone_recusado') or []) and (samples.get(source) or {}).get('arquivo') and (Path(out) / samples[source]['arquivo']).is_file()):
+                        raise ValueError(f'O speaker {same[speaker]} ainda não tem voz para emprestar ao {speaker}. Escolha outra.')
+                    lent[speaker] = source
+                    if not _valid_voice(ready.get(source)):
+                        cloned = sorted({*cloned, source})
             if orig:
                 review=review_for(out,state.get('mensagem','')) or {}
                 allowed={x['speaker'] for x in review.get('speakers',[]) if x.get('pendentes')}
@@ -2962,14 +2995,16 @@ def _apply_review(out, action, body):
                 plan.pop('previa',None)
                 state.pop('repetir_fala',None)
                 T.write(T.plan_path(out),plan)
-            current = {k: v for k, v in (state['config'].get('vozes') or {}).items() if k not in cloned}
+            current = {k: v for k, v in (state['config'].get('vozes') or {}).items() if k not in cloned and k not in lent}
             state['config']['vozes'] = dict(current, **chosen)
-            state['config']['clonar'] = sorted(set(state['config'].get('clonar') or []) - set(chosen) | set(cloned))
+            state['config']['clonar'] = sorted(set(state['config'].get('clonar') or []) - set(chosen) - set(lent) | set(cloned))
+            if lent or state['config'].get('mesma_voz'):
+                state['config']['mesma_voz'] = {k: v for k, v in (state['config'].get('mesma_voz') or {}).items() if k not in voices} | lent
             T.write(AUTO.path(out), state)
             plan = T.load(out) if T.plan_path(out).is_file() else {}
             saved = (plan.get('preferencias_voz') or {}).get('voices')
-            if isinstance(saved, dict) and (chosen.keys() | set(cloned)) & saved.keys():
-                for speaker in saved.keys() & (chosen.keys() | set(cloned)):
+            if isinstance(saved, dict) and (chosen.keys() | set(cloned) | lent.keys()) & saved.keys():
+                for speaker in saved.keys() & (chosen.keys() | set(cloned) | lent.keys()):
                     saved[speaker] = chosen.get(speaker, '')
                 T.write(T.plan_path(out), plan)
         keep = body.get('padrao')

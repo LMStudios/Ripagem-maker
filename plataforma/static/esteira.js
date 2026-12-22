@@ -717,8 +717,9 @@ function todoOf(item) {
      <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-ref="${esc(x.referencia || '')}" data-atual="${esc(x.atual || '')}">
       ${x.pendentes ? '<option value="__original">Manter áudio original e marcar no XML</option>' : ''}
       ${!x.clonavel && !x.atual ? '<option value="" selected disabled>Escolha uma voz</option>' : ''}
-      ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)}${x.loop15 ? ' · repetir até 15 s' : ' (recomendado)'}</option>` : ''}
+      ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)}${x.loop15 ? ' · repetir até 15 s' : x.duvida ? ' · amostra curta' : ' (recomendado)'}</option>` : ''}
       ${x.atual ? `<option value="${esc(x.atual)}" selected>${x.referencia ? 'Sugestão · Speaker '+esc(x.referencia) : 'Voz já usada neste speaker'}</option>` : ''}
+      ${(x.iguais || []).length ? `<optgroup label="Mesma pessoa de outro speaker">${x.iguais.map(sp => `<option value="MESMA_${esc(sp)}">Mesma voz do speaker ${esc(sp)}${sp === x.referencia ? ' · a mais parecida' : ''}</option>`).join('')}</optgroup>` : ''}
       <optgroup label="Vozes da sua conta" data-voice-list><option disabled>Carregando as vozes da conta…</option></optgroup>
       <option value="__colar">Colar um ID…</option>
      </select></label>
@@ -765,7 +766,7 @@ function todoOf(item) {
   const paste = root.querySelector(`[data-voice-paste="${CSS.escape(select.dataset.voice)}"]`);
   if (paste) { paste.hidden = select.value !== '__colar'; if (voicePicks['vp-' + select.dataset.voice]) paste.value = voicePicks['vp-' + select.dataset.voice]; }
   const keep = root.querySelector(`[data-voice-default="${CSS.escape(select.dataset.voice)}"]`);
-  if (keep) { keep.disabled = ['CLONAR','__original'].includes(select.value); if (keep.disabled) keep.checked = false; }
+  if (keep) { keep.disabled = ['CLONAR','__original'].includes(select.value) || select.value.startsWith('MESMA_'); if (keep.disabled) keep.checked = false; }
  }
 
  // Task do Squad: a previsão sai depois da transcrição, com a quantidade de menções contada pelo app.
@@ -863,6 +864,7 @@ function todoOf(item) {
     item.produto_antigo && item.produto_novo ? [item.produto_antigo + ' → ' + item.produto_novo, 'Produtos'] : null,
     item.modo_uso ? [item.modo_uso, 'Modo de uso'] : null,
     item.precos_conferidos ? [item.precos_conferidos, 'Preços'] : null,
+    item.vozes_conferidas ? [item.vozes_conferidas, 'Vozes'] : null,
     duration ? [duration + ' min', 'Duração da VSL'] : null,
     estimate.falas != null ? [estimate.falas, 'Falas para adaptar'] : null,
     duration && estimate.falas == null && item.status === 'transcrevendo' ? [Math.max(1, Math.ceil(duration * .2)) + '–' + Math.max(2, Math.ceil(duration * .5)) + ' min', 'Transcrição estimada'] : null,
@@ -1496,6 +1498,7 @@ function todoOf(item) {
     ${toggle('preparar_ao_chegar', 'Preparar sozinho quando a task chega do Squad', 'Ligado: a task nova de ripagem ou otimização atribuída a você já baixa a VSL, transcreve e prepara as falas e a leitura do vídeo, com a tela inicial aberta. As vozes gastam créditos e esperam o seu clique. A transcrição respeita os limites acima. Desligado: espera você clicar em Iniciar edição.', 'Transcreve e prepara as falas sozinho. As vozes esperam você.')}
     ${toggle('autoriza_consumo', 'Transcrever e gerar vozes sem pedir', 'Ligado: o app transcreve e gera as vozes sem pedir autorização em cada VSL, respeitando os limites acima. Desligado: o vídeo já baixa, mas a transcrição espera você autorizar.', 'Usa AssemblyAI e o serviço de voz em todas as demandas, dentro dos limites.')}
     ${toggle('confirmar_precos', 'Confirmar preços que batem com a task', 'Ligado: a fala em que cada preço da VSL virou o preço do mesmo kit na task segue sozinha. Kit que a VSL não cita, desconto e valor sem relação com a task continuam pedindo a sua conferência. Desligado: você confere todas as falas de preço. Vale para as VSLs iniciadas depois.', 'Só pergunta quando algum preço não bater.')}
+    ${toggle('escolher_vozes', 'Escolher a voz de cada speaker', 'Ligado: o app clona a voz de cada pessoa a partir da própria VSL e usa a mesma voz nos speakers que são a mesma pessoa. Amostra curta demais ou voz recusada continua pedindo a sua escolha, com o motivo. Deixe ligado só se a equipe tem autorização para clonar as vozes das VSLs. Desligado: você escolhe a voz de cada speaker.', 'Clona as vozes da VSL e só pergunta na dúvida.')}
     ${toggle('renderizar_video', 'Renderizar vídeo com legendas', 'Além do XML, gera um vídeo pronto com as legendas. Demora mais.', 'Além do XML. Demora mais.')}
    </fieldset>
    <div class="row rm-auto-save"><button class="btn pri" type="button" id="rm-auto-save">Salvar automação</button><span class="small" role="status" id="rm-auto-status"></span></div>`;

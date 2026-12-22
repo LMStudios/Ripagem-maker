@@ -296,6 +296,8 @@ def submit(out,options):
 
 def generate(job,out,options,key):
     provider=options['provider'];model=options['model'];plan=T.load(out);rows=selected_rows(plan,options,out)
+    from . import vozes_auto as VA
+    same=options.get('mesma_voz') or {};joined=options.get('amostras') or {}
     mapping={s:str(v).strip() for s,v in options.get('voices',{}).items()};created=[];clones={};results=[];warnings=[];blocked={}
     folder=Path(out)/'trocas'/'gerados';folder.mkdir(parents=True,exist_ok=True)
     def progress(stage,row=None):
@@ -316,18 +318,22 @@ def generate(job,out,options,key):
                 results.append({'id':row['id'],'status':'reutilizado'});progress('Áudio reutilizado',row);continue
             stage = 'preparar_voz'
             already_blocked = row['speaker'] in blocked or '*' in blocked
+            speaker=row['speaker'];source=VA.owner(same,speaker)
             try:
-                speaker=row['speaker']
                 # Recusa definitiva já vista: não gasta outra chamada que vai dar o mesmo erro.
                 if '*' in blocked:raise ValueError(blocked['*'])
                 if speaker in blocked:raise ValueError(blocked[speaker])
                 voice=mapping.get(speaker)
+                if not voice and source in blocked:raise ValueError(blocked[source])
+                if not voice and mapping.get(source):
+                    # Mesma pessoa de outro speaker: usa o clone dele em vez de criar mais um na conta.
+                    voice=mapping[speaker]=clones[speaker]=mapping[source]
                 if not voice:
-                    sample=plan['samples'][speaker];job.step='Clonando speaker '+speaker;progress('Criando voz do speaker',row)
-                    voice,verification=clone(provider,key,Path(out)/sample['arquivo'],'DR Studio · Speaker '+speaker+' · '+job.id,job=job)
-                    created.append(voice);mapping[speaker]=voice;clones[speaker]=voice
+                    sample=joined.get(source) or plan['samples'][source]['arquivo'];job.step='Clonando speaker '+source;progress('Criando voz do speaker',row)
+                    voice,verification=clone(provider,key,Path(out)/sample,'DR Studio · Speaker '+source+' · '+job.id,job=job)
+                    created.append(voice);mapping[source]=mapping[speaker]=voice;clones[source]=clones[speaker]=voice
                     if verification:
-                        blocked[speaker]='Esta voz exige verificação no ElevenLabs. Confira sua conta e informe o ID de uma voz verificada.'
+                        blocked[source]=blocked[speaker]='Esta voz exige verificação no ElevenLabs. Confira sua conta e informe o ID de uma voz verificada.'
                         raise ValueError(blocked[speaker])
                 job.step=f'Gerando frase {i+1} de {len(rows)} · Speaker {speaker}';progress('Gerando áudio',row)
                 # Frases selecionadas podem estar minutos distantes: não enviar vizinhos como contexto.
@@ -342,7 +348,10 @@ def generate(job,out,options,key):
             except Exception as error:
                 message=str(error).replace(key,'[chave omitida]')
                 if isinstance(error,Refused) and not already_blocked:
-                    blocked['*' if error.scope=='conta' else row['speaker']]=message
+                    if error.scope=='conta':blocked['*']=message
+                    else:
+                        blocked[speaker]=message
+                        if not options.get('voices',{}).get(speaker):blocked[source]=message
                 results.append({'id':row['id'],'speaker':row['speaker'],'erro':message})
                 if not already_blocked:
                     from . import relatorio_ripagem as report

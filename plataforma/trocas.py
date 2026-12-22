@@ -396,7 +396,7 @@ def check_generation_voices(job,out,rows):
         raise ValueError('Há vozes parecidas ou atribuídas a outro speaker. Confira os avisos na etapa Falas e retome a geração.')
 
 def sample_job(job,out):
-    from . import perfil_voz as PV
+    from . import comparar_amostras as CA, perfil_voz as PV
     plan=load(out);raw=json.loads((Path(out)/'transcricao_bruta.json').read_text());src=source(out);samples={}
     utterances=raw.get('utterances') or []
     job.step='Conferindo as vozes dos speakers'
@@ -407,10 +407,14 @@ def sample_job(job,out):
         if speaker=='A_CONFIRMAR':continue
         existing=plan.get('samples',{}).get(speaker,{})
         if existing.get('arquivo') and (Path(out)/existing['arquivo']).is_file():samples[speaker]=existing;continue
-        intervals=[];total=0
-        for u in sorted(utterances,key=lambda u:u['end']-u['start'],reverse=True):
-            if str(u.get('speaker') or 'A_CONFIRMAR')!=speaker:continue
-            if any(str(v.get('speaker') or 'A_CONFIRMAR')!=speaker and v['start']<u['end'] and v['end']>u['start'] for v in utterances):continue
+        alone=[u for u in sorted(utterances,key=lambda u:u['end']-u['start'],reverse=True) if str(u.get('speaker') or 'A_CONFIRMAR')==speaker
+               and not any(str(v.get('speaker') or 'A_CONFIRMAR')!=speaker and v['start']<u['end'] and v['end']>u['start'] for v in utterances)]
+        # Só a voz de quem será regravado: duas pessoas na mesma amostra viram um clone que não é nenhuma delas.
+        job.step='Escolhendo a amostra do speaker '+speaker
+        intervals=CA.mesma_pessoa(src,[PV.utterance_bounds(u) for u in alone],
+                                  [(r['inicio_ms']/1000,r['duracao_s']) for r in plan['itens'] if r['speaker']==speaker],job) or []
+        total=sum(length for _,length in intervals)
+        for u in [] if intervals else alone:
             # Bordas pelas palavras: sem respiro ou fim de frase de outra pessoa.
             start,length=PV.utterance_bounds(u);length=min(length,60-total)
             if length<1:continue
