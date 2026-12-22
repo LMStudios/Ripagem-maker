@@ -50,6 +50,15 @@ class RulesTests(unittest.TestCase):
         self.assertFalse(U.worse_form('People needed more than just the drops.', DROPS))
 
 
+    def test_new_form_leaves_a_simple_list_without_the_api(self):
+        clean = lambda text: U.without_new_form(text, DROPS)
+        self.assertEqual(clean('It is 300 times more effective than any pill, powder, or drops.'), 'It is 300 times more effective than any pill or powder.')
+        self.assertEqual(clean('Better than drops, pills, shots, or powder.'), 'Better than pills, shots, or powder.')
+        self.assertEqual(clean('Stronger than pills or drops.'), 'Stronger than pills.')
+        self.assertEqual(clean('Better than drops.'), '', 'sem nada para comparar, a IA reescreve')
+        self.assertEqual(clean('Better than the drops my doctor gave me last year, or nothing.'), '')
+
+
 class DecideTests(unittest.TestCase):
     def job(self):
         return type('Job', (), {'cancel': False, 'step': '', 'pct': 0})()

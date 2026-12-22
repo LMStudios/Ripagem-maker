@@ -49,6 +49,23 @@ class PriceTests(unittest.TestCase):
         blocks = self.preview('When we first launched, the 6-bottle kit was $185 per bottle.', 'Today the 6-bottle kit is $59 per bottle.')['blocos']
         self.assertEqual([b['novo'] for b in blocks if '$185' in b['text']], [])
 
+    def test_loose_bottle_outside_the_task_keeps_its_price_without_stopping(self):
+        def adapt(price):
+            return K.adapt(raw([(f'A single bottle is {price} at retail, but the 6-bottle kit drops to $59 per bottle.', 'A')]),
+                           K.parse_task('Valores: 2/3/6 → [79-69-49]'), O.sentences, insert_kits=False)
+        result = adapt('$79')
+        self.assertEqual([b['novo'] for b in result['blocos']], ['A single bottle is $79 at retail, but the 6-bottle kit drops to $49 per bottle.'])
+        self.assertIn('frasco avulso', result['revisar'][0]['motivo'])
+        with self.assertRaisesRegex(ValueError, 'não está na task'):
+            adapt('$39')  # avulso mais barato que o kit novo: a oferta deixaria de fazer sentido, o editor decide
+
+    def test_difference_between_kits_follows_the_new_offer(self):
+        lines = ('Two bottles cost just $89, and one bottle costs $79.', 'For just $10 more, you get the second bottle.',
+                 'And for another $10, you unlock the complete three-bottle protocol.', 'The 6-bottle kit is $59 per bottle.')
+        blocks = K.adapt(raw([(x, 'A') for x in lines]), K.parse_task('Valores: 2/3/6 → [79-69-49]'), O.sentences, insert_kits=False)['blocos']
+        self.assertEqual([b['novo'] for b in blocks][1:3], ['For just $79 more, you get the second bottle.',
+                                                          'And for another $49, you unlock the complete three-bottle protocol.'])
+
     def test_bonus_and_other_treatments_are_not_the_offer(self):
         script = [{'texto': t} for t in ('The 6-bottle kit is $49 per bottle.', 'Bonus 1, the Cookbook.', 'Normally $67, yours free.', 'A dietitian costs $300 a session.', 'It was $69 per bottle.')]
         self.assertEqual([CO.other_price(script, i, 'Novo') for i in range(5)], [False, True, True, True, False])

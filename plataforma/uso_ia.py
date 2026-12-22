@@ -104,6 +104,24 @@ def worse_form(text, form):
     return bool(found and target.search(F.signals.product_text(found[1], form['destino'])))
 
 
+_LIST = re.compile(r'(\b(?:than|melhor(?:es)? (?:do )?que|mejor(?:es)? que)\s+(?:any|every|all|the|other|qualquer|cualquier)?\s*)([^.!?;:—]*)', re.I)
+
+
+def without_new_form(text, form):
+    """Tira a forma nova da lista de piores: "than any pill, powder, or drops" vira "than any pill or powder". '' = não é uma lista simples."""
+    found = _LIST.search(text)
+    if not found:
+        return ''
+    parts = [p.strip() for p in re.split(r',\s*(?:or|and|ou|e|o|y)\s+|,\s*|\s+(?:or|and|ou|e|o|y)\s+', found[2]) if p.strip()]
+    left = [p for p in parts if not F.FORM_PATTERNS[form['destino']].fullmatch(p)]
+    if not left or len(left) == len(parts) or any(len(p.split()) > 3 for p in parts):
+        return ''
+    word = re.search(r'(?:,|\s)\s*(or|and|ou|e|o|y)\s+', found[2], re.I)
+    word = word[1] if word else 'or'
+    joined = left[0] if len(left) == 1 else f' {word} '.join(left) if len(left) == 2 else ', '.join(left[:-1]) + f', {word} ' + left[-1]
+    return text[:found.start(2)] + joined + text[found.end(2):]
+
+
 def attacks_new(text, form):
     """A forma nova aparece criticada, como concorrente ou como pior: com o produto novo, a frase falaria mal dele."""
     return worse_form(text, form) or any(m['forma'] == form['destino'] and m['papel'] == 'rival' for m in P.analyze(text))
@@ -263,6 +281,12 @@ def decide(job, items, form, product, words, key, request=_request, result=None)
     result = {} if result is None else result
     result.update({i['id']: {'decisao': 'manter', 'de_quem': 'nosso produto', 'texto': '', 'motivo': 'Só o nome do produto muda.', 'problemas': []}
                    for i in items if only_name(i, form, product)})
+    for item in items:
+        if item['id'] not in result and worse_form(item['atual'], form):
+            text = without_new_form(item['atual'], form)
+            if text and not problems(item, text, form, product):
+                result[item['id']] = {'decisao': 'adaptar', 'de_quem': 'comparação', 'texto': text, 'problemas': [],
+                                      'motivo': 'A forma nova saiu da lista das piores.'}
     waiting = [i for i in items if i['id'] not in result]
     for turn in range(ROUNDS):
         if not waiting:

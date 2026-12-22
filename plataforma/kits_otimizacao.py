@@ -62,6 +62,8 @@ SNAP_BACK = re.compile(r'\b(?:(?:snap|go|jump|climb|shoot|move|spring)(?:s|es|in
                        r'(?:return|revert)(?:s|ing)?\s+to|volta(?:r|rá)?\s+(?:a|para)|vuelve\s+a)\s*$', re.I)
 # "For another $10, you unlock the three-bottle protocol": diferença entre dois kits, não o preço de um.
 INCREMENT = re.compile(r'\b(?:another|(?:an?\s+)?(?:extra|additional)|mais|otros?)\s*$', re.I)
+# "For just $10 more, you get the second bottle": a mesma diferença, dita ao contrário.
+MORE = re.compile(r'^\s*(?:more|a mais|m[áa]s)\b[^.!?]*?\b(?:(second|segund[oa])|(third|terceir[oa]|tercer[oa]?)|(sixth|sext[oa]))\s+(?:bottle|jar|frasco|pote|botella)', re.I)
 CLAUSE_EDGE = re.compile(r'[,;:()]|\s[—–-]\s|[.!?]\s')
 # Preço citado antes da âncora, ligado a ela: "$79 for a single bottle".
 JOINED_AFTER = re.compile(r'^\s*(?:for|on|in|with|per|para|por|com|con|en)\s+(?:a\s+|an\s+|the\s+|one\s+|o\s+|um\s+|uma\s+|el\s+|la\s+)?$', re.I)
@@ -270,6 +272,8 @@ def scan(sentences):
             past = list(HISTORY.finditer(text, 0, m.start()))
             old_time = bool(past and not NOW.search(text[past[-1].end():m.start()]))
             increment = next((a['q'] for a in (after or anchors) if a['q'] > 1), None) if INCREMENT.search(text[:m.start()]) else None
+            if increment is None and (more := MORE.search(text[m.end():])):
+                increment = 2 if more[1] else 3 if more[2] else 6
             if increment is None and after == [] and INCREMENT.search(text[:m.start()]):
                 increment = next((a['q'] for a in anchors if a['start'] >= m.end()), None)
             not_kit = _not_kit(clause) or bool(TAIL_NOT_KIT.match(tail)) or old_time or bool(SNAP_BACK.search(text[:m.start()])) or bool(increment)
@@ -479,6 +483,14 @@ def adapt(raw, task, sentences_fn, *, insert_kits=True, other_kits=False):
                          'Nenhum texto foi alterado. Confira se a parte da oferta foi transcrita.')
     tiers = {k['quantidade']: k for k in task['kits']}
     extra = sorted(set(old) - set(tiers))
+    kept = []
+    top = max((Decimal(k['unitario']) for k in task['kits']), default=Decimal(0))
+    if extra == [1] and old[1]['unitario'] is not None and not old[1]['incerto'] and old[1]['unitario'] >= top:
+        # "A single bottle is $79 at retail, but the 6-bottle kit…": o frasco avulso é a referência de preço cheio.
+        # Se ele continua custando o mesmo ou mais que os kits novos, a fala segue verdadeira e o trabalho não para.
+        price = _norm(old[1]['unitario'])
+        tiers[1] = {'quantidade': 1, 'unitario': price, 'total': price}
+        extra, kept = [], [price]
     if extra and other_kits:
         # A demanda completa já diz quais kits mudam: os outros da VSL ficam com o preço que têm.
         old = {q: info for q, info in old.items() if q in tiers}
@@ -495,6 +507,10 @@ def adapt(raw, task, sentences_fn, *, insert_kits=True, other_kits=False):
             review.append({'start': row['start'], 'text': row['text'], 'valor': info['incerto'][0],
                            'motivo': f'Encontrei o kit de {kit}, mas não deu para saber qual destes valores é o preço dele: '
                                      f'{", ".join(info["incerto"])}. Nada foi trocado nessa fala: ajuste no editor.'})
+    if kept:
+        row = next(r for r in rows for p in r['prices'] if p['kit'] == 1 and _norm(Decimal(p['valor'])) == kept[0])
+        review.append({'start': row['start'], 'text': row['text'], 'valor': kept[0],
+                       'motivo': 'O frasco avulso não está na task: mantive o preço que a VSL já diz, como referência de preço cheio.'})
     currencies = {p['moeda'] for row in rows for p in row['prices'] if p['kit'] is not None}
     if len(currencies) > 1:
         raise ValueError('Encontrei reais e dólares nas ofertas. Confira os trechos e use as trocas avulsas para manter a moeda de cada fala.')
