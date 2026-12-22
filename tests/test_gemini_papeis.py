@@ -60,7 +60,8 @@ class GeminiRoleTests(unittest.TestCase):
         with patch.object(FI, 'root', return_value=self.out / 'fichas'), patch.object(FI, 'sync_later'):
             T.save(self.out, [{'id': row['id'], 'novo': revised, 'forma_confirmada': True}])
             T.write(T.plan_path(self.out), plan)
-            with patch.object(C, 'key') as key:
+            from plataforma import uso_ia as U
+            with patch.object(C, 'key') as key, patch.object(U, 'reading_due', return_value=False):  # roteiro já lido
                 result, _ = AUTO.adapt_usage(self.job(), self.out, T.load(self.out), {})
             key.assert_not_called()
         learned = next(item for item in result['itens'] if item['id'] == row['id'])

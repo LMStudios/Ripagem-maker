@@ -5,15 +5,23 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_gemini_formas as GT
-from plataforma import automatico as A, credenciais as C, formas as F, gemini_formas as G, trocas as T
+from plataforma import automatico as A, credenciais as C, formas as F, gemini_formas as G, leitura_uso as LU, trocas as T
 
 
 class AutoUsageTests(unittest.TestCase):
     setUpClass = classmethod(GT.B.FlowTests.setUpClass.__func__)
     tearDownClass = classmethod(GT.B.FlowTests.tearDownClass.__func__)
-    setUp = GT.GeminiTests.setUp
     tearDown = GT.GeminiTests.tearDown
     job = GT.GeminiTests.job
+
+    def setUp(self):
+        GT.GeminiTests.setUp(self)
+        reading = patch.object(LU, 'read', return_value={})  # a leitura do roteiro inteiro tem teste próprio
+        self.read = reading.start()
+        self.addCleanup(reading.stop)
+        story = patch.object(LU, 'story', return_value={'historia': 'x', 'descoberta': -1})
+        story.start()
+        self.addCleanup(story.stop)
 
     def pending(self):
         plan = T.load(self.out)
@@ -44,6 +52,7 @@ class AutoUsageTests(unittest.TestCase):
             A.adapt_usage(self.job(), self.out, plan, {})
         again.assert_not_called()
         self.assertEqual(api.call_count, 1)
+        self.assertEqual(self.read.call_count, 2, 'lê o original e relê o adaptado, uma vez cada')
 
     def test_what_the_gemini_could_not_adapt_stays_for_the_editor(self):
         self.pending()

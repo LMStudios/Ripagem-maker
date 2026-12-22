@@ -250,7 +250,7 @@ def adapt_usage(job, out, plan, state):
         except ValueError:
             continue
         pending.remove(row['id'])
-    if not UI.undecided(out, plan):
+    if not UI.pending(out, plan):
         return plan, ''
     try:
         key = C.key('gemini')
