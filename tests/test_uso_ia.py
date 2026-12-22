@@ -142,6 +142,29 @@ class PlanTests(unittest.TestCase):
             U.run(self.job(), self.out, 'k', broken)
         self.assertEqual(len(U.load(self.out)['itens']), 1)
 
+    def test_delivery_card_answers_every_pending_line_at_once(self):
+        from plataforma import automatico as A, esteira as E
+        text = 'We put it into one soft gel. Take one soft gel every morning.'
+        words = [{'text': w, 'start': 1000 + i * 300, 'end': 1250 + i * 300, 'speaker': 'A'} for i, w in enumerate(text.split())]
+        (self.out / 'transcricao_bruta.json').write_text(json.dumps({'words': words, 'utterances': [{'speaker': 'A', 'start': 1000, 'end': 6000, 'text': text}]}))
+        (self.out / 'frases_TEST.json').write_text(json.dumps({'produto': 'Oldbrand', 'produto_novo': 'Newbrand', 'frases': []}))
+        plan = T.load(self.out)
+        plan.update(itens=[], recuperadas_visuais=[], speakers=['A'])
+        T.write(T.plan_path(self.out), plan)
+        message = 'Há 2 trechos com o modo de uso antigo sem decisão.'
+        T.write(A.path(self.out), {'fase': 'entrega', 'estado': 'pausado', 'mensagem': message, 'config': {}})
+        card = E.delivery_audit_review(self.out, message, T.load(self.out))
+        self.assertEqual((card['total'], len(card['itens'])), (2, 2))
+        first, second = card['itens']
+        answers = [{'pendencia': first['id'], 'decisao': 'corrigir', 'texto': 'We put it into the drops.', 'speaker': 'A'},
+                   {'pendencia': second['id'], 'decisao': 'manter', 'motivo': 'curto'}]
+        with self.assertRaisesRegex(ValueError, '1 de 2 respostas já foram salvas'):
+            E.decide_delivery_audit(self.out, {'respostas': answers})
+        answers[1]['motivo'] = 'Fala de outro produto citado na história.'
+        E.decide_delivery_audit(self.out, {'respostas': answers})
+        self.assertEqual([p['status'] for p in CU.scan(self.out)['pendencias'] if p['status'] != 'sem_audio'], [])
+        self.assertEqual([r['novo'] for r in T.load(self.out)['itens']], ['We put it into the drops.'])
+
 
 if __name__ == '__main__':
     unittest.main()

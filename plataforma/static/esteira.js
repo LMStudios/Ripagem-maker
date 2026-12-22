@@ -591,19 +591,17 @@ function todoOf(item) {
     ${player(clipOf(item, r, {...x, audio: x.original_audio}), 'o áudio original', x.fim_ms - x.inicio_ms)}
     <div class="rm-rev-choice">${radio('sobreposicao', x.id, 'Manter esta fala' + (r.sugestao === x.id ? ' · cobre o trecho inteiro' : ''), '')}</div>
    </div>`).join('')}</div>`;
-  if (r.tipo === 'pendencia-entrega') {
-   const x = r.itens[0];
-   return `<div class="rm-vsl-context rm-vsl-review" data-review="pendencia-entrega">
-    <div class="rm-rev"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
+  if (r.tipo === 'pendencia-entrega') return steps(r.tipo, 'Responda todos os trechos e salve uma vez só.',
+   r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
     <p>${esc(x.original)}</p>${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
-    ${x.pode_corrigir ? `<label class="f">Texto corrigido<textarea data-audit-text rows="4" maxlength="8000">${esc(x.novo)}</textarea></label>
+    ${x.pode_corrigir ? `<label class="f">Texto corrigido<textarea data-review-text rows="4" maxlength="8000">${esc(x.novo)}</textarea></label>
     <label class="f">Speaker<select data-audit-speaker><option value="">Escolher speaker</option>
     ${r.speakers.map(sp => `<option value="${esc(sp)}"${sp === x.speaker ? ' selected' : ''}>Speaker ${esc(sp)}</option>`).join('')}</select></label>` : ''}
-    <details><summary>Manter trecho como está</summary>
-    <label class="f">Motivo<textarea data-audit-reason rows="2" maxlength="500" placeholder="Explique por que este trecho pode ficar."></textarea></label>
-    <button type="button" class="btn ghost" data-run="manter-pendencia-entrega">Confirmar e manter</button>
-    </details></div></div>`;
-  }
+    <label class="f">Motivo, se for manter como está<textarea data-review-reason rows="2" maxlength="500" placeholder="Explique por que este trecho pode ficar."></textarea></label>
+    <div class="rm-rev-choice">
+     ${x.pode_corrigir ? radio('o-' + x.id, 'aplicar', 'Usar texto corrigido', '') : ''}
+     ${radio('o-' + x.id, 'manter', 'Manter trecho como está', 'Pede o motivo.')}
+    </div></div>`));
   if (r.tipo === 'alerta-roteiro') return steps(r.tipo, 'Responda todos os trechos e salve uma vez só.',
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
     <p>${esc(x.texto)}</p>${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
@@ -843,7 +841,7 @@ function todoOf(item) {
     list.push(rel ? {label: e.xml ? 'Salvar XML' : a.rotulo, href: files(item.pasta, rel) + '?dl=1', download: true, xml: e.xml, kind: 'baixar'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
    } else if (a.tipo === 'ajustes') list.push({label: a.rotulo, href: '#/ajustes', kind: 'ajustes'});
    else if (a.tipo === 'relatorio-final') list.push(a.arquivo ? {label: a.rotulo, href: files(item.pasta, a.arquivo), kind: 'relatorio-final'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
-   else if (a.tipo !== 'pendencia-entrega' || item.revisao?.itens?.[0]?.pode_corrigir) list.push({label: a.rotulo, run: a.tipo});
+   else list.push({label: a.rotulo, run: a.tipo});
   }
   if (item.revisao?.tipo === 'alerta-roteiro')
    list.push({label: 'Manter os restantes', run: 'manter-alertas', ghost: true, help: 'Marca "Manter" só nos trechos sem resposta. Confira antes de salvar.'});
@@ -1099,13 +1097,15 @@ function todoOf(item) {
      if (!choice) throw Error('Escolha a fala que deve ficar.');
      body = {ids: item.revisao.itens.map(x => x.id), manter: choice.value};
     }
-    if (kind === 'pendencia-entrega' || kind === 'manter-pendencia-entrega') {
-     const manter = kind === 'manter-pendencia-entrega';
-     body = {pendencia: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'corrigir',
-      motivo: container.querySelector('[data-audit-reason]')?.value.trim(),
-      texto: container.querySelector('[data-audit-text]')?.value.trim(),
-      speaker: container.querySelector('[data-audit-speaker]')?.value};
-     kind = 'pendencia-entrega';
+    if (kind === 'pendencia-entrega') {
+     const cards = stepCards(), missing = cards.findIndex(c => !c.querySelector('input:checked'));
+     if (missing >= 0) { goStep(missing); throw Error('Escolha o que fazer com este trecho.'); }
+     const answers = cards.map(c => ({pendencia: c.dataset.id, decisao: c.querySelector('input:checked').value === 'manter' ? 'manter' : 'corrigir',
+      motivo: c.querySelector('[data-review-reason]').value.trim(), texto: c.querySelector('[data-review-text]')?.value.trim(),
+      speaker: c.querySelector('[data-audit-speaker]')?.value}));
+     const invalid = answers.findIndex(a => a.decisao === 'manter' ? a.motivo.length < 10 : !a.texto || !a.speaker);
+     if (invalid >= 0) { goStep(invalid); throw Error(answers[invalid].decisao === 'manter' ? 'Escreva o motivo para manter este trecho (10 letras ou mais).' : 'Confira o texto e escolha o speaker deste trecho.'); }
+     body = {respostas: answers};
     }
     if (kind === 'manter-alertas') {
      for (const card of stepCards()) {
