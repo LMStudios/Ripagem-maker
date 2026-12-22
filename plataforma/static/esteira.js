@@ -604,14 +604,14 @@ function todoOf(item) {
     <button type="button" class="btn ghost" data-run="manter-pendencia-entrega">Confirmar e manter</button>
     </details></div></div>`;
   }
-  if (r.tipo === 'alerta-roteiro') {
-   const x = r.itens[0];
-   return `<div class="rm-vsl-context rm-vsl-review" data-review="alerta-roteiro">
-    <div class="rm-rev"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
+  if (r.tipo === 'alerta-roteiro') return steps(r.tipo, 'Responda todos os trechos e salve uma vez só.',
+   r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
     <p>${esc(x.texto)}</p>${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
-    <label class="f">Texto corrigido<textarea data-alert-text rows="4" maxlength="8000">${esc(x.texto)}</textarea></label>
-    </div></div>`;
-  }
+    <label class="f">Texto corrigido<textarea data-review-text rows="4" maxlength="8000">${esc(x.texto)}</textarea></label>
+    <div class="rm-rev-choice">
+     ${radio('o-' + x.id, 'manter', 'Manter trecho como está', '')}
+     ${radio('o-' + x.id, 'aplicar', 'Usar texto corrigido', 'Edite o texto acima antes de escolher.')}
+    </div></div>`));
   // Mesmo cartão da tela manual (nome-produto.js). O produto novo vem da demanda: não é pedido de novo.
   if (r.tipo === 'identificar') return `<div class="rm-vsl-context rm-vsl-name">${window.RMNomeProduto.html(r, {button: false})}</div>`;
   if (r.tipo === 'kits') return `<div class="rm-vsl-context"><p>${esc(r.aviso)}</p>
@@ -846,7 +846,7 @@ function todoOf(item) {
    else if (a.tipo !== 'pendencia-entrega' || item.revisao?.itens?.[0]?.pode_corrigir) list.push({label: a.rotulo, run: a.tipo});
   }
   if (item.revisao?.tipo === 'alerta-roteiro')
-   list.push({label: 'Manter trecho como está', run: 'manter-alerta', ghost: true});
+   list.push({label: 'Manter os restantes', run: 'manter-alertas', ghost: true, help: 'Marca "Manter" só nos trechos sem resposta. Confira antes de salvar.'});
   if (item.revisao?.tipo === 'speakers' && item.revisao.itens.some(x => x.sugestao))
    list.push({label: 'Usar sugestões restantes', run: 'sugerir-speakers', ghost: true, help: 'Preenche só os trechos sem resposta. Confira antes de confirmar.'});
   const s = item.secundaria;
@@ -1107,11 +1107,21 @@ function todoOf(item) {
       speaker: container.querySelector('[data-audit-speaker]')?.value};
      kind = 'pendencia-entrega';
     }
-    if (kind === 'alerta-roteiro' || kind === 'manter-alerta') {
-     const manter = kind === 'manter-alerta';
-     body = {alerta: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'editar',
-      texto: container.querySelector('[data-alert-text]').value.trim()};
-     kind = 'alerta-roteiro';
+    if (kind === 'manter-alertas') {
+     for (const card of stepCards()) {
+      if (card.querySelector('input:checked')) continue;
+      const keep = card.querySelector('input[value="manter"]');
+      keep.checked = true; picks[keep.name] = 'manter';
+     }
+     goStep(stepCards().length - 1);
+     toast('Trechos restantes marcados para manter. Clique em Salvar e continuar.');
+     return;
+    }
+    if (kind === 'alerta-roteiro') {
+     const cards = stepCards(), missing = cards.findIndex(c => !c.querySelector('input:checked'));
+     if (missing >= 0) { goStep(missing); throw Error('Escolha o que fazer com este trecho.'); }
+     body = {alertas: cards.map(c => ({alerta: c.dataset.id, decisao: c.querySelector('input:checked').value === 'manter' ? 'manter' : 'editar',
+      texto: c.querySelector('[data-review-text]').value.trim()}))};
     }
     if (kind === 'kits') {
      const fields = [...container.querySelectorAll('.rm-vsl-context [data-field]')];

@@ -54,6 +54,7 @@ class GeminiRoleTests(unittest.TestCase):
         plan['produto_novo'] = 'Newbrand'
         row = plan['itens'][0]
         row.update(forma_pendente=True, forma_confirmada=False, novo=row['base_novo'])
+        plan['itens'][1]['forma_confirmada'] = True  # só a primeira fala depende da memória
         T.write(T.plan_path(self.out), plan)
         revised = 'Use Newbrand according to the label.'
         with patch.object(FI, 'root', return_value=self.out / 'fichas'), patch.object(FI, 'sync_later'):

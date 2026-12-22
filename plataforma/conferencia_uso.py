@@ -64,11 +64,15 @@ def _read(out, name, key):
     return data if data.get('base') == key else {}
 
 
-def dismissed_ids(out, form):
+def dismissed_rows(out, form):
     try:
-        return set((_read(out, DISMISSED, basis(out, form)).get('itens') or {}))
+        return _read(out, DISMISSED, basis(out, form)).get('itens') or {}
     except OSError:  # sem transcrição não há frase descartada
-        return set()
+        return {}
+
+
+def dismissed_ids(out, form):
+    return set(dismissed_rows(out, form))
 
 
 def rule_reasons(items, form):
@@ -165,11 +169,12 @@ def dismiss_spans(out, spans):
     if not spans:
         return
     with T.LOCK:
-        report = scan(out)
-        data = _read(out, DISMISSED, report['base']) or {'base': report['base'], 'itens': {}}
-        for row in report['itens']:
+        plan = T.load(out)
+        key = basis(out, config(plan))
+        data = _read(out, DISMISSED, key) or {'base': key, 'itens': {}}
+        for row in sentences(json.loads((Path(out) / 'transcricao_bruta.json').read_text())):
             reason = next((why for a, b, why in spans if a < row['fim_ms'] and b > row['inicio_ms']), None)
-            if reason and row['status'] in ('sem_fala', 'fora_da_selecao'):
+            if reason:
                 data['itens'][row['id']] = {'motivo': reason[:500], 'texto': row['texto'], 'inicio_ms': row['inicio_ms']}
         T.write(Path(out) / DISMISSED, data)
 

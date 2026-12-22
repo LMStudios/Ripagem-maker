@@ -119,6 +119,16 @@ def offer(out):
             'regiao': (min(starts) - 60000, max(ends) + 120000), 'dias_por_frasco': cfg.get('dias_por_frasco')}
 
 
+def usage_decisions(out, plan):
+    """Frases do áudio original que a conferência do modo de uso já leu e decidiu manter: não viram alerta de novo."""
+    from . import conferencia_uso as CU
+    form = CU.config(plan)
+    if not form.get('ativo'):
+        return set()
+    data = CU.dismissed_rows(out, form)
+    return {(r['inicio_ms'], r['texto']) for r in data.values()}
+
+
 def stale_supply(text, prices):
     """Suprimento ("60-day supply") de um kit que saiu da oferta nova. Vale da oferta até o fim (FAQ, garantia)."""
     return [(days, q) for _a, _b, q, days in VAL.supply_kits(text, prices.get('dias_por_frasco')) if q not in prices['quantidades']]
@@ -134,6 +144,8 @@ def check(out, plan=None):
     prices = offer(out)
     skip = ignored(out)
     issues = []
+    decided = {r['id'] for r in plan['itens'] if r.get('forma_confirmada')}  # já passou pela conferência do modo de uso
+    kept = usage_decisions(out, plan)
     preserved = [r for r in plan['itens'] if r.get('oferta_original_mantida') and not r.get('aprovado')]
 
     def add(kind, sentence, detail):
@@ -144,7 +156,8 @@ def check(out, plan=None):
 
     for index, sentence in enumerate(script):
         text = sentence['texto']
-        if product:
+        reviewed = sentence.get('id_fala') in decided or (sentence['inicio_ms'], sentence['texto']) in kept
+        if product and not reviewed:
             # Regras e modelo somados: o aprendizado pode apontar um trecho a mais, nunca esconder um.
             roles = P.analyze(text, learned=False) + P.analyze(text)
             if any(m['forma'] == product and m['papel'] == 'rival' for m in roles):

@@ -564,6 +564,7 @@ def run(job, out):
             raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
         if not prices and (config.get('forma') or {}).get('ativo'):
             plan, usage_note = adapt_usage(job, out, plan, state)
+            selected = {row['id'] for row in candidates(plan)}  # inclui as frases que a adaptação acrescentou
         else:
             usage_note = ''
         if usage_note and transient(ValueError(usage_note)):

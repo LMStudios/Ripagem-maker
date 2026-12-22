@@ -345,6 +345,12 @@ def _voice_window(row,utterances):
     start,size=PV.utterance_bounds(around)
     return (start,size) if size>length else (row['inicio_ms']/1000,length)
 
+LONG_SPEECH_MS=8000  # fala corrida: a transcrição acerta quem fala; uma frase parecida no meio dela não muda a pessoa
+
+def _long_speech(row,utterances):
+    return any(str(u.get('speaker'))==str(row['speaker']) and u.get('start',0)<=row['inicio_ms']+300 and u.get('end',0)>=row['fim_ms']-300
+               and u['end']-u['start']>=LONG_SPEECH_MS for u in utterances or [])
+
 def voice_check(job,out,plan,profiles,src,utterances=None):
     """Marca para conferência as falas cuja voz está mais perto de outro speaker.
     Só avisa: a pessoa confirma ou troca o speaker na etapa Falas."""
@@ -359,7 +365,8 @@ def voice_check(job,out,plan,profiles,src,utterances=None):
         vector=PV.features(PV.decode(M.FFMPEG,src,start,min(length,20))) if length>=1.2 else None
         suggestion=profiles.suggest(vector,speaker)
         stranger=not suggestion and profiles.stranger(vector,speaker)
-        flagged[row['id']]=(speaker,suggestion,profiles.ambiguous(vector,speaker) or stranger,stranger)
+        doubtful=stranger or profiles.ambiguous(vector,speaker) and not _long_speech(row,utterances)
+        flagged[row['id']]=(speaker,suggestion,doubtful,stranger)
     if not flagged:return flagged
     with LOCK:
         current=load(out)

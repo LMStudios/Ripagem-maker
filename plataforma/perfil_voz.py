@@ -86,6 +86,9 @@ def _distance(a, b, scale):
     return float(np.sqrt(np.mean(((a - b) * scale)[mask] ** 2)))
 
 
+TWINS = .8
+
+
 class Profiles:
     """Centróides por speaker a partir das falas mais longas atribuídas a cada um."""
 
@@ -116,12 +119,17 @@ class Profiles:
             return speaker
         return None
 
+    def twins(self, one, other):
+        """A transcrição dividiu a mesma pessoa em dois speakers: as vozes médias quase coincidem.
+        Entre pessoas diferentes a distância fica acima de ~1; na VSL 04 do GlycoReset, A e H ficaram em 0,65."""
+        return self.distance(self.center[one], other) < TWINS
+
     def ambiguous(self, vector, assigned):
         if not self.ok or vector is None or assigned not in self.center:
             return False
         own = self.distance(vector, assigned)
         return any(abs(self.distance(vector, name)-own) <= .18 * max(own, .35)
-                   for name in self.center if name != assigned)
+                   for name in self.center if name != assigned and not self.twins(assigned, name))
 
     def stranger(self, vector, assigned):
         """A voz está longe do speaker atribuído e de todos os outros: pode ser outra pessoa

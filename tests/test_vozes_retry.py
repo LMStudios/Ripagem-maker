@@ -65,6 +65,7 @@ class RetryTests(unittest.TestCase):
 
     def test_clone_only_repeats_when_nothing_was_created(self):
         path=Path(__file__)
+        sample=patch.object(V,'amostra_15s',return_value=path);sample.start();self.addCleanup(sample.stop)
         with patch.object(V.requests,'post',side_effect=[resp(429),resp(200,data={'voice_id':'nova'})]) as post:
             self.assertEqual(V.clone('elevenlabs','k',path,'rotulo'),('nova',False))
         self.assertEqual(post.call_count,2)

@@ -11,10 +11,10 @@ from collections import Counter
 from pathlib import Path
 
 from . import trocas as T
-from .mencoes import compact, names, spans
+from .mencoes import _SUFFIXES, compact, names, spans
 from .valores import ONES, TENS, spoken_number
 
-VERSION = 'conferencia-falas-1'
+VERSION = 'conferencia-falas-2'
 _TOKENS = sorted([*ONES, *TENS, 'hundred', 'thousand'], key=len, reverse=True)
 _SPOKEN = re.compile(r'\b(?:' + '|'.join(_TOKENS) + r')(?:(?:[ -]+and)?[ -]+(?:' + '|'.join(_TOKENS) + r'))*\b', re.I)
 _DIGITS = re.compile(r'(?<![\w.,])\d{1,3}(?:,\d{3})+(?![\d])|(?<![\w.,])\d+')
@@ -55,7 +55,19 @@ def compare(expected, heard, product=''):
     if terms and spans(str(expected).split(), terms, approximate=False):
         if not sounds_like(heard, product):
             problems.append({'tipo': 'nome_divergente', 'texto': f'Não reconheci "{product}" na fala gerada. Ouça a pronúncia do produto.'})
+        elif not suffix_heard(heard, product):
+            problems.append({'tipo': SHORT_NAME, 'texto': f'O final de "{product}" não foi ouvido na fala gerada.'})
     return problems
+
+
+# Nome cortado ("Glyco Reset" sem o "Pro"): vale gerar de novo uma vez, mas não para o trabalho, porque a
+# transcrição local também engole a última sílaba.
+SHORT_NAME = 'nome_incompleto'
+
+
+def suffix_heard(heard, product):
+    last = compact(str(product).split()[-1]) if str(product).split()[1:] else ''
+    return last not in _SUFFIXES or any(compact(t).endswith(last) for t in str(heard).split())
 
 
 def sounds_like(heard, product):
@@ -135,6 +147,8 @@ def check(job, out, rows=None, transcribe=None):
 
 def flag(out, problems):
     """Leva as divergências para a fila "Ouça esta fala" da esteira (alertas do áudio)."""
+    problems = {rid: [p for p in found if p['tipo'] != SHORT_NAME] for rid, found in (problems or {}).items()}
+    problems = {rid: found for rid, found in problems.items() if found}
     if not problems:
         return
     with T.LOCK:

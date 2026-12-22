@@ -30,6 +30,8 @@ SPOKEN = {
 }
 SPOKEN_SHORT = {'spray': 'spray', 'patch': 'patch', 'dropper': 'drops', 'capsule': 'capsules', 'powder': 'powder', 'gummy': 'gummies', 'liquid': 'formula'}
 MONEY = re.compile(r'(?:R\$|US\$|[$€£])\s?\d[\d.,]*\d|(?:R\$|US\$|[$€£])\s?\d')
+# Sujeito que não é o espectador: "your drops" soaria errado ("All they did was take your drops").
+OTHERS = re.compile(r"\bI(?:'m|'ve|'d)?\b|(?i:\b(?:he|she|they|we|his|her|him|their|them|my|me|people|patients|everyone|every person)\b)")
 # Gestos e lugares do corpo que só existem na forma antiga e que a troca de palavra deixava passar.
 GESTURES = {
     'patch': r'\bw(?:ore|orn|ear(?:s|ing)?)\b|\bstick(?:s|ing|er|ers)?\b|\bstuck\b|\bpeel\w*|\badhesive\b|'
@@ -98,8 +100,18 @@ def _edited(row):
 def worse_form(text, form):
     """A forma nova aparece no lado pior de uma comparação ("better than any pill, powder, or drops")."""
     target = F.FORM_PATTERNS[form['destino']]
-    found = re.search(r'\b(?:than|melhor(?:es)? (?:do )?que|mejor(?:es)? que)\b([^.!?]*)', text, re.I)
+    found = re.search(r'\b(?:than(?! (?:just|only)\b)|melhor(?:es)? (?:do )?que|mejor(?:es)? que)\b([^.!?]*)', text, re.I)
     return bool(found and target.search(F.signals.product_text(found[1], form['destino'])))
+
+
+def attacks_new(text, form):
+    """A forma nova aparece criticada, como concorrente ou como pior: com o produto novo, a frase falaria mal dele."""
+    return worse_form(text, form) or any(m['forma'] == form['destino'] and m['papel'] == 'rival' for m in P.analyze(text))
+
+
+def to_decide(text, form):
+    """Os mesmos sinais da checagem final do roteiro (coerencia.py): o que ela acusaria é decidido aqui, antes das vozes."""
+    return attacks_new(text, form) or any(m['forma'] == form['origem'] and m['papel'] == 'produto' for m in P.analyze(text))
 
 
 def pending_items(out, plan, form):
@@ -118,7 +130,7 @@ def pending_items(out, plan, form):
     known = [(i['inicio_ms'], i['fim_ms']) for i in items] + [(r['inicio_ms'], r['fim_ms']) for r in plan['itens']]
     raw = Path(out) / 'transcricao_bruta.json'
     for sentence in CU.sentences(json.loads(raw.read_text(encoding='utf-8'))) if raw.is_file() else ():
-        if sentence['id'] in dismissed or not worse_form(sentence['texto'], form):
+        if sentence['id'] in dismissed or not to_decide(sentence['texto'], form):
             continue
         if any(a < sentence['fim_ms'] and b > sentence['inicio_ms'] for a, b in known):
             continue
@@ -131,9 +143,14 @@ def only_name(item, form, product):
     """A frase só cita o produto pelo nome ("With the GL Patch…"): com o nome trocado não sobra nada da forma antiga."""
     text, leftover = item['atual'], GESTURES.get(form['origem'])
     return bool(product and re.search(r'(?<!\w)' + re.escape(product) + r'(?!\w)', text, re.I)
-                and not F.match(text, form) and not F.residue(text, form) and not worse_form(text, form)
+                and not F.match(text, form) and not F.residue(text, form) and not attacks_new(text, form)
                 and not F.instruction(text, form) and not (leftover and re.search(leftover, text, re.I))
                 and not F.rewrite_issue(item['original'], text, form, current=text, offer_context=item.get('oferta', False)))
+
+
+def is_ours(answer):
+    owner = str(answer.get('de_quem') or '').casefold()
+    return not owner or 'nosso' in owner or 'produto novo' in owner
 
 
 def second_look(item, answer, form):
@@ -146,7 +163,8 @@ def second_look(item, answer, form):
                 'a decisão é "manter". Se descreve (por exemplo "It was on the skin"), repita "adaptar".')
     # "Pill" e "capsule" servem para qualquer remédio; adesivo, spray, goma e conta-gotas quase sempre são o produto.
     ours = [m for m in P.analyze(text) if m['forma'] == form['origem'] and (m['papel'] == 'produto' or form['origem'] != 'capsule')]
-    if answer['decisao'] == 'manter' and ours:
+    # Frase que só entrou pela checagem final do roteiro: a regra não sabe de quem é o comprimido, e a IA já respondeu.
+    if answer['decisao'] == 'manter' and ours and not item.get('comparacao'):
         return ('O trecho parece falar do nosso produto: leia "antes" e "depois". Se for a criação, a fabricação ("If we manufacture a patch that beats…"), '
                 'a entrega ou o uso do nosso produto, a decisão é "adaptar". Se for remédio, concorrente ou outro produto, repita "manter".')
     return ''
@@ -171,7 +189,7 @@ def problems(item, text, form, product):
             or F.study_issue(text, form, item.get('bloco'))
         if issue:
             found.append(issue)
-    if P.criticizes(text, form['destino']) or worse_form(text, form):
+    if P.criticizes(text, form['destino']) or attacks_new(text, form):
         found.append('A forma nova ficou criticada ou no lado pior da comparação.')
     allowed = numbers(item['original']) + numbers(item['atual']) + numbers(' '.join(str(form.get(k, '')) for k in ('uso_novo', 'descricao_nova', 'embalagem')))
     extra = sorted(n for n in numbers(text) if n not in allowed)
@@ -180,8 +198,8 @@ def problems(item, text, form, product):
     prices = sorted(n for n in MONEY.findall(item['atual']) if n not in MONEY.findall(text))
     if prices:
         found.append('Sumiu o preço do trecho: ' + ', '.join(prices) + '.')
-    if re.search(r'\byour\b', text, re.I) and not re.search(r'\b(?:you|your)\b', item['original'], re.I) and re.search(r"\bI(?:'m|'ve)?\b", item['original']):
-        found.append('Quem fala é a própria pessoa que usou: diga "the drops" ou "my drops", nunca "your".'.replace('drops', SPOKEN_SHORT[form['destino']]))
+    if re.search(r'\byour\b', text, re.I) and not re.search(r'\byour\b', item['original'], re.I) and OTHERS.search(item['original']):
+        found.append('A frase fala de quem usou, não com o espectador: diga "the drops" (ou "my drops" se for a própria pessoa), nunca "your drops".'.replace('drops', SPOKEN_SHORT[form['destino']]))
     if product:
         name = r'(?<!\w)' + re.escape(product) + r'(?!\w)'
         if re.search(name, item['atual'], re.I) and not re.search(name, text, re.I):
@@ -189,6 +207,8 @@ def problems(item, text, form, product):
     size, limit = len(text.split()), max(len(item['original'].split()) * 1.4, len(item['original'].split()) + 5)
     if size > limit:
         found.append(f'Texto longo demais para o tempo da fala: {size} palavras, máximo {int(limit)}.')
+    if len(item['original'].split()) >= 8 and size < len(item['original'].split()) * .4:
+        found.append(f'Texto curto demais: {size} palavras no lugar de {len(item["original"].split())} deixam silêncio no vídeo. Mantenha o resto da ideia da frase.')
     return list(dict.fromkeys(found))
 
 
@@ -265,12 +285,15 @@ def decide(job, items, form, product, words, key, request=_request, result=None)
                 if not answer:
                     answer = {'decisao': 'falta_dado', 'texto': '', 'motivo': 'O Gemini não respondeu este trecho.'}
                 bad = []
-                if answer['decisao'] == 'adaptar':
+                if answer['decisao'] == 'adaptar' and not is_ours(answer) and not attacks_new(item['atual'], form):
+                    bad = [f'Você respondeu que a forma citada é de "{answer["de_quem"]}", não do nosso produto. Então a decisão é "manter". '
+                           'Só repita "adaptar" se for mesmo o nosso produto, e nesse caso corrija "de_quem".']
+                elif answer['decisao'] == 'adaptar':
                     bad = problems(item, answer['texto'], form, product)
-                elif answer['decisao'] == 'manter' and worse_form(item['atual'], form):
-                    bad = ['A frase original diz que o produto é melhor que a forma nova. Decida "adaptar" e reescreva '
+                elif answer['decisao'] == 'manter' and attacks_new(item['atual'], form):
+                    bad = ['A frase original critica a forma nova ou diz que o produto é melhor que ela. Decida "adaptar" e reescreva '
                            'sem citar a forma nova entre as piores.']
-                elif answer['decisao'] == 'manter' and F.match(item['atual'], form) and 'nosso' in answer.get('de_quem', '').casefold():
+                elif answer['decisao'] == 'manter' and F.match(item['atual'], form) and is_ours(answer):
                     bad = ['Você respondeu que é o nosso produto. Então a decisão é "adaptar": reescreva na forma nova.']
                 elif answer['decisao'] == 'falta_dado':
                     bad = [answer['motivo'] or 'Falta uma informação do produto novo.']
@@ -290,15 +313,19 @@ def _saved(out, form):
     return data if data.get('base') == base else {'base': base, 'modelo': MODEL, 'itens': {}}
 
 
+def _known(saved):
+    """Decisões por frase, não por id: a frase incluída pela IA ganha outro id quando a lista é remontada."""
+    return {(d.get('inicio_ms'), d.get('atual')): d for d in saved['itens'].values()}
+
+
 def undecided(out, plan=None):
     """Trechos que a IA ainda não leu nesta configuração (os que ela não conseguiu ficam para o editor)."""
     plan = T.load(out) if plan is None else plan
     form = CU.config(plan)
     if not form.get('ativo') or not (Path(out) / 'transcricao_bruta.json').is_file():
         return []
-    known = _saved(out, form)['itens']
-    return [i for i in pending_items(out, plan, form)
-            if not (known.get(i['id'], {}).get('atual') == i['atual'] and known[i['id']]['problemas'])]
+    known = _known(_saved(out, form))
+    return [i for i in pending_items(out, plan, form) if not known.get((i['inicio_ms'], i['atual']), {}).get('problemas')]
 
 
 def run(job, out, key, request=_request):
@@ -313,9 +340,10 @@ def run(job, out, key, request=_request):
         return {'adaptadas': 0, 'mantidas': 0, 'pendentes': 0}
     saved, decided, failure = _saved(out, form), {}, None
     # Lista remontada (preço, nome): a mesma frase usa a decisão que já passou, sem nova consulta.
+    known = _known(saved)
     for item in items:
-        old = saved['itens'].get(item['id'])
-        if old and old.get('atual') == item['atual'] and not old['problemas']:
+        old = known.get((item['inicio_ms'], item['atual']))
+        if old and not old['problemas']:
             decided[item['id']] = old
     fresh = [i for i in items if i['id'] not in decided]
     if fresh:
@@ -335,9 +363,9 @@ def run(job, out, key, request=_request):
             T.write(out / FILE, saved)
     if failure:
         raise failure
-    kinds = [d['decisao'] for d in saved['itens'].values() if not d['problemas']]
-    return {'adaptadas': kinds.count('adaptar'), 'mantidas': kinds.count('manter'),
-            'pendentes': sum(1 for d in saved['itens'].values() if d['problemas'])}
+    final = _known(saved).values()
+    kinds = [d['decisao'] for d in final if not d['problemas']]
+    return {'adaptadas': kinds.count('adaptar'), 'mantidas': kinds.count('manter'), 'pendentes': sum(1 for d in final if d['problemas'])}
 
 
 def apply(out, items, decided):

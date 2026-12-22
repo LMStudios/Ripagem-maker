@@ -17,15 +17,16 @@ class AutoUsageTests(unittest.TestCase):
 
     def pending(self):
         plan = T.load(self.out)
-        for row in plan['itens']:
-            row.update(forma_pendente=True, forma_confirmada=False)
+        for row, text in zip(plan['itens'], ('You stick the Newbrand patch on your arm.', 'Just wear the patch every day.')):
+            row.update(original=text.replace('Newbrand', 'Oldbrand'), novo=text, base_novo=text, forma_pendente=True, forma_confirmada=False)
         T.write(T.plan_path(self.out), plan)
 
     def reply(self, texts):
         def response(*_a, **kwargs):
             data = json.loads(kwargs['json']['contents'][0]['parts'][0]['text'])
-            rows = [{'id': r['id'], 'texto': texts[i % len(texts)], 'pendente': not texts[i % len(texts)],
-                     'motivo': 'Adaptado.'} for i, r in enumerate(data['frases'])]
+            chosen = [texts[-1] if 'wear' in r['trecho'] else texts[0] for r in data['trechos']]
+            rows = [{'id': r['id'], 'de_quem': 'nosso produto', 'decisao': 'adaptar' if text else 'falta_dado',
+                     'texto': text, 'motivo': 'Adaptado.'} for r, text in zip(data['trechos'], chosen)]
             return SimpleNamespace(ok=True, status_code=200, json=lambda: {'candidates': [{'finishReason': 'STOP', 'content': {
                 'parts': [{'text': json.dumps({'itens': rows})}]}}]})
         return response
@@ -47,9 +48,10 @@ class AutoUsageTests(unittest.TestCase):
     def test_what_the_gemini_could_not_adapt_stays_for_the_editor(self):
         self.pending()
         with patch.object(C, 'key', return_value='TEST_ONLY'), \
-                patch.object(G.requests, 'post', side_effect=self.reply(['Use Newbrand according to the label.', ''])):
+                patch.object(G.requests, 'post', side_effect=self.reply(['Use Newbrand according to the label.', ''])) as api:
             plan, _ = A.adapt_usage(self.job(), self.out, T.load(self.out), {})
         self.assertEqual(sorted(bool(r.get('forma_confirmada')) for r in plan['itens']), [False, True])
+        self.assertEqual(api.call_count, 3, 'a primeira escrita e duas correções; depois fica para o editor')
 
     def test_without_gemini_key_says_how_to_turn_it_on(self):
         self.pending()
@@ -62,7 +64,8 @@ class AutoUsageTests(unittest.TestCase):
         quota = SimpleNamespace(ok=False, status_code=429, json=lambda: {})
         with patch.object(C, 'key', return_value='TEST_ONLY'), patch.object(G.requests, 'post', return_value=quota):
             plan, note = A.adapt_usage(self.job(), self.out, T.load(self.out), {})
-        self.assertIn('Cota', note)
+        self.assertIn('HTTP 429', note)
+        self.assertTrue(A.transient(note), 'limite por minuto: o app tenta de novo sozinho')
         self.assertFalse(any(r.get('forma_confirmada') for r in plan['itens']))
 
 

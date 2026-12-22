@@ -2453,21 +2453,40 @@ def _resolve_overlap(out, body):
     T.write(T.plan_path(out), plan)
 
 
-def _resolve_script_alert(out, body):
-    from . import coerencia as CO, editorial, trocas as T
-    plan = T.load(out)
-    alert = next((row for row in CO.check(out, plan)['pendencias'] if row['id'] == body.get('alerta')), None)
-    if alert is None:
+def _resolve_script_alerts(out, body):
+    """Todas as respostas do cartão de uma vez. Textos são validados antes: ou tudo entra, ou nada muda."""
+    from . import coerencia as CO, trocas as T
+    answers = body['alertas'] if isinstance(body.get('alertas'), list) else [body]
+    known = {row['id']: row for row in CO.check(out, T.load(out))['pendencias']}
+    if not answers or not all(isinstance(a, dict) and a.get('alerta') in known for a in answers):
         raise ValueError('O alerta mudou. Atualize a VSL.')
+    for answer in answers:
+        _check_script_answer(known[answer['alerta']], answer)
+    for answer in answers:
+        first = known[answer['alerta']]
+        # Uma frase com dois motivos aparece uma vez só no cartão: a resposta vale para os dois.
+        same = [a for a in known.values() if (a['inicio_ms'], a['texto']) == (first['inicio_ms'], first['texto'])]
+        for alert in same if answer.get('decisao') == 'manter' else [first]:
+            _resolve_script_alert(out, dict(answer, alerta=alert['id']), alert)
+
+
+def _check_script_answer(alert, body):
     if body.get('decisao') == 'manter':
-        reason = str(body.get('motivo') or 'Trecho mantido pelo editor na revisão da VSL.').strip()
-        if not 10 <= len(reason) <= 300:
+        if not 10 <= len(str(body.get('motivo') or 'Trecho mantido pelo editor na revisão da VSL.').strip()) <= 300:
             raise ValueError('Explique em 10 a 300 caracteres por que o trecho pode ficar.')
-        CO.ignore(out, alert['id'], reason)
         return
     text = str(body.get('texto') or '').strip()
     if body.get('decisao') != 'editar' or not text or len(text) > 8000 or text == alert['texto']:
         raise ValueError('Edite o texto ou confirme por que o trecho pode ficar.')
+
+
+def _resolve_script_alert(out, body, alert):
+    from . import coerencia as CO, editorial, trocas as T
+    plan = T.load(out)
+    if body.get('decisao') == 'manter':
+        CO.ignore(out, alert['id'], str(body.get('motivo') or 'Trecho mantido pelo editor na revisão da VSL.').strip())
+        return
+    text = str(body.get('texto') or '').strip()
     if alert['id_fala']:
         T.save(out, [{'id': alert['id_fala'], 'novo': text}])
         return
@@ -2518,11 +2537,17 @@ def review_for(out, message, *, plan=None):
         from . import coerencia as CO
         pending = CO.check(out, plan)['pendencias']
         if pending:
-            alert = pending[0]
-            current = next((r for r in plan['itens'] if r['id'] == alert['id_fala']), None)
-            return {'tipo': 'alerta-roteiro', 'titulo': f'Confira os alertas do roteiro ({len(pending)} restantes).',
-                    'fonte': source, 'itens': [alert | {'original': (current or {}).get('original', alert['texto']),
-                                                       'audio': (current or {}).get('original_audio') or ''}]}
+            rows = {r['id']: r for r in plan['itens']}
+            phrases = {}
+            for alert in pending:
+                entry = phrases.setdefault((alert['inicio_ms'], alert['texto']), dict(alert))
+                if entry['id'] != alert['id']:
+                    entry['motivo'] += ' ' + alert['motivo']
+            items = [alert | {'original': rows.get(alert['id_fala'], {}).get('original', alert['texto']),
+                              'audio': rows.get(alert['id_fala'], {}).get('original_audio') or ''} for alert in phrases.values()]
+            count = len(items)
+            return {'tipo': 'alerta-roteiro', 'titulo': f'Confira {count} trecho{"s" if count > 1 else ""} do roteiro.',
+                    'fonte': source, 'itens': items[:60]}
     if message.startswith('Não foi possível gerar esta fala'):
         state = AUTO.load(out)
         failures = AUTO.pending_voice_failures(out, plan, state.get('falhas_voz') or {})
@@ -2748,7 +2773,7 @@ def _apply_review(out, action, body):
             if action == 'sobreposicao':
                 _resolve_overlap(out, body)
             else:
-                _resolve_script_alert(out, body)
+                _resolve_script_alerts(out, body)
     elif action == 'identificar':
         from . import deteccao_visual as visual, nome_produto as NP, otimizacao, projetos as PROJ
         if NP.pending(out) or AUTO.waiting_name(AUTO.load(out)):
