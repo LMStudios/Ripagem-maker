@@ -9,6 +9,7 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 
 import requests
 
@@ -64,6 +65,15 @@ SCHEMA = {'type': 'OBJECT', 'properties': {'argumento': {'type': 'STRING'}, 'lin
     'required': ['argumento', 'linhas'], 'propertyOrdering': ['argumento', 'linhas']}
 
 
+def _daily_message(r):
+    """Cota do dia: diz a hora em que volta. Sem "no momento" nem código HTTP, senão o fluxo repetiria à toa."""
+    wait = re.search(r'"retryDelay":\s*"(\d+)', str(getattr(r, 'text', '')))
+    back = datetime.now() + timedelta(seconds=int(wait[1])) if wait and int(wait[1]) > 600 else None
+    when = f' Ela volta {"hoje" if back.date() == datetime.now().date() else "amanhã"} às {back:%H:%M}.' if back else ' Ela renova uma vez por dia, de madrugada.'
+    return ('A cota gratuita do dia do Gemini acabou.' + when + ' O que já foi adaptado ficou salvo: continue depois desse horário '
+            'ou use outra chave em Ajustes → Integrações e APIs.')
+
+
 def ask(system, text, schema, key, *, temperature=0.2, tokens=8192):
     """Uma consulta ao Gemini com resposta em JSON. None = resposta quebrada; falha de serviço vira ValueError."""
     payload = {'systemInstruction': {'parts': [{'text': system}]}, 'contents': [{'role': 'user', 'parts': [{'text': text}]}],
@@ -80,6 +90,8 @@ def ask(system, text, schema, key, *, temperature=0.2, tokens=8192):
         time.sleep(wait)
     if r.status_code == 404:
         raise ValueError(unavailable())
+    if daily:
+        raise ValueError(_daily_message(r))
     if r.status_code == 429:
         raise ValueError('Limite de uso do Gemini atingido no momento (HTTP 429). O que já foi adaptado ficou salvo.')
     if r.status_code in (400, 401, 403):

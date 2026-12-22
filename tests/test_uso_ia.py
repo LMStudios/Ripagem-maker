@@ -214,6 +214,11 @@ class ReadingNoteTests(unittest.TestCase):
         self.assertTrue(result['b']['problemas'], 'essa cita a goma: vai para o editor, nunca com a fala do vizinho')
         self.assertEqual(result['c']['problemas'], [])
 
+    def test_answer_copied_from_a_line_already_solved_is_refused(self):
+        line, near = item('Type 5 collagen is destroyed by heat and pressure.'), "It's not a marketing choice that I put the 4 actives in a capsule, Jenna. Boil it."
+        self.assertTrue(U.swapped(line, "And it's not a marketing choice that I put the actives in a capsule, Jenna.", [line], near))
+        self.assertFalse(U.swapped(item('One soft gel.'), 'Take the formula.', [], 'Every day you take the formula.'), 'frase curta e genérica pode se repetir')
+
     def test_flaw_shared_with_the_new_form_is_insisted_once(self):
         line = 'He failed because pills have an Achilles heel: digestion and time.'
         better = answer('adaptar', 'tentativa que falhou', 'He failed because pills have an Achilles heel: memory and time.')

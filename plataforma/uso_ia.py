@@ -271,14 +271,14 @@ def misspelled(before, text, product):
     return next((w for w in re.findall(r'\w{5,}', text) if w.casefold() not in known and w[0].isupper() and _alike(w, product) >= .7), '')
 
 
-def swapped(item, text, items):
-    """A resposta é de outra fala do mesmo minuto: "Wow, Martha!" recebeu "What capsule is that?", que é da fala seguinte."""
+def swapped(item, text, items, around=''):
+    """A resposta é de outra fala do mesmo minuto, esteja ela neste pedido ou no roteiro original em volta (`around`): "Wow, Martha!" recebeu "What capsule is that?", que é da fala seguinte."""
     words = lambda value: set(re.findall(r"\w+", value.casefold()))
     mine, own = words(text), words(item['atual'])
-    if not mine or len(mine & own) / len(mine) > .3:
+    if len(mine) < 4 or len(mine & own) / len(mine) > .3:
         return False
-    return any(len(mine & words(o['atual'])) / len(mine) >= .6
-               for o in items if o['id'] != item['id'] and abs(o['inicio_ms'] - item['inicio_ms']) < 60000)
+    others = [o['atual'] for o in items if o['id'] != item['id'] and abs(o['inicio_ms'] - item['inicio_ms']) < 60000]
+    return any(len(mine & words(other)) / len(mine) >= .6 for other in others + re.split(r'(?<=[.!?])\s+', around))
 
 
 def stands_alone(item, form):
@@ -450,7 +450,7 @@ def batches(items):
 def decide(job, items, form, product, words, key, request=_request, result=None, discovery=None):
     """Decisão conferida de cada trecho: {id: {'decisao', 'texto', 'motivo', 'problemas'}}."""
     result = {} if result is None else result
-    around = _context(words, items, result)
+    around, spoken = _context(words, items, result), _context(words, [], {})  # já adaptado; como a VSL original fala
     result.update({i['id']: {'decisao': 'manter', 'de_quem': 'nosso produto', 'texto': '', 'motivo': 'Só o nome do produto muda.', 'problemas': []}
                    for i in items if only_name(i, form, product)})
     for item in items:
@@ -492,7 +492,7 @@ def decide(job, items, form, product, words, key, request=_request, result=None,
                            'Só repita "adaptar" se for mesmo o nosso produto, e nesse caso corrija "de_quem".']
                 elif answer['decisao'] == 'adaptar':
                     bad = problems(item, answer['texto'], form, product)
-                    if swapped(item, answer['texto'], items):
+                    if swapped(item, answer['texto'], items, ' '.join(spoken(item['inicio_ms'], item['fim_ms']))):
                         bad = [f'O texto respondido é de outro trecho. Reescreva só este: "{item["atual"]}", ou responda "manter" se ele já serve.']
                         answer = dict(answer, texto='')  # a fala do vizinho nunca aparece como sugestão para o editor
                     if discovery is not None and item['inicio_ms'] < discovery and too_early(item['atual'], answer['texto'], form, product):

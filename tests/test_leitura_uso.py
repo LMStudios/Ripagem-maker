@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from plataforma import leitura_uso as LU, uso_ia as U
+from plataforma import automatico as AUTO, leitura_uso as LU, uso_ia as U
 
 FORM = {'ativo': True, 'origem': 'patch', 'destino': 'dropper', 'uso_novo': '', 'descricao_nova': ''}
 
@@ -58,11 +58,14 @@ class ReadingTests(unittest.TestCase):
 
     def test_minute_limit_waits_and_daily_limit_does_not(self):
         quota = lambda text: SimpleNamespace(ok=False, status_code=429, text=text)
-        for text, calls in (('quotaId: GenerateRequestsPerMinute', 3), ('quotaId: GenerateRequestsPerDay', 1)):
+        for text, calls, said in (('quotaId: GenerateRequestsPerMinute', 3, '429'),
+                                  ('quotaId: GenerateRequestsPerDay, "retryDelay": "66967s"', 1, r'cota gratuita do dia.* às \d\d:\d\d\.'),
+                                  ('quotaId: GenerateRequestsPerDay', 1, 'renova uma vez por dia')):
             with self.subTest(text=text), patch.object(LU, 'WAITS', (1, 2)), patch.object(LU.time, 'sleep') as sleep, \
                     patch.object(LU, 'gemini_post', return_value=quota(text)) as post:
-                with self.assertRaisesRegex(ValueError, '429'):
+                with self.assertRaisesRegex(ValueError, said) as stop:
                     LU.ask('s', 't', {}, 'k')
+                self.assertEqual(AUTO.transient(stop.exception), calls > 1, 'cota do dia não entra na repetição automática')
                 self.assertEqual((post.call_count, sleep.call_count), (calls, calls - 1))
 
     def test_story_ignores_an_impossible_line(self):
