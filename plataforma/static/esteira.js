@@ -672,6 +672,7 @@ function todoOf(item) {
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-ajuda="O app não teve certeza de quem fala neste trecho. Ouça e escolha a pessoa.">
      <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span>${x.sugestao ? `<span class="rm-rev-hint">Sugestão · Speaker ${esc(x.sugestao)}</span>` : '<span class="rm-rev-hint warn" data-ajuda="O app não reconheceu a voz deste trecho. Ouça e compare com as amostras abaixo.">Sem palpite</span>'}</div>
      <p>${esc(x.original)}</p>
+     ${x.aviso ? `<p class="small mute">${esc(x.aviso)}</p>` : ''}
      ${player(clipOf(item, r, x), 'o trecho de ' + clock(x.inicio_ms), x.fim_ms - x.inicio_ms)}
      <div class="rm-rev-choice" role="radiogroup" aria-label="Quem fala em ${clock(x.inicio_ms)}">
       ${[...r.speakers.map(sp => sp.speaker), ...newSpeakers].map(sp => radio('s-' + x.id, sp, 'Speaker ' + esc(sp), 'Quem fala neste trecho é o speaker ' + sp + '.')).join('')}
@@ -864,6 +865,7 @@ function todoOf(item) {
     item.produto_antigo && item.produto_novo ? [item.produto_antigo + ' → ' + item.produto_novo, 'Produtos'] : null,
     item.modo_uso ? [item.modo_uso, 'Modo de uso'] : null,
     item.precos_conferidos ? [item.precos_conferidos, 'Preços'] : null,
+    item.speakers_conferidos ? [item.speakers_conferidos, 'Speakers'] : null,
     item.vozes_conferidas ? [item.vozes_conferidas, 'Vozes'] : null,
     duration ? [duration + ' min', 'Duração da VSL'] : null,
     estimate.falas != null ? [estimate.falas, 'Falas para adaptar'] : null,

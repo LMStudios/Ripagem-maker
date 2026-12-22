@@ -184,6 +184,28 @@ def pause(out):
 PREPARED_MESSAGE = 'Preparada: transcrição, falas e leitura do vídeo prontas. Confira e gere as vozes para continuar.'
 
 
+def check_speakers(job, out, state):
+    """Corrige o speaker das falas que a transcrição deu a outra pessoa. Só a dúvida fica para o editor, com as amostras prontas."""
+    from . import quem_fala as QF, trocas as T
+    found = QF.resolve(job, out) or {'mudou': [], 'duvidas': []}
+    moves = {m['id']: m for m in state.get('speakers_corrigidos') or []}
+    for move in found['mudou']:
+        moves[move['id']] = {**move, 'de': moves.get(move['id'], move)['de'], 'nova': move['nova'] or moves.get(move['id'], move)['nova']}
+    if moves:
+        state['speakers_corrigidos'] = list(moves.values())
+    plan = T.load(out)
+    pending = any(r.get('aprovado') and (r.get('speaker_pendente') or r['speaker'] == 'A_CONFIRMAR') for r in plan['itens'])
+    if pending or found['mudou'] and plan.get('samples'):
+        try:
+            T.sample_job(job, out)  # quem mudou de pessoa refaz a amostra; na dúvida, o editor compara as vozes
+        except M.Cancelled:
+            raise
+        except Exception:  # noqa: BLE001 - sem amostra o editor ainda ouve o trecho, e as vozes tentam de novo
+            pass
+        plan = T.load(out)
+    return plan
+
+
 def waiting_voices(state):
     """Preparada sozinha ao chegar: as vozes (créditos) esperam o clique do editor."""
     return bool((state.get('config') or {}).get('aguardar_vozes')) and not state.get('vozes_liberadas')
@@ -592,6 +614,7 @@ def run(job, out):
                    if bool(row.get('aprovado')) != (row['id'] in selected)]
         if changes:
             plan = T.save(out, changes)
+        plan = check_speakers(job, out, state)
         T.approved(plan)
         from . import coerencia as CO
         CO.require(out, plan)

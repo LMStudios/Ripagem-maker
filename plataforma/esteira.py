@@ -1930,6 +1930,9 @@ def _view(did, demand=None, *, detailed=False):
         elif prices.get('precos_confirmados'):
             count = prices['precos_confirmados']
             state['precos_conferidos'] = f'{count} fala{"s" if count > 1 else ""} conferida{"s" if count > 1 else ""} pelo app com a task'
+        if prices.get('speakers_corrigidos'):
+            from .quem_fala import summary
+            state['speakers_conferidos'] = summary(prices['speakers_corrigidos'])
         if prices.get('vozes_escolhidas'):
             from .vozes_auto import summary
             state['vozes_conferidas'] = summary(prices['vozes_escolhidas'])
@@ -2659,9 +2662,10 @@ def review_for(out, message, *, plan=None):
         rows = [r for r in plan['itens'] if r.get('aprovado') and (r.get('speaker') == 'A_CONFIRMAR' or r.get('speaker_pendente'))]
         if not rows:
             return None
+        from . import editorial as ED
         count = len(rows)
         return {'tipo': 'speakers', 'titulo': f'Confirme quem fala em {count} trecho{"s" if count > 1 else ""}.', 'fonte': source,
-                'speakers': speaker_list, 'novos_disponiveis': _next_speakers(speakers_all, min(count, 60)),
+                'speakers': speaker_list, 'novos_disponiveis': ED.next_speakers(speakers_all, min(count, 60)),
                 'itens': [{'id': r['id'], 'inicio_ms': r['inicio_ms'], 'fim_ms': r['fim_ms'], 'original': r['original'],
                            'sugestao': next((sp for sp in (r.get('speaker_sugerido'), r.get('speaker')) if sp in speakers_all), ''), 'aviso': r.get('speaker_aviso') or '',
                            'audio': r.get('original_audio') or ''} for r in rows[:60]]}
@@ -3061,24 +3065,6 @@ def _project_voices(out, plan):
     return dict(config.get('vozes') or {}, **{k: v for k, v in saved.items() if isinstance(v, str) and v.strip()})
 
 
-def _next_speakers(speakers, count):
-    def number(label):
-        value = 0
-        for char in label:
-            value = value * 26 + ord(char) - ord('A') + 1
-        return value
-
-    def label(value):
-        chars = []
-        while value:
-            value, remainder = divmod(value - 1, 26)
-            chars.append(chr(ord('A') + remainder))
-        return ''.join(reversed(chars))
-
-    last = max((number(sp) for sp in speakers if re.fullmatch(r'[A-Z]{1,3}', sp)), default=0)
-    return [label(last + offset) for offset in range(1, count + 1)]
-
-
 def _discard_audio(out, ids):
     """Fala marcada para gerar de novo: o áudio vai para o histórico e a esteira gera outro ao continuar."""
     import copy
@@ -3104,7 +3090,7 @@ def _assign_speakers(out, chosen, new=None):
     with T.LOCK:
         plan = T.load(out)
         existing = [sp for sp in plan.get('speakers') or [] if sp != 'A_CONFIRMAR']
-        if not isinstance(new, list) or len(new) > 60 or new != _next_speakers(existing, len(new)):
+        if not isinstance(new, list) or len(new) > 60 or new != ED.next_speakers(existing, len(new)):
             raise ValueError('A lista de speakers mudou. Atualize a VSL antes de confirmar.')
         if chosen.keys() - {row['id'] for row in plan['itens']}:
             raise ValueError('Há uma frase desconhecida.')

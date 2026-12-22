@@ -54,6 +54,24 @@ def settings(out,body):
         T.write(T.plan_path(out),plan)
     return {'plano':plan,'falas_afetadas':changed}
 
+def next_speakers(speakers, count):
+    """Próximas letras livres depois da última usada: H → I, Z → AA."""
+    def number(label):
+        value = 0
+        for char in label:
+            value = value * 26 + ord(char) - ord('A') + 1
+        return value
+
+    def label(value):
+        chars = []
+        while value:
+            value, remainder = divmod(value - 1, 26)
+            chars.append(chr(ord('A') + remainder))
+        return ''.join(reversed(chars))
+
+    last = max((number(sp) for sp in speakers if re.fullmatch(r'[A-Z]{1,3}', sp)), default=0)
+    return [label(last + offset) for offset in range(1, count + 1)]
+
 def assign(out,body):
     name=str(body.get('speaker','')).strip()
     if not re.fullmatch(r'[\w -]{1,40}',name) or name==UNKNOWN:raise ValueError('Informe um speaker existente ou um novo nome, como DEPO_01.')
