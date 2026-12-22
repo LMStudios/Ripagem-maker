@@ -99,6 +99,40 @@ class AutomaticFlowTests(unittest.TestCase):
         self.assertEqual(A.view(self.out)['entrega']['xml'], result['xml'])
         self.assertEqual(T.load(self.out)['entrega']['xml'], result['xml'])
 
+    def test_squad_prices_stop_only_when_there_is_a_doubt(self):
+        from plataforma import oferta_auto as OA
+        T.build(self.out, 'Oldbrand')
+        plan = T.load(self.out)
+        for row in plan['itens']:
+            row['origem'] = 'produto_e_preco'
+        T.write(T.plan_path(self.out), plan)
+        start = A.load(self.out)
+
+        def run(verdict, **config):
+            T.write(T.plan_path(self.out), plan)
+            T.write(A.path(self.out), dict(start, textos=True, config=dict(start['config'], fluxo_squad=True, aguardar_vozes=True, **config)))
+            with patch.object(OA, 'review', return_value=verdict) as review, patch.object(V, 'validate', return_value='TEST_ONLY'):
+                A.run(self.job(), self.out)
+            return A.load(self.out), review.called
+        for verdict, config in (({plan['itens'][0]['id']: ['Motivo']}, {}), (None, {}), ({}, {'confirmar_precos': False})):
+            with self.subTest(verdict=verdict, config=config):
+                state, checked = run(verdict, **config)
+                self.assertIn('A oferta requer conferência', state['mensagem'])
+                self.assertFalse(state.get('preparada'))
+                self.assertEqual(checked, not config)
+        state, _ = run({})
+        self.assertTrue(state['preparada'], state['mensagem'])
+        self.assertEqual(state['precos_confirmados'], len(plan['itens']))
+        self.assertTrue(all(row['aprovado'] for row in T.load(self.out)['itens']))
+
+    def test_price_setting_reaches_the_automatic_flow(self):
+        from plataforma import esteira as E
+        body = {'autoriza': True, 'vozes': {}, 'pasta_opcional': True}
+        self.assertNotIn('confirmar_precos', A.validate({**body, 'confirmar_precos': True}, False))
+        self.assertIs(A.validate({**body, 'confirmar_precos': False}, False)['confirmar_precos'], False)
+        self.assertIs(E.DEFAULTS['confirmar_precos'], True)
+        self.assertIs(E.automatic_config({'oferta': 'x', 'tipo_trabalho': 'otimizacao'}, {**E.DEFAULTS, 'confirmar_precos': False})['confirmar_precos'], False)
+
     def test_voice_account_refusal_pauses_with_settings_message_not_row_failures(self):
         refused = 'A chave do serviço de voz é inválida. Atualize a chave em Ajustes → Integrações. (HTTP 401 · invalid_api_key)'
         def refuse(job, out, options, key):

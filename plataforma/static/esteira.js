@@ -573,6 +573,7 @@ function todoOf(item) {
  }
  // Modo de uso: uma pergunta só (como se usa o produto novo) e a confirmação de uma vez dos trechos sem aviso.
  function usageIntro(r) {
+  if (r.tipo === 'oferta') return r.conferidas ? `<p class="small">O app já conferiu ${r.conferidas === 1 ? '1 fala' : r.conferidas + ' falas'} com a tabela da task. ${r.itens.length === 1 ? 'Falta só esta.' : 'Faltam só estas.'}</p>` : '';
   if (r.tipo !== 'modo-uso') return '';
   const clean = r.itens.filter(x => !x.residuos?.length).length;
   return `${r.perguntar_uso ? `<details class="rm-usage-ask"><summary>Cadastrar instrução de uso do produto</summary><label class="f"><b>Qual é o modo de uso do produto novo${r.forma_nova ? ' (' + esc(r.forma_nova) + ')' : ''}?</b> Responda uma vez e o app readapta todas as frases com a dose certa.
@@ -622,6 +623,7 @@ function todoOf(item) {
     <p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.original)}</p>
     ${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
     ${x.sugestao_aprendida ? '<p class="small mute">Sugestão de uma adaptação já confirmada para este produto.</p>' : ''}
+    ${(x.motivos || []).map(why => `<p class="small warn-text">${esc(why)}</p>`).join('')}
     <label class="f">Texto para gravar<textarea data-review-text rows="3">${esc(x.novo)}</textarea></label>
     ${r.tipo === 'oferta' ? `<div class="rm-rev-choice">
      ${radio('o-' + x.id, 'aplicar', 'Usar texto adaptado', '')}
@@ -860,6 +862,7 @@ function todoOf(item) {
   const facts = [item.funil ? [item.funil, 'Funil'] : null,
     item.produto_antigo && item.produto_novo ? [item.produto_antigo + ' → ' + item.produto_novo, 'Produtos'] : null,
     item.modo_uso ? [item.modo_uso, 'Modo de uso'] : null,
+    item.precos_conferidos ? [item.precos_conferidos, 'Preços'] : null,
     duration ? [duration + ' min', 'Duração da VSL'] : null,
     estimate.falas != null ? [estimate.falas, 'Falas para adaptar'] : null,
     duration && estimate.falas == null && item.status === 'transcrevendo' ? [Math.max(1, Math.ceil(duration * .2)) + '–' + Math.max(2, Math.ceil(duration * .5)) + ' min', 'Transcrição estimada'] : null,
@@ -1492,6 +1495,7 @@ function todoOf(item) {
     ${toggle('iniciar_automaticamente', 'Começar sozinho', 'Ligado: a demanda que chega já baixa a VSL e começa. Desligado: espera você abrir e pedir.', 'Baixa a VSL e começa assim que a demanda for aberta.')}
     ${toggle('preparar_ao_chegar', 'Preparar sozinho quando a task chega do Squad', 'Ligado: a task nova de ripagem ou otimização atribuída a você já baixa a VSL, transcreve e prepara as falas e a leitura do vídeo, com a tela inicial aberta. As vozes gastam créditos e esperam o seu clique. A transcrição respeita os limites acima. Desligado: espera você clicar em Iniciar edição.', 'Transcreve e prepara as falas sozinho. As vozes esperam você.')}
     ${toggle('autoriza_consumo', 'Transcrever e gerar vozes sem pedir', 'Ligado: o app transcreve e gera as vozes sem pedir autorização em cada VSL, respeitando os limites acima. Desligado: o vídeo já baixa, mas a transcrição espera você autorizar.', 'Usa AssemblyAI e o serviço de voz em todas as demandas, dentro dos limites.')}
+    ${toggle('confirmar_precos', 'Confirmar preços que batem com a task', 'Ligado: a fala em que cada preço da VSL virou o preço do mesmo kit na task segue sozinha. Kit que a VSL não cita, desconto e valor sem relação com a task continuam pedindo a sua conferência. Desligado: você confere todas as falas de preço. Vale para as VSLs iniciadas depois.', 'Só pergunta quando algum preço não bater.')}
     ${toggle('renderizar_video', 'Renderizar vídeo com legendas', 'Além do XML, gera um vídeo pronto com as legendas. Demora mais.', 'Além do XML. Demora mais.')}
    </fieldset>
    <div class="row rm-auto-save"><button class="btn pri" type="button" id="rm-auto-save">Salvar automação</button><span class="small" role="status" id="rm-auto-status"></span></div>`;

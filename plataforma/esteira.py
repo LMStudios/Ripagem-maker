@@ -42,6 +42,7 @@ DEFAULTS = {
     'iniciar_automaticamente': True,
     'autoriza_consumo': False,     # transcrição e vozes sem confirmação por projeto
     'preparar_ao_chegar': False,   # task nova do Squad: baixa, transcreve e prepara sozinha; as vozes esperam o editor
+    'confirmar_precos': True,      # preço que bate com a tabela da task segue sozinho; dúvida continua com o editor
     'limite_minutos_mes': 0,       # 0 = sem limite
     'limite_minutos_video': 0,
     'idioma': 'auto',
@@ -1317,7 +1318,7 @@ def automatic_config(demand, prefs):
     return {'fluxo_squad': bool(demand.get('squad_identidade')), 'pasta': demand.get('pasta_takes') or ('' if demand.get('tipo_trabalho') == 'otimizacao' else find_takes(demand, prefs)), 'demanda': demand.get('oferta', ''),
             'forma': form, 'vozes': dict(prefs['vozes']), 'autoriza': True,
             'forma_nova': (demand.get('forma') or {}).get('destino') or '', 'manter_uso': demand.get('troca_uso') == 'nao',
-            'renderizar_video': prefs['renderizar_video'], 'pasta_opcional': True,
+            'renderizar_video': prefs['renderizar_video'], 'pasta_opcional': True, 'confirmar_precos': prefs['confirmar_precos'],
             # Preparada sozinha: as vozes gastam créditos e esperam o editor, salvo se ele liberou tudo nos Ajustes.
             'aguardar_vozes': bool(demand.get('preparo_automatico') and not prefs['autoriza_consumo'] and not demand.get('autorizado'))}
 
@@ -1920,6 +1921,12 @@ def _view(did, demand=None, *, detailed=False):
         state = info | project_state(out, detailed=detailed)
         from . import automatico as AUTO
         found = (AUTO.load(out) or {}).get('forma_automatica')
+        prices = AUTO.load(out) or {}
+        if prices.get('precos_iguais'):
+            state['precos_conferidos'] = 'A VSL já vende pelos preços da task'
+        elif prices.get('precos_confirmados'):
+            count = prices['precos_confirmados']
+            state['precos_conferidos'] = f'{count} fala{"s" if count > 1 else ""} conferida{"s" if count > 1 else ""} pelo app com a task'
         if found:
             names = {o['valor']: o['rotulo'] for o in form_options()}
             state['modo_uso'] = f"{names[found['origem']]} → {names[found['destino']].lower()} (o app percebeu na VSL)"
@@ -2586,11 +2593,19 @@ def review_for(out, message, *, plan=None):
                  'novo': row['novo'], 'erro': failures[row['id']]}]}
     if 'oferta requer conferência' in message.lower():
         rows = [row for row in AUTO.candidates(plan) if AUTO.offer_row(plan, row) and not row.get('aprovado')]
+        # Só as falas em dúvida: as que bateram com a tabela da task já foram conferidas pelo app (oferta_auto.py).
+        from . import oferta_auto as OA
+        checked = OA.saved(out)
+        doubts, sure = checked.get('duvidas') or {}, set(checked.get('confirmadas') or [])
+        ready = sum(row['id'] in sure for row in rows)
+        rows = [row for row in rows if row['id'] not in sure] or rows
         if rows:
             return {'tipo': 'oferta', 'titulo': 'Confira os preços nos trechos da oferta.', 'fonte': source,
+                    'conferidas': ready if any(row['id'] in doubts for row in rows) else 0,
                     'itens': [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
-                               'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or ''}
-                              for row in rows if not row.get('aprovado')][:30]}
+                               'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or '',
+                               'motivos': doubts.get(row['id'], [])}
+                              for row in rows][:30]}
     form = plan.get('forma') or {}
     approval_issues = {r['id']: issue for r in plan['itens'] if r.get('aprovado')
                        and (issue := T.approval_usage_issue(r, form))}

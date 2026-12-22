@@ -68,7 +68,8 @@ def validate(config, prices):
             'aguardar_vozes': config.get('aguardar_vozes') is True,
             # Forma do produto novo informada na demanda, e o pedido explícito de não mexer no modo de uso.
             **({'forma_nova': config['forma_nova']} if config.get('forma_nova') in FORMS.FORMS else {}),
-            **({'manter_uso': True} if config.get('manter_uso') is True else {})}
+            **({'manter_uso': True} if config.get('manter_uso') is True else {}),
+            **({'confirmar_precos': False} if config.get('confirmar_precos') is False else {})}
 
 
 NAME_MESSAGE = 'Confirme o nome do produto original para o app buscar as frases.'
@@ -550,8 +551,11 @@ def run(job, out):
                 plan = T.build(out, plan['produto'], plan.get('incluir_precos', False), config['forma'])
             if (prices or config.get('fluxo_squad') and config.get('demanda')) and not (out / 'trocas' / 'ofertas.json').exists():
                 if config.get('fluxo_squad') and KITS.is_task(config['demanda']):
-                    result = O.preview_task(out, config, insert_kits=not prices)
-                    O.apply(out, result, combined=not prices)
+                    result = O.preview_task(out, config, insert_kits=not prices, allow_same=not prices)
+                    if result['blocos']:
+                        O.apply(out, result, combined=not prices)
+                    else:  # a VSL já vende pelos preços da task: segue sem fala de preço
+                        state['precos_iguais'] = True
                 else:
                     O.apply(out, O.preview(out, config, VAL.RX_PRICE, VAL.price_key, combined=not prices),
                             combined=not prices)
@@ -575,8 +579,14 @@ def run(job, out):
             raise ValueError(usage_note or ('O modo de uso requer conferência antes de gerar as falas.' if not left else
                              f'Falta adaptar {left} fala{"s" if left > 1 else ""} do modo de uso: o app não conseguiu reescrever '
                              'sem inventar dose ou mecanismo. Confira só essas em Falas.'))
-        if config.get('fluxo_squad') and any(offer_row(plan, row) and not row.get('aprovado') for row in candidates(plan)):
-            raise ValueError('A oferta requer conferência antes de gerar as falas.')
+        waiting = [row for row in candidates(plan) if offer_row(plan, row) and not row.get('aprovado')]
+        if config.get('fluxo_squad') and waiting:
+            from . import oferta_auto as OA
+            doubts = OA.review(out, plan, waiting) if config.get('confirmar_precos') is not False else OA.clear(out)
+            if doubts is None or doubts:
+                raise ValueError('A oferta requer conferência antes de gerar as falas.')
+            OA.record(out, waiting)
+            state['precos_confirmados'] = len(waiting)
         changes = [{'id': row['id'], 'aprovado': row['id'] in selected} for row in plan['itens']
                    if bool(row.get('aprovado')) != (row['id'] in selected)]
         if changes:

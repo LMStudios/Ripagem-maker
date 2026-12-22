@@ -39,6 +39,12 @@ FREE_AFTER = re.compile(r'^\s*(?:\w+\s+){0,2}?(?:free|for free|on us|gr[áa]tis|
 UNIT_AFTER = re.compile(r'^\s*(?:(?:dollars?|bucks|reais|d[óo]lares)\s+)?(?:per|a|each|for each|/|por|cada|el|la)\s*'
                         r'(?:single\s+)?(?:bottle|jar|pouch|unit|frasco|pote|unidade|unidad|botella)\b'
                         r'|^\s*(?:(?:dollars?|bucks|reais)\s+)?(?:each|cada)\b', re.I)
+# "each bottle comes out to just $49", "cada frasco sai por só R$ 97": o preço por frasco dito antes do valor.
+UNIT_BEFORE = re.compile(r'\b(?:(?:each|every)\s+(?:single\s+)?(?:bottle|jar|pouch|unit)|(?:price|cost)\s+per\s+(?:bottle|jar|pouch|unit)|'
+                         r'cada\s+(?:frasco|pote|unidade|unidad|botella))\b[^.!?;:$€£]{0,40}?\b'
+                         r'(?:is|costs?|comes?(?:\s+out)?\s+to|works?\s+out\s+(?:to|at)|drops?\s+to|goes?\s+for|for|at|'
+                         r'custa|sai\s+(?:por|a)|fica\s+(?:por|em)|cuesta|sale\s+(?:a|en|por))\s+'
+                         r'(?:(?:just|only|under|about|s[óo]|apenas|solo)\s+)*(?:R|US)?$', re.I)
 TOTAL_BEFORE = re.compile(r'(?:total(?:ing|izando|izan)?|in all|altogether|ao todo|no total|en total|all for|tudo por|todo por)\s*(?:(?:is|of|de|é|es|comes to|just|only|apenas|só|solo)\s+)*$', re.I)
 TOTAL_AFTER = re.compile(r'^\s*(?:(?:dollars?|bucks|reais)\s+)?(?:in total|total|ao todo|no total|en total|altogether)\b', re.I)
 # Preço de bônus/ancoragem: não pertence a nenhum kit.
@@ -233,7 +239,7 @@ def days_per_bottle(sentences):
 
 
 def _role(text, m, quantity):
-    if UNIT_AFTER.search(text[m.end():m.end() + 40]):
+    if UNIT_AFTER.search(text[m.end():m.end() + 40]) or UNIT_BEFORE.search(text[max(0, m.start() - 90):m.start()]):
         return 'unidade'
     if TOTAL_BEFORE.search(text[max(0, m.start() - 40):m.start()]) or TOTAL_AFTER.search(text[m.end():m.end() + 30]):
         return 'total'
@@ -333,8 +339,8 @@ def _old_prices(rows):
                 unit = unit or value
             else:
                 rest.append((value, p, row))
-        uncertain = []
-        if unit is None and total is None and rest:
+        uncertain, guessed = [], unit is None and total is None and bool(rest)
+        if guessed:
             # "the 6-bottle kit for $294": sem "per bottle", é o total — desde que divida em centavos pelo kit
             # e venha depois de um verbo de preço; bônus e outros valores da frase ficam de fora.
             fits = [(v, p, row) for v, p, row in rest if _cents(v / kit)]
@@ -354,15 +360,27 @@ def _old_prices(rows):
             unit = total / kit
         if total is None and unit is not None:
             total = unit * kit
-        old[kit] = {'unitario': unit, 'total': total, 'incerto': uncertain,
+        old[kit] = {'unitario': unit, 'total': total, 'incerto': uncertain, 'deduzido': guessed,
                     'variantes': sorted({*(v for v, *_ in units.get(kit, [])), *(v for v, *_ in totals.get(kit, []))} - {unit, total})}
+    # "the 3-bottle kit at $59", com o de 6 a $49 cada: como total, cada frasco sairia por $19,67, menos que no kit
+    # maior. O valor é o preço por frasco, dito sem "per bottle".
+    spoken = {k: info['unitario'] for k, info in old.items() if not info['deduzido'] and info['unitario'] is not None}
+    for kit, info in old.items():
+        bigger = [v for k, v in spoken.items() if k > kit]
+        smaller = [v for k, v in spoken.items() if k < kit]
+        if info['deduzido'] and kit > 1 and info['total'] is not None and bigger and info['unitario'] < max(bigger) \
+                and max(bigger) <= info['total'] <= min(smaller, default=info['total']):
+            info.update(unitario=info['total'], total=info['total'] * kit)
+            for _value, p, _row in unclear.get(kit, []):
+                if _value == info['unitario']:
+                    p['papel'] = 'unidade'
     for row in rows:
         for p in row['prices']:
             kit = p.get('incremento')
             smaller = [k for k in old if kit and k < kit and old[k]['total'] is not None]
             if smaller and kit not in old:
                 total = old[max(smaller)]['total'] + Decimal(p['valor'])
-                old[kit] = {'unitario': total / kit, 'total': total, 'incerto': [], 'variantes': []}
+                old[kit] = {'unitario': total / kit, 'total': total, 'incerto': [], 'variantes': [], 'deduzido': False}
     return old
 
 
@@ -603,6 +621,7 @@ def adapt(raw, task, sentences_fn, *, insert_kits=True, other_kits=False):
         q = tier['quantidade']
         info = old.get(q)
         offers.append({**tier, 'identificada': info is not None, 'incerto': bool(info and info['incerto']),
+                       'deduzido': bool(info and info.get('deduzido')),
                        'unitario_original': _norm(info['unitario']) if info and info['unitario'] is not None else None,
                        'total_original': _norm(info['total']) if info and info['total'] is not None else None,
                        'inserido_apos': next((i['apos'] for v in inserts.values() for i in v if i['tier']['quantidade'] == q), None)})
@@ -614,7 +633,7 @@ def adapt(raw, task, sentences_fn, *, insert_kits=True, other_kits=False):
             if info[key] is not None and _cents(info[key]) and Decimal(tiers[kit][key]) != info[key]:
                 price_map.setdefault(_norm(info[key]), _norm(tiers[kit][key]))
     return {'blocos': blocks, 'ofertas': offers, 'moeda': symbol, 'revisar': review, 'mapa_precos': price_map,
-            'novas_ofertas': [t['quantidade'] for t in missing]}
+            'novas_ofertas': [t['quantidade'] for t in missing], 'mantidos': kept}
 
 
 TITLE = re.compile(r'^\s*(?P<p>[^\n\d|]{2,60}?)\s*(?:VSL\s*)?\d{0,3}\s*[-–—:]\s*OTIMIZA', re.I | re.M)

@@ -202,17 +202,18 @@ def fingerprint(out):
     plan=T.load(out);raw=Path(out)/'transcricao_bruta.json'
     return T.digest([hashlib.sha256(raw.read_bytes()).hexdigest(),[[r['id'],r['novo'],r['speaker'],r.get('aprovado'),r.get('audio')] for r in plan['itens']]])
 
-def preview_task(out,body,*,insert_kits=True):
+def preview_task(out,body,*,insert_kits=True,allow_same=False):
     """Task do squad (1/3/6 → [79-59-35]): kits originais lidos da fala, só os preços dos kits trocados."""
     from . import kits_otimizacao as K
     task=K.parse_task(body.get('demanda',''));base=fingerprint(out)
     raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
     start=OT.price_start(out)
     result=K.adapt({**raw, "words": OT.price_words(raw,start)} if start is not None else raw,task,sentences,insert_kits=insert_kits)
-    if not result['blocos']:
+    from . import oferta_auto as OA
+    if not result['blocos'] and not (allow_same and OA.same_prices(result)):
         extra=(' Confira: '+'; '.join(r['motivo'] for r in result['revisar'][:3])) if result['revisar'] else ''
         raise ValueError('Os preços dos kits na VSL já correspondem à task. Nenhuma fala precisa mudar.'+extra)
-    cfg={**task,'moeda':result['moeda'],'dias_por_frasco':None,'dias_origem':'ausente','mapa_precos':result['mapa_precos']}
+    cfg={**task,'moeda':result['moeda'],'dias_por_frasco':None,'dias_origem':'ausente','mapa_precos':result['mapa_precos'],'mantidos':result['mantidos']}
     inserted=[o for o in result['ofertas'] if not o['identificada']]
     note=' '.join(f"O kit de {o['quantidade']} não aparece na VSL: entra logo depois do kit de {o['inserido_apos']}." for o in inserted)
     return {'config':cfg,'base':base,'blocos':result['blocos'],'novas_ofertas':result['novas_ofertas'],'ofertas':result['ofertas'],'revisar':result['revisar'],
@@ -229,7 +230,7 @@ def same_kits(raw,cfg,base,price_pattern,price_key):
     except ValueError:
         return None
     if not result['blocos']:return None
-    cfg={**cfg,'moeda':result['moeda'],'dias_origem':'informado' if cfg['dias_por_frasco'] else 'ausente','mapa_precos':result['mapa_precos']}
+    cfg={**cfg,'moeda':result['moeda'],'dias_origem':'informado' if cfg['dias_por_frasco'] else 'ausente','mapa_precos':result['mapa_precos'],'mantidos':result['mantidos']}
     items=result['blocos'];allowed=set()
     if cfg.get('preco_cheio') or cfg['dias_por_frasco']:
         # Economia, desconto e custo por dia só são refeitos com dado confirmado; o resto fica como está.
