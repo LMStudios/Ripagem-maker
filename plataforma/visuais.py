@@ -629,6 +629,8 @@ def coverage_gaps(out,state,segments,*,include_marked=False):
             else:hi=mid
         return lo
     covered=[(s['start_frame'],s['end_frame']) for s in segments]
+    from . import cenas as CE
+    covered+=CE.covered(out,changes,fps,position)
     for mark in state.get('manual_markers',[]):
         if mark.get('token')==manual_token(state,mark['id'],mark['start'],mark['end']):
             covered.append((position(round(mark['start']/1000*fps)),position(round(mark['end']/1000*fps))))

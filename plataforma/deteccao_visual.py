@@ -961,17 +961,14 @@ def view(out, state=None):
                            for item in current_intervals(state)]
     try:
         from .armazenamento import visual_margin_ms
-        margin = visual_margin_ms()
-        duration = round(T.probe(T.source(out), False)['duration'] * 1000)
-        first = state.get('apresentacao_ms', state.get('primeira_mencao_ms'))
-        floor = state.get('apresentacao_ms')
-        if floor is None:floor = 0 if state.get('cobrir_antes_da_mencao') or first is None else first
-        for item in result['intervalos']:
-            a, b = coverage_span(item, margin, duration, floor if item['fim_ms'] > floor else 0)
-            item.update(cobertura_inicio_ms=a, cobertura_fim_ms=b)
-        result['margem_visual_ms'] = margin
+        coverage_times(out, state, result['intervalos'])
+        result['margem_visual_ms'] = visual_margin_ms()
     except (ValueError, OSError, KeyError):
         pass
+    from . import cenas as CE
+    scenes = CE.summary(out)
+    for item in result['intervalos']:
+        item['cena'] = scenes.get(item['id'], '')
     from . import referencias_visuais as RV
     try:
         result['referencias'] = RV.view(out)
@@ -995,6 +992,21 @@ def view(out, state=None):
     except (ValueError, OSError, KeyError):
         pass
     return result
+
+
+def coverage_times(out, state, items):
+    """Acrescenta a cada aparição o intervalo que ela pede na montagem (margem e início da apresentação)."""
+    from .armazenamento import visual_margin_ms
+    margin = visual_margin_ms()
+    duration = round(T.probe(T.source(out), False)['duration'] * 1000)
+    first = state.get('apresentacao_ms', state.get('primeira_mencao_ms'))
+    floor = state.get('apresentacao_ms')
+    if floor is None:
+        floor = 0 if state.get('cobrir_antes_da_mencao') or first is None else first
+    for item in items:
+        a, b = coverage_span(item, margin, duration, floor if item['fim_ms'] > floor else 0)
+        item.update(cobertura_inicio_ms=a, cobertura_fim_ms=b)
+    return items
 
 
 def coverage_span(item, margin, duration_ms, floor=0):

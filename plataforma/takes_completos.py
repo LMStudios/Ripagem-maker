@@ -72,6 +72,9 @@ def schedule(out,state,seed=None,job=None,preserve=False,fit_if_needed=False):
     for segment in old_segments:
         if segment['mention'] not in pending:kept.setdefault(segment['mention'],[]).append(segment)
     rng=random.Random(seed if seed is not None else uuid.uuid4().hex);rank={a['id']:rng.random() for a in state['assets']};usage={};screen={};last=None;segments=[];issues=[];notes=[]
+    # Cena parecida aprovada já cobre a aparição: a falta de take ali não vira pendência.
+    from . import cenas as CE
+    scenes=CE.covered(out,changes,fps,lambda frame:FC.position(MT.shift(frame,changes),closures))
     for index,(start,end,row) in enumerate(intervals):
         if V.manual_authorized(state,row):continue
         bound=intervals[index+1][0] if index+1<len(intervals) else total
@@ -112,6 +115,8 @@ def schedule(out,state,seed=None,job=None,preserve=False,fit_if_needed=False):
             options.append(('imagem', [a for a in stills if a.get('kit') is None]))
         primary=options[0][0]  # o que a fala pedia; se faltar, o substituto fica anotado
         options=[(name,items) for name,items in options if items]
+        has_scene=bool(old_product) and any(a<=start and end<=b for a,b in scenes)
+        if not options and has_scene:continue
         if not options:
             issues.append({'mention':row['id'],'code':'kit' if row.get('kit') is not None else 'generico','kit':chosen_kit,'inicio_ms':row['start'],'fim_ms':row['end'],
                            'error':f'Não há vídeo para o kit {chosen_kit} nem takes sem quantidade (UGC, esteira ou estoque) na pasta.' if row.get('kit') is not None else
@@ -143,6 +148,7 @@ def schedule(out,state,seed=None,job=None,preserve=False,fit_if_needed=False):
                     used_pool, fitted = name, True
                     notes.append({'mention':row['id'],'motivo':'Take ajustado à duração da janela, sem mover os intervalos vizinhos.'})
                     break
+        if picks is None and has_scene:continue
         if picks is None:
             issues.append({'mention':row['id'],'code':'variedade' if state.get('modo_takes')=='encaixar' else 'duracao','inicio_ms':row['start'],'fim_ms':row['end'],'error':'Não há combinação de vídeos completos para esta janela sem repetir em sequência. Escolha vídeos compatíveis, ajuste os tempos ou ative “Permitir estender a janela visual”. Nenhum vídeo foi cortado ou congelado.'});continue
         if window:review.append(dict(window,mention=row['id'],kit=chosen_kit,janelas=len(row.get('intervalos_originais',[row['id']]))))

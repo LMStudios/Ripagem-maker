@@ -1,5 +1,10 @@
 # Notas de versão
 
+## 3.43.0
+- Criar cena parecida: em Takes, na aparição do produto antigo, o app gera uma cena com a mesma pose e o produto novo. Primeiro sai a imagem (cerca de US$ 0,04). O vídeo (cerca de US$ 0,07 por segundo) só é gerado quando você manda, e o valor aparece no botão.
+- A cena entra na montagem e no XML só depois da sua aprovação, e só naquele trecho. Você também pode guardar o vídeo na pasta de takes.
+- Para usar, cole em Ajustes uma chave do Google com faturamento ativo, em "Google · cenas parecidas (pago)". Ela é separada da chave gratuita do modo de uso. Sem ela, o resto do app funciona como antes.
+
 ## 3.42.0
 - Modo de uso: com a chave do Gemini em Ajustes, a IA lê o roteiro inteiro e adapta o argumento, não só a palavra. Falas sobre concorrentes e remédios ficam como estão. Sem a chave, essas falas esperam você em Falas, e são mais do que antes.
 - Preços que batem com a tabela da task seguem sozinhos. Só a dúvida pede conferência, com o motivo.

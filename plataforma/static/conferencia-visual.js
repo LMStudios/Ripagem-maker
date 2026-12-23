@@ -146,7 +146,7 @@
   side.innerHTML = `<div class="ov-body"><div class="ov-banner"><b id="ov-side-title"></b><span class="ov-keys">← Anterior · → Próximo · A Aprovar · D Descartar · Espaço reproduz · Esc fecha</span></div>
    <div class="op-chips" id="ov-side-chips"></div><p class="meta" id="ov-side-meta"></p><div class="links" id="ov-side-boundaries"></div><p class="meta" id="ov-side-frame" role="status"></p>
    <div class="ov-pair"><div><b>Trecho original</b><video id="ov-side-original" preload="metadata" controls playsinline></video></div><div><b>Take escolhido</b> <select id="ov-side-take" hidden></select><video id="ov-side-take-video" preload="metadata" controls playsinline muted></video><p class="meta" id="ov-side-take-info"></p></div></div>
-   <div class="links"><button class="ghost" id="ov-side-prev">← Anterior</button><button id="ov-side-approve">Aprovar</button><button class="ghost" id="ov-side-discard">Descartar</button><button class="ghost" id="ov-side-play">Reproduzir juntos</button><button class="ghost" id="ov-side-swap">Trocar take</button><button class="ghost" id="ov-side-ref">Usar este quadro como referência</button><button class="ghost" id="ov-side-next">Próximo →</button><button class="ghost" id="ov-side-close">Fechar</button></div>
+   <div class="links"><button class="ghost" id="ov-side-prev">← Anterior</button><button id="ov-side-approve">Aprovar</button><button class="ghost" id="ov-side-discard">Descartar</button><button class="ghost" id="ov-side-play">Reproduzir juntos</button><button class="ghost" id="ov-side-swap">Trocar take</button><button class="ghost" id="ov-side-scene">Criar cena parecida</button><button class="ghost" id="ov-side-ref">Usar este quadro como referência</button><button class="ghost" id="ov-side-next">Próximo →</button><button class="ghost" id="ov-side-close">Fechar</button></div>
    <p class="err" id="ov-side-error" role="alert"></p></div>`;
   document.body.append(side);
   let order = [], position = 0, current = null, takes = null;
@@ -158,6 +158,7 @@
     const n = items.indexOf(current) + 1;
     $('ov-side-title').textContent = `#${n} · ${clock(current.inicio_ms)} – ${clock(current.fim_ms)} · ${position + 1} de ${order.length}`;
     $('ov-side-chips').innerHTML = (current.motivos || []).map(m => `<span class="op-chip">${esc(m)}</span>`).join('') + `<span class="op-chip">${esc({sugerido: 'para revisar', aprovado: 'aprovada', descartado: 'descartada'}[current.status])}</span>`;
+    $('ov-side-scene').disabled = current.status === 'descartado'; $('ov-side-scene').textContent = current.cena ? 'Abrir cena parecida' : 'Criar cena parecida';
     $('ov-side-approve').disabled = current.status === 'aprovado'; $('ov-side-discard').disabled = current.status === 'descartado';
     $('ov-side-boundaries').replaceChildren();
     $('ov-side-frame').textContent='';
@@ -199,7 +200,7 @@
     video.src = t.url; video.dataset.offset = String(Math.max(0, seconds ?? (t.cobre_de_s - t.inicio_s)));
     video.addEventListener('loadedmetadata', () => { video.currentTime = Number(video.dataset.offset || 0); }, {once: true});
     $('ov-side-take-info').textContent = `${t.nome || 'Take'}${t.kit ? ' · kit ' + t.kit : ''} · ${premiere(t.inicio_s)}–${premiere(t.fim_s)} no Premiere`;
-    $('ov-side-swap').disabled = !window.VisualUX;
+    $('ov-side-swap').disabled = !window.VisualUX || !!t.cena;
   }
   $('ov-side-take').onchange = e => { $('ov-side-frame').textContent=''; loadTake(Number(e.target.value)); };
   function openSide(id) {
@@ -229,6 +230,7 @@
     try { await window.VisualUX.replace(t.indice); $('ov-side-error').textContent = 'Take trocado. Prepare os takes de novo para atualizar a cobertura.'; showItem(); }
     catch (e) { $('ov-side-error').textContent = e.message; }
   };
+  $('ov-side-scene').onclick = () => { const id = current?.id; if (!id) return; side.close(); document.dispatchEvent(new CustomEvent('visual:cena-parecida', {detail: {id}})); };
   $('ov-side-close').onclick = () => side.close();
   side.addEventListener('close', () => {
     [$('ov-side-original'), $('ov-side-take-video')].forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
