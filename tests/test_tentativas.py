@@ -50,7 +50,11 @@ class GroupTests(unittest.TestCase):
         self.demands['a']['arquivada'] = True
         found = self.by_id()
         self.assertEqual(len(found['d']['anteriores']), 2)
-        self.assertFalse(found['d']['prazo'], 'prazo de VSL arquivada não volta')
+        self.assertEqual(found['d']['prazo'], '22/12/2026', 'arquivar as anteriores não tira o prazo da atual')
+        for did in 'bc':
+            self.demands[did]['arquivada'] = True
+        found = self.by_id()
+        self.assertEqual((found['d']['titulo'], found['d']['tentativa'], found['d']['anteriores'], found['d']['prazo']), ('VSL 3', 4, [], '22/12/2026'))
 
     def test_link_survives_a_new_name(self):
         self.demands['d'].update(titulo='Nome trocado', tentativa_de='b')

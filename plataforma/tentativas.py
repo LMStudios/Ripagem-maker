@@ -61,15 +61,15 @@ def group(cards, demands):
     for first, members in groups.items():
         members.sort(key=lambda c: (c['status'] in RUNNING, created(c)), reverse=True)
         current, older = members[0], [c for c in members[1:] if c['status'] not in RUNNING]
-        if base_title(current.get('titulo')) == current.get('titulo') and not older:
+        if current['id'] == first and not older:
             continue
         current['titulo'] = base_title(current.get('titulo'))
         current['tentativa'] = sum(1 for did in root if root[did] == first and str(demands[did].get('criado') or '') <= created(current))
         current['anteriores'] = [{k: c.get(k) for k in ('id', 'criado', 'status', 'mensagem', 'progresso')} for c in older]
         for card in older:
             card['anterior_de'] = current['id']
-        # O recomeço não traz o prazo da task: vale o da VSL original enquanto ela estiver na lista.
+        # O recomeço não traz o prazo da task: vale o da VSL original, mesmo depois de ela ser arquivada.
         source = demands.get(first) or {}
-        if not current.get('prazo') and source.get('prazo') and not source.get('arquivada'):
+        if not current.get('prazo') and source.get('prazo'):
             current['prazo'] = source['prazo']
     return cards
