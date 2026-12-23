@@ -18,8 +18,14 @@ _LOCK = threading.Lock()
 _saved = OrderedDict()
 
 
+def _inside(folder):
+    """Quantos itens a pasta tem. Criar e apagar no mesmo passo do relógio (15 ms no Windows) deixa a data igual."""
+    with os.scandir(folder) as entries:
+        return sum(1 for _ in entries)
+
+
 def stamp(out):
-    """Nome, data e tamanho de tudo que está direto nas pastas do projeto. Só lê a listagem, não abre arquivo."""
+    """Nome, data e tamanho de tudo que está direto nas pastas do projeto. Só lê listagens, não abre arquivo."""
     out = Path(out)
     rows = []
     for folder in (out, out / 'trocas', out / 'trocas' / 'visuais'):
@@ -30,7 +36,8 @@ def stamp(out):
                         continue  # o conteúdo delas já entra arquivo por arquivo
                     # No Windows a listagem devolve data atrasada (e nenhum número de arquivo): pergunta a cada arquivo.
                     info = os.stat(entry.path) if os.name == 'nt' else entry.stat()
-                    rows.append((folder.name, entry.name, info.st_mtime_ns, info.st_size, info.st_ino))
+                    rows.append((folder.name, entry.name, info.st_mtime_ns, info.st_size, info.st_ino,
+                                 _inside(entry.path) if entry.is_dir() else 0))
         except OSError:
             continue
     return tuple(sorted(rows))

@@ -38,6 +38,22 @@ class SavedCheckTests(unittest.TestCase):
         audio.unlink()
         self.assertEqual(self.read(), {'itens': [4]}, 'áudio apagado também')
 
+    def test_audio_created_or_deleted_with_the_folder_date_unchanged_is_noticed(self):
+        folder = self.root / 'trocas/encaixados'
+        date = folder.stat().st_mtime_ns
+
+        def same_date():
+            os.utime(folder, ns=(date, date))
+        same_date()
+        self.read()
+        (folder / 'fala.wav').write_bytes(b'x')
+        same_date()
+        self.assertEqual(self.read(), {'itens': [2]})
+        (folder / 'fala.wav').unlink()
+        same_date()
+        self.assertEqual(self.read(), {'itens': [3]})
+        self.assertEqual(self.read(), {'itens': [3]}, 'sem mudança, não recalcula')
+
     def test_rewrite_with_same_size_and_date_is_noticed(self):
         plan = self.root / 'trocas/plano.json'
         plan.write_text('{"a": 1}')
