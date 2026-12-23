@@ -333,6 +333,7 @@ function todoOf(item) {
    if (!routeIs('/')) return stop();
    try {
     const changes = state.changes || 0, data = await api('/api/esteira');
+    window.dispatchEvent(new CustomEvent('rm-esteira', {detail: data.itens || []}));
     if (changes === (state.changes || 0)) { state.data = data; notifyChanges(state.data); drawToday(state.data); drawBoard(state.data); }
     // Task do Squad que já começou (sozinha ou em outra aba) sai de "Recebidas do Squad".
     const started = new Set((state.data?.itens || []).map(i => i.id));

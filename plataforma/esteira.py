@@ -22,7 +22,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import armazenamento as STORAGE
+from . import armazenamento as STORAGE, conferencia_guardada as SAVED
 
 LOCK = threading.RLock()
 ROOT = STORAGE.PROJECT / 'plataforma/workspace/esteira'
@@ -1139,21 +1139,34 @@ def sync_sources(force=False):
     return _SYNC['erro']
 
 
-def auto_candidates():
+def views():
+    """Estado de cada demanda, calculado uma vez por consulta: a lista e o início automático usam o mesmo.
+    Uma demanda com arquivo danificado fica com o erro no lugar do estado e não esconde as outras."""
+    found = {}
+    for did, demand in load().items():
+        try:
+            found[did] = view(did, demand)
+        except Exception as error:  # noqa: BLE001
+            found[did] = error
+    return found
+
+
+def auto_candidates(states=None):
     """Demandas que chegaram pela pasta ou pelo endereço do squad e ainda não começaram."""
     prefs = preferences()
     if not prefs['iniciar_automaticamente']:
         return []
+    states = views() if states is None else states
     demands = load()
     running = 0
     waiting = []
     for did, demand in demands.items():
         if demand.get('arquivada'):
             continue
-        try:
-            status = view(did, demand)['status']
-        except (OSError, ValueError):
+        state = states.get(did)
+        if state is None or isinstance(state, Exception):
             continue
+        status = state['status']
         if status in ('baixando', 'preparando', 'transcrevendo'):
             running += 1
         elif status == 'nova' and not demand.get('bloqueio') and (demand.get('auto') or _due_soon(demand)):
@@ -1393,7 +1406,11 @@ def resolve_form_conflict(did, choice):
 
 
 def _block(did, kind, message, **extra):
+    before = ((load().get(did) or {}).get('bloqueio') or {}).get('tipo')
     update(did, bloqueio={'tipo': kind, 'mensagem': message, **extra})
+    if before != kind:  # a mesma parada relida não conta de novo
+        from . import telemetria
+        telemetria.demand_stopped(did, kind)
     return view(did)
 
 
@@ -2353,7 +2370,8 @@ def project_state(out, detailed=False):
                     review = _name_review(out, plan, raw)
         if not review and phase == 'takes' and 'produto original em falas' in message.lower() and not plan.get('somente_valores'):
             review = _name_review(out, plan, raw, so_visual=True)
-        if phase == 'entrega' and not raw.get('pausa_manual') and (audit := delivery_audit_review(out, message, plan)):
+        if phase == 'entrega' and not raw.get('pausa_manual') and (
+                audit := SAVED.get(out, 'entrega:' + message, lambda: delivery_audit_review(out, message, plan))):
             from . import trocas as T
             saved = T.flow_state(out) if plan.get('entrega_revisao') else {}
             if audit['categoria'] == 'mencao' and saved.get('entrega_revisao_atual'):
@@ -2568,7 +2586,7 @@ def review_for(out, message, *, plan=None):
                               for r in pair]}
     if 'a checagem final encontrou' in message.lower():
         from . import coerencia as CO
-        pending = CO.check(out, plan)['pendencias']
+        pending = SAVED.get(out, 'roteiro', lambda: CO.check(out, plan))['pendencias']
         if pending:
             rows = {r['id']: r for r in plan['itens']}
             phrases = {}
@@ -3111,18 +3129,15 @@ def _public(state):
     return {k: v for k, v in state.items() if not k.startswith('_')}
 
 
-def board():
+def board(states=None):
     """Lista única: demandas e projetos, o que precisa de ação humana primeiro."""
     from . import projetos as PROJ
     warning = sync_sources()
     cards, linked = [], set()
-    for did, demand in load().items():
-        try:
-            state = view(did, demand)
-        except Exception:
-            # Uma demanda com arquivo danificado não pode esconder as outras.
+    for state in (views() if states is None else states).values():
+        if isinstance(state, Exception):
             import traceback
-            traceback.print_exc()
+            traceback.print_exception(state)
             continue
         if state.get('pasta'):
             linked.add(state['pasta'])
