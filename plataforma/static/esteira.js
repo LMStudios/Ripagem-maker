@@ -70,7 +70,7 @@
   },
  };
  const help = (group, key) => esc(HELP[group]?.[key] || '');
- const state = {filter: '', timer: null, picking: false, stagesOpen: false};
+ const state = {older: new Set(), filter: '', timer: null, picking: false, stagesOpen: false};
  const st = s => LABEL[s] || [s, ''];
  const chipOf = s => `<span class="chip ${st(s)[1]}">${esc(st(s)[0])}</span>`;
  const files = (folder, rel) => '/files/' + encodeURIComponent(folder) + '/' + String(rel).replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/');
@@ -91,6 +91,21 @@
    <div class="rm-vsl-progress"><div class="bar"><i style="width:${item.progresso || 0}%"></i></div><span>${item.progresso || 0}%</span></div>
    ${item.arquivada ? `<button type="button" class="btn ghost sm rm-unarchive" data-unarchive="${esc(item.id)}" data-ajuda="Devolve esta VSL para a tela inicial.">Restaurar</button>` : ''}
   </a>`;
+ }
+
+ // Recomeços da mesma VSL ficam recolhidos embaixo da tentativa atual. Nada é apagado: cada um continua abrindo.
+ function attemptDate(value) {
+  const [, m, d, h] = String(value || '').match(/^\d{4}-(\d\d)-(\d\d)T(\d\d:\d\d)/) || [];
+  return m ? `${d}/${m} às ${h}` : 'sem data';
+ }
+ function older(item) {
+  const rows = item.anteriores || [];
+  if (!rows.length) return '';
+  return `<details class="rm-older" data-older="${esc(item.id)}"${state.older.has(item.id) ? ' open' : ''}>
+   <summary data-ajuda="Vezes que esta VSL foi recomeçada. O trabalho antigo continua guardado.">${rows.length === 1 ? '1 tentativa anterior' : `${rows.length} tentativas anteriores`}</summary>
+   <ul>${rows.map(r => `<li><a href="#/vsl?id=${encodeURIComponent(r.id)}">Criada em ${esc(attemptDate(r.criado))}</a>${chipOf(r.status)}<span>${r.progresso || 0}%</span></li>`).join('')}</ul>
+   <button type="button" class="btn ghost sm" data-archive-older="${esc(item.id)}" data-ajuda="Leva só as tentativas anteriores para o Histórico arquivado. A atual continua aqui, e cada uma volta com Restaurar.">Arquivar ${rows.length === 1 ? 'a anterior' : 'as anteriores'}</button>
+  </details>`;
  }
 
  /* ---------------------------------------------------------------- hoje
@@ -152,7 +167,7 @@ function todoOf(item) {
   const sub = [item.produto_novo, item.demanda].filter(Boolean).map(esc).join(' · ');
   return `<a class="rm-task" data-status="${esc(item.status)}" href="#/vsl?id=${encodeURIComponent(item.id)}" data-ajuda="${esc(todo.ajuda || '')}">
    <div class="rm-task-main">
-    <div class="rm-task-top">${when.texto ? `<span class="rm-task-when ${when.classe}">${esc(when.texto)}</span>` : ''}<strong>${esc(item.titulo || item.demanda || 'VSL sem título')}</strong></div>
+    <div class="rm-task-top">${when.texto ? `<span class="rm-task-when ${when.classe}">${esc(when.texto)}</span>` : ''}<strong>${esc(item.titulo || item.demanda || 'VSL sem título')}</strong>${item.tentativa > 1 ? `<span class="rm-attempt">${item.tentativa}ª tentativa</span>` : ''}</div>
     ${sub ? `<span class="rm-task-sub">${sub}</span>` : ''}
     <p class="rm-task-todo">${esc(todo.texto)}</p>
     ${taskTrack(item)}
@@ -165,7 +180,7 @@ function todoOf(item) {
  function drawToday(data) {
   const box = $('#rm-today');
   if (!box) return;
-  const all = data.itens.filter(i => !i.arquivada);
+  const all = data.itens.filter(i => !i.arquivada && !i.anterior_de);
   const rows = all.filter(isToday).sort(byDay);
   const yours = rows.filter(i => NEEDS_YOU.has(i.status) || i.status === 'nova').length;
   const working = rows.filter(i => RUNNING.has(i.status)).length;
@@ -182,21 +197,21 @@ function todoOf(item) {
    const done = rows.filter(i => i.status === 'concluida').length;
    sub.textContent = [yours && 'Comece pela primeira da lista', working && plural(working, 'VSL o app está fazendo sozinho', 'VSLs o app está fazendo sozinho'),
     done && plural(done, 'pronta para entregar', 'prontas para entregar')].filter(Boolean).join(' · ');
-   box.innerHTML = rows.map(taskRow).join('');
+   box.innerHTML = rows.map(i => taskRow(i) + older(i)).join('');
    return;
   }
   // Nada para hoje: sugere a próxima entrega, para adiantar.
   const next = all.filter(i => i.status === 'nova' && i.prazo_dias != null && i.prazo_dias > 0).sort((a, b) => a.prazo_dias - b.prazo_dias)[0];
   head.textContent = 'Nada para fazer hoje';
   sub.textContent = next ? 'Quer adiantar? Esta é a próxima entrega.' : 'Quando chegar uma demanda, ela aparece aqui.';
-  box.innerHTML = next ? taskRow(next) : '';
+  box.innerHTML = next ? taskRow(next) + older(next) : '';
  }
 
  function drawBoard(data) {
   const view = $('#view'), list = $('#rm-vsl-groups', view);
   if (!list) return;
   const q = norm(state.filter);
-  const items = data.itens.filter(i => !i.arquivada && (!q || norm([i.titulo, i.produto_novo, i.demanda, i.squad, i.produto_antigo].join(' ')).includes(q)));
+  const items = data.itens.filter(i => !i.arquivada && (q || !i.anterior_de) && (!q || norm([i.titulo, i.produto_novo, i.demanda, i.squad, i.produto_antigo].join(' ')).includes(q)));
   const archived = data.itens.filter(i => i.arquivada && (!q || norm([i.titulo, i.produto_novo, i.demanda, i.squad, i.produto_antigo].join(' ')).includes(q)));
   const dismissed = (state.dismissed || []).filter(t => !q || norm(t.titulo).includes(q));
   const dismissedHTML = dismissed.map(t => `<div class="rm-vsl-card" data-status="nova"><div class="rm-vsl-card-top"><strong>${esc(t.titulo)}</strong><span class="chip">Squad · não vou fazer</span></div>
@@ -204,7 +219,7 @@ function todoOf(item) {
   const html = GROUPS.map(([key, title, test]) => {
    const rows = items.filter(i => test(i.status));
    if (!rows.length) return '';
-   const body = `<div class="rm-vsl-grid">${rows.map(card).join('')}</div>`;
+   const body = `<div class="rm-vsl-grid">${rows.map(i => older(i) ? `<div class="rm-vsl-item">${card(i)}${older(i)}</div>` : card(i)).join('')}</div>`;
    return key === 'concluidas'
     ? `<details class="rm-vsl-group" data-group="${key}"><summary><h2>${title}</h2><span class="rm-vsl-count">${rows.length}</span></summary>${body}</details>`
     : `<section class="rm-vsl-group" data-group="${key}"><h2>${title} <span class="rm-vsl-count">${rows.length}</span></h2>${body}</section>`;
@@ -212,7 +227,7 @@ function todoOf(item) {
   const open = new Set([...list.querySelectorAll('details[open]')].map(d => d.dataset.group));
   list.innerHTML = html || (data.itens.length ? `<div class="empty">Nenhuma demanda encontrada para “${esc(state.filter)}”.</div>` : '');
   const count = $('#rm-all-count', view);
-  if (count) count.textContent = data.itens.filter(i => !i.arquivada).length;
+  if (count) count.textContent = data.itens.filter(i => !i.arquivada && !i.anterior_de).length;
   const all = $('#rm-all', view);
   if (all) all.hidden = !(data.itens.length || (state.dismissed || []).length);
   open.forEach(g => { const d = list.querySelector(`details[data-group="${g}"]`); if (d) d.open = true; });
@@ -301,6 +316,24 @@ function todoOf(item) {
     redraw();
    } catch (error) { toast(error.message, true); button.disabled = false; }
   };
+  // O quadro é redesenhado a cada consulta: lembra quais listas de tentativas estão abertas.
+  view.querySelector('.rm-vsl').addEventListener('toggle', e => {
+   const id = e.target.dataset?.older;
+   if (id && e.target.isConnected) state.older[e.target.open ? 'add' : 'delete'](id);
+  }, true);
+  view.querySelector('.rm-vsl').addEventListener('click', async e => {
+   const b = e.target.closest('[data-archive-older]');
+   if (!b) return;
+   const rows = state.data?.itens.find(i => i.id === b.dataset.archiveOlder)?.anteriores || [];
+   b.disabled = true;
+   state.changes = (state.changes || 0) + 1;
+   let done = 0;
+   try {
+    for (const row of rows) { await act(row.id, 'arquivar', {valor: true}); done++; }
+    toast(done === 1 ? '1 tentativa anterior arquivada.' : `${done} tentativas anteriores arquivadas.`);
+   } catch (error) { toast(error.message, true); }
+   if (routeIs('/')) { stop(); await refresh(); }
+  });
   $('#rm-today').addEventListener('click', e => {
    const b = e.target.closest('[data-archive]');
    if (!b) return;

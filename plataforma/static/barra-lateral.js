@@ -5,7 +5,7 @@
  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
  let timer = 0, last = '', heard = 0, heardBusy = 0;
  function draw(items) {
-  const live = items.filter(i => !i.arquivada);
+  const live = items.filter(i => !i.arquivada && !i.anterior_de);
   const waiting = live.filter(i => NEEDS_YOU.has(i.status)), errors = waiting.filter(i => i.status === 'erro').length;
   let badge = document.getElementById('nav-badge-demandas');
   const link = document.querySelector('.nav a[data-r="/"]');

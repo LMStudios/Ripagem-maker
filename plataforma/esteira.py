@@ -22,7 +22,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import armazenamento as STORAGE, conferencia_guardada as SAVED
+from . import armazenamento as STORAGE, conferencia_guardada as SAVED, tentativas as AT
 
 LOCK = threading.RLock()
 ROOT = STORAGE.PROJECT / 'plataforma/workspace/esteira'
@@ -1160,6 +1160,7 @@ def auto_candidates(states=None):
     demands = load()
     running = 0
     waiting = []
+    root = AT.roots(demands)
     for did, demand in demands.items():
         if demand.get('arquivada'):
             continue
@@ -1169,7 +1170,8 @@ def auto_candidates(states=None):
         status = state['status']
         if status in ('baixando', 'preparando', 'transcrevendo'):
             running += 1
-        elif status == 'nova' and not demand.get('bloqueio') and (demand.get('auto') or _due_soon(demand)):
+        elif status == 'nova' and not demand.get('bloqueio') and (demand.get('auto') or _due_soon(demand)) \
+                and not AT.newer_exists(did, demands, root):
             waiting.append(did)
     # A entrega mais próxima começa primeiro.
     waiting.sort(key=lambda did: _deadline_key(demands[did].get('prazo')))
@@ -3159,6 +3161,7 @@ def board(states=None):
                                        'arquivada': bool(meta.get('arquivado')), 'em_uso': project['em_uso']})
     today = date.today()
     demands = load()
+    AT.group(cards, demands)
     for card in cards:
         found = deadline_date(card.get('prazo'), today)
         card['prazo_data'] = found.isoformat() if found else ''
@@ -3318,8 +3321,8 @@ def regenerate_vsl(card_id, mode, profile=None):
     config = state.get('config') or {}
     meta = PROJ.read_meta(out)
     did = uuid.uuid4().hex[:12]
-    name = (original.get('titulo') or meta.get('nome') or out.name) + (
-        ' · Cópia' if mode == 'duplicar' else ' · Novo início')
+    name = original.get('titulo') or meta.get('nome') or out.name
+    name = name + ' · Cópia' if mode == 'duplicar' else AT.base_title(name) + AT.SUFFIX
     demand = {key: original[key] for key in ('oferta', 'modo_uso', 'forma', 'uso_novo', 'pasta_takes',
                                                'numero_vsl', 'copy', 'tipo_trabalho') if key in original}
     demand.update(id=did, titulo=name, origem='local', criado=_now(), atualizado=_now(),
@@ -3334,6 +3337,8 @@ def regenerate_vsl(card_id, mode, profile=None):
     if form.get('ativo'):
         demand.update(forma=form, uso_novo=form.get('uso_novo', ''))
     if mode == 'recomecar':
+        if original:
+            demand['tentativa_de'] = original['id']
         with LOCK:
             save(load() | {did: demand | {'bloqueio': {'tipo': 'autorizacao', 'mensagem': AUTH_MESSAGE}}})
         return _public(view(did))

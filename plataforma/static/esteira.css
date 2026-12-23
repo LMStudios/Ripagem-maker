@@ -280,3 +280,10 @@ html body .rm-squad-inbox li.rm-task{padding:16px 18px;border:1px solid var(--ac
 
 .rm-vsl-voice-refused { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); }
 .rm-vsl-review[data-review="vozes"] .rm-rev-top { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+/* recomeços da mesma VSL, recolhidos embaixo da atual */
+.rm-attempt{font-size:12px;color:var(--mute);white-space:nowrap}
+.rm-vsl-item{display:flex;flex-direction:column;gap:6px;min-width:0}
+.rm-older{margin:0 0 4px 16px;font-size:13px;color:var(--mute)}
+.rm-older summary{cursor:pointer;width:fit-content;padding:4px 0}
+.rm-older ul{list-style:none;margin:4px 0 8px;padding:0;display:grid;gap:6px}
+.rm-older li{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
