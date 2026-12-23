@@ -66,10 +66,10 @@ def quiet_threads():
 
 
 def on_gpu(engine):
-    """Mac com chip Apple: a busca de texto, que é a conta mais pesada, vai para a placa de vídeo."""
+    """A busca de texto, que é a conta mais pesada, vai para a placa de vídeo: Mac com chip Apple e Windows com DirectML."""
     try:
         SL = light_sessions()
-        if not SL.supported():
+        if not (SL.supported() or SL.windows()):
             return engine
         if engine.text_det is None:
             engine._load_det_model()  # o RapidOCR só abriria o modelo na primeira leitura
@@ -82,9 +82,9 @@ def on_gpu(engine):
 
 
 def uses_gpu(engine):
-    """A busca de texto deste leitor está indo para a placa de vídeo (sem falha até aqui)."""
+    """A busca de texto deste leitor vai para a placa de vídeo, e compensa mandar o quadro inteiro."""
     session = getattr(getattr(getattr(engine, 'text_det', None), 'session', None), 'session', None)
-    return getattr(session, 'off', None) == ''
+    return getattr(session, 'whole', None) is True
 
 
 def make_engine(threads, accelerator=None):
@@ -100,6 +100,8 @@ def make_engine(threads, accelerator=None):
         try:
             engine = RapidOCR(params=engine_params(threads, accelerator))
             engine(np.full((64, 200, 3), 255, dtype=np.uint8))
+            if accelerator == 'dml':
+                engine = on_gpu(engine)  # com o tamanho do quadro fixado, o DirectML rende mais
             return _FallbackEngine(engine, lambda: RapidOCR(params=engine_params(threads)))
         except Exception as exc:
             print(f'Placa de vídeo indisponível para a leitura ({str(exc)[:160]}). Usando a CPU.', file=sys.stderr, flush=True)
@@ -697,7 +699,18 @@ def verify_accelerator(accelerator, threads):
     return result
 
 
+def verify_card(threads):
+    """Lê quadros de teste como a leitura de verdade e diz o que ficou: placa ou processador, e por quê."""
+    engine = make_engine(threads)
+    rows = [len(read(engine, frame)) for _ in range(3) for frame in _sample_frames()]
+    session = engine.text_det.session.session
+    return {'off': getattr(session, 'off', 'sem placa neste sistema'), 'relacao': sorted(getattr(session, '_ratios', {}).values()), 'textos': rows}
+
+
 def main():
+    if sys.argv[1:2] == ['verificar-placa']:
+        print(json.dumps(verify_card(2), ensure_ascii=False), flush=True)
+        return
     if sys.argv[1:2] == ['verificar-acelerador']:
         ap = argparse.ArgumentParser()
         ap.add_argument('modo')
@@ -718,8 +731,10 @@ def main():
     ap.add_argument('--refinar')
     ap.add_argument('--aparencia')
     ap.add_argument('--limites')
-    ap.add_argument('--acelerador', choices=('coreml', 'dml'))
+    ap.add_argument('--acelerador', choices=('coreml', 'dml', 'cpu'))
     a = ap.parse_args()
+    if a.acelerador == 'cpu':  # o editor desligou a placa em Ajustes
+        os.environ['RIPAGEM_SEM_PLACA'], a.acelerador = '1', None
     if sys.platform == 'win32':
         import cv2
         cv2.setNumThreads(1)

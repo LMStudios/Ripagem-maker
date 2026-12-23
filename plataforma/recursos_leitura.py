@@ -170,7 +170,18 @@ def spawn(command, background=False, **options):
     return proc
 
 
-def run_many(job, commands, total, marker, label, phase, span, background=False, unit='', poll=.25, kind='deteccao'):
+def run_many(job, commands, *args, **options):
+    """Roda os processos de leitura. Se a placa de vídeo derrubar um deles durante o teste, repete no processador."""
+    try:
+        return _run_many(job, commands, *args, **options)
+    except RuntimeError:
+        from . import sessao_leve
+        if not sessao_leve.died():
+            raise
+        return _run_many(job, commands, *args, **options)
+
+
+def _run_many(job, commands, total, marker, label, phase, span, background=False, unit='', poll=.25, kind='deteccao'):
     """Roda os processos ao mesmo tempo, soma o progresso das linhas `marker` e respeita o cancelamento."""
     from . import ml_core as M
     if not commands:

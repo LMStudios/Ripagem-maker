@@ -80,6 +80,7 @@ jobs:
           "$py" -m pip install -q --disable-pip-version-check --no-deps "onnxruntime-directml==$version"
           "$py" -c "import onnxruntime as o; p = o.get_available_providers(); print(o.__version__, p); assert 'DmlExecutionProvider' in p"
           "$py" plataforma/ocr_worker.py verificar-acelerador --acelerador dml --threads 2 | tail -1
+          "$py" plataforma/ocr_worker.py verificar-placa | tail -1
 
       - name: Testes da interface
         run: node --test tests/*.cjs

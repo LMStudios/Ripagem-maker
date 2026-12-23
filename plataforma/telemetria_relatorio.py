@@ -101,7 +101,7 @@ def aggregate(events, names=None, *, source='local'):
             key = (editor, data.get('sistema'), data.get('nucleos'), data.get('memoria_gb'), data.get('processador'))
             machines[key] = {'editor': editor, 'sistema': data.get('sistema'), 'versao_sistema': data.get('versao_sistema'),
                              'nucleos': data.get('nucleos'), 'memoria_gb': data.get('memoria_gb'), 'processador': data.get('processador'),
-                             'arquitetura': data.get('arquitetura'), 'versao_app': e.get('versao_app')}
+                             'arquitetura': data.get('arquitetura'), 'versao_app': e.get('versao_app'), 'leitura': data.get('leitura_placa')}
         elif kind == 'clique':
             key = (data.get('texto') or data.get('alvo') or '?', data.get('alvo') or '')
             clicks[key] += 1
@@ -551,9 +551,9 @@ def render(r):
                  + '<h3>Chamadas lentas ou sem resposta</h3>' + _table(['Tipo', 'Rota', 'Vezes'], [[_e(x['tipo']), f'<code>{_e(x["rota"])}</code>', _e(x['vezes'])] for x in r['avisos']])
                  + '</section>')
 
-    parts.append('<section id="maquinas"><h2>Computadores</h2>' + _table(['Editor', 'Sistema', 'Versão do sistema', 'Processador', 'Núcleos', 'Memória', 'Versão do app'],
+    parts.append('<section id="maquinas"><h2>Computadores</h2>' + _table(['Editor', 'Sistema', 'Versão do sistema', 'Processador', 'Núcleos', 'Memória', 'Leitura da imagem', 'Versão do app'],
                  [[_e(m['editor']), _e(m['sistema']), _e(m['versao_sistema']), _e(m['processador'] or m['arquitetura']), _e(m['nucleos']),
-                   _e(f"{m['memoria_gb']} GB" if m['memoria_gb'] else '—'), _e(m['versao_app'])] for m in r['maquinas']]) + '</section>')
+                   _e(f"{m['memoria_gb']} GB" if m['memoria_gb'] else '—'), _e(m.get('leitura') or '—'), _e(m['versao_app'])] for m in r['maquinas']]) + '</section>')
     parts.append(f'<p class="note">Dados brutos deste relatório: <a download="relatorio-uso.json" href="data:application/json;charset=utf-8,{quote(json.dumps(r, ensure_ascii=False, default=list))}">baixar JSON</a>.</p>')
     parts.append('</main></body></html>')
     return ''.join(parts)

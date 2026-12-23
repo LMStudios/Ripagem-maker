@@ -200,6 +200,103 @@ class SessionTests(unittest.TestCase):
         self.assertIn(current.name, left)
 
 
+class WindowsSessionTests(unittest.TestCase):
+    """No Windows a placa entra pela medição. Aqui o tempo e a placa são de mentira: falta provar num PC de verdade."""
+    setUp = SessionTests.setUp
+
+    def session(self, gpu, gpu_s=.1, cpu_s=1.0, **options):
+        self.cpu, self.opened, clock = Fake(), [], [0.0]
+        for fake, spent in ((self.cpu, cpu_s), (gpu, gpu_s)):
+            if not hasattr(fake, 'timed'):
+                original = fake.run
+                fake.run = lambda o, f, *e, run=original, s=spent: (clock.__setitem__(0, clock[0] + s), run(o, f, *e))[1]
+                fake.timed = True
+        mock = patch.object(SL.time, 'perf_counter', side_effect=lambda: clock[0])
+        mock.start()
+        self.addCleanup(mock.stop)
+        return SL.Session(self.cpu, self.model, opener=lambda path, shape: self.opened.append(shape) or gpu, measured=True, **options)
+
+    def read(self, session, times=8):
+        for _ in range(times):
+            np.testing.assert_array_equal(session.run(None, self.x)[0], self.x['x'])
+
+    def test_a_fast_card_stays_and_the_measure_is_remembered(self):
+        session = self.session(Fake())
+        self.assertFalse(session.whole, 'antes de medir, continua lendo só o recorte')
+        self.read(session)
+        self.assertEqual((session.off, session.whole, self.cpu.calls), ('', True, 2 + SL.WARM_CHECKS))
+        self.assertEqual(SL.situation(), {'placa': True, 'vezes': 10.0})
+        self.assertEqual(list(SL.CACHE.glob('tentando-*')), [])
+        again = self.session(Fake())
+        self.read(again, 1)
+        self.assertEqual((self.cpu.calls, again.whole), (0, True))
+
+    def test_a_card_that_only_helps_a_little_leaves_the_partial_reading_alone(self):
+        session = self.session(Fake(), gpu_s=.4)
+        self.read(session)
+        self.assertEqual((session.off, session.whole), ('', False))
+
+    def test_a_slow_card_is_refused_and_not_measured_again_for_a_week(self):
+        session = self.session(Fake(), gpu_s=.8)
+        self.read(session)
+        self.assertIn('80%', session.off)
+        self.assertEqual(SL.situation()['placa'], False)
+        again = self.session(Fake(), gpu_s=.8)
+        self.read(again)
+        self.assertEqual((self.opened, again.off), ([], session.off))
+        [mark] = SL.CACHE.glob('recusado-*')
+        old = mark.stat().st_mtime - (SL.BAD_DAYS + 1) * 86400
+        os.utime(mark, (old, old))
+        self.read(self.session(Fake()))
+        self.assertEqual(self.opened, [(2, 3)], 'driver novo ganha outra chance')
+
+    def test_wrong_answer_or_failure_is_refused(self):
+        for gpu in (Fake(shift=.5), Fake(error='device removed')):
+            session = self.session(gpu)
+            self.read(session)
+            self.assertTrue(session.off)
+            [mark] = SL.CACHE.glob('recusado-*')
+            mark.unlink()
+
+    def test_a_card_that_kills_the_process_is_left_alone_on_the_retry(self):
+        def dies(path, shape):
+            raise SystemExit('driver')
+        session = self.session(Fake())
+        session._opener = dies
+        with self.assertRaises(SystemExit):
+            self.read(session)
+        self.assertTrue(SL.died())
+        self.assertFalse(SL.died(), 'só uma nova tentativa')
+        after = self.session(Fake())
+        self.read(after)
+        self.assertEqual(self.opened, [])
+        self.assertIn('fechou', after.off)
+
+    def test_the_reading_runs_again_on_the_processor_after_a_crash(self):
+        calls = []
+
+        def run(job, commands, *args, **options):
+            calls.append(commands)
+            if len(calls) == 1:
+                (SL.CACHE / 'tentando-abc-1').touch()
+                raise RuntimeError('a leitura fechou')
+            return 3
+        with patch.object(RL, '_run_many', side_effect=run):
+            self.assertEqual(RL.run_many(None, ['x'], 3), 3)
+            self.assertEqual(len(calls), 2)
+        with patch.object(RL, '_run_many', side_effect=RuntimeError('vídeo ruim')) as failed, self.assertRaises(RuntimeError):
+            RL.run_many(None, ['x'], 3)
+        self.assertEqual(failed.call_count, 1)
+
+    def test_turning_it_off_in_settings_reaches_the_reader(self):
+        from plataforma import acelerador_ocr as AC
+        for value, expected in (({}, []), ({'ativo': False, 'verificacao': {'motivo': 'Não ficou mais rápida.'}}, []),
+                                ({'ativo': False, 'verificacao': {'motivo': ''}}, ['--acelerador', 'cpu']),
+                                ({'ativo': False, 'desligado': True, 'verificacao': {'motivo': 'x'}}, ['--acelerador', 'cpu']), ({'ativo': True, 'tipo': 'dml'}, ['--acelerador', 'dml'])):
+            with self.subTest(value=value), patch.object(AC.sys, 'platform', 'win32'), patch.object(AC, 'settings', return_value=value):
+                self.assertEqual(AC.args(2), expected)
+
+
 class MusicProcessTests(unittest.TestCase):
     """O separador roda fora do app. Aqui um processo pequeno faz o papel do modelo."""
     WORKER = ("import sys, os; sys.path.insert(0, {root!r}); from plataforma import trilha_continua as TC, trilha_worker as W;"

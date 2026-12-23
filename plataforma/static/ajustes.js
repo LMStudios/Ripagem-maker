@@ -229,7 +229,10 @@ routes['/ajustes']=async()=>{
  function show(){
   const v=d.verificacao;let text=d.ativo?'Ativa: a leitura usa a placa de vídeo.':'Desativada: a leitura usa o processador.';
   if(v)text+=` Última verificação (${v.verificado_em||'—'}): processador ${Number(v.cpu_s||0).toFixed(2).replace('.',',')} s por quadro, placa de vídeo ${Number(v.acelerado_s||0).toFixed(2).replace('.',',')} s.`+(v.motivo?' '+v.motivo:'');
-  card.querySelector('[data-ocr-state]').textContent=text;card.querySelector('[data-ocr-off]').disabled=!d.ativo;
+  const r=d.leitura||{};
+  if(!d.ativo&&r.placa)text=`A busca de texto usa a placa de vídeo sozinha${r.vezes?`, ${String(r.vezes).replace('.',',')} vezes mais rápida que o processador`:''}. O resto da leitura fica no processador.`;
+  else if(!d.ativo&&r.motivo)text+=` Também tentei só a busca de texto: ${r.motivo}.`;
+  card.querySelector('[data-ocr-state]').textContent=text;card.querySelector('[data-ocr-off]').disabled=!d.ativo&&!r.placa;
  }
  if(d.automatica){card.querySelector('p').textContent='Neste Mac a busca do produto antigo na imagem já usa a placa de vídeo sozinha, com a leitura conferida contra o processador. Nada a ativar.';card.querySelector('.row').hidden=true;}
  else if(!d.tipo)card.querySelector('.row').hidden=true;else show();
