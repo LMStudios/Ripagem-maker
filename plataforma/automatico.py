@@ -500,6 +500,26 @@ def _visual_read(job, out, prices):
     return visual
 
 
+def voices_ahead(job, out, config, plan):
+    """Speakers que vão parar na verificação do ElevenLabs, sem clonar nem gravar nada. Dúvida ou falha: vazio."""
+    from . import experiencia as X, vozes_auto as VA
+    if config.get('escolher_vozes') is False:
+        return []
+    try:
+        prefs = X.preferences(out)
+        voices = (config.get('vozes') or {}) | {s: v for s, v in (prefs.get('voices') or {}).items() if v.strip()}
+        missing = {r['speaker'] for r in candidates(plan)} - {s for s, v in voices.items() if v} - set(config.get('clonar') or [])
+        if not missing:
+            return []
+        T.sample_job(job, out)
+        _, doubts = VA.decide(job, out, json.loads(json.dumps(config)), missing, voices, prefs.get('provider', 'elevenlabs'))
+        return VA.held(doubts)
+    except M.Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - o aviso é um adianto; a escolha de verdade acontece na geração
+        return []
+
+
 def run(job, out):
     from . import credenciais as C, editorial as E, experiencia as X
     from . import finalizacao as F, legendas as L, legendas_video as LV, otimizacao as OT, valores as VAL
@@ -630,7 +650,9 @@ def run(job, out):
                 raise
             except Exception:  # noqa: BLE001 - a busca visual roda de novo na etapa Takes
                 pass
+            # Avisa já aqui qual voz o ElevenLabs quer verificada: dá para resolver antes de gerar.
             checkpoint('vozes', PREPARED_MESSAGE, 'pausado', preparada=True, pausa_manual=False,
+                       voz_verificar=voices_ahead(job, out, config, plan),
                        nova_tentativa_em=None, falha_passageira=False)
             return {'preparada': True, 'fase': 'vozes'}
 
@@ -690,6 +712,8 @@ def run(job, out):
                 if not sampled:
                     T.sample_job(job, out)
                 why = ''.join(f' O speaker {sp}: {reason}.' for sp, reason in invalid.items())
+                if VA.held(doubts):
+                    why += ' O ElevenLabs pede a verificação da voz de: ' + ', '.join(VA.held(doubts)) + '.'
                 raise ValueError('Defina a voz para speaker ' + ', '.join(sorted([*missing, *invalid])) +
                                  ' em Gerar falas por speaker. As amostras locais estão disponíveis.' + why +
                                  (' Copie o Voice ID da voz no serviço de voz (no ElevenLabs, em My Voices, 20 caracteres).' if invalid else ''))
@@ -713,6 +737,7 @@ def run(job, out):
             unverified, blocked, short_samples = ({*group, *(lenders[sp] for sp in group if sp in lenders)}
                                                   for group in (unverified, blocked, short_samples))
             refused = unverified | blocked | short_samples
+            denied = {v for sp in refused for v in (created.get(sp), mapping.get(sp)) if v}
             created = {sp: v for sp, v in created.items() if sp not in refused}
             if refused:
                 with T.LOCK:
@@ -725,6 +750,7 @@ def run(job, out):
                             target['loop_15_recusado']=sorted(set(target.get('loop_15_recusado',[])) | attempted)
                         target['clone_recusado'] = sorted(set(target.get('clone_recusado') or []) | refused)
                         target['voz_bloqueada'] = sorted(set(target.get('voz_bloqueada') or []) | unverified | blocked)
+                        target['banco_recusado'] = sorted(set(target.get('banco_recusado') or []) | denied)
                         target['mesma_voz'] = {sp: source for sp, source in (target.get('mesma_voz') or {}).items()
                                                if sp not in refused and source not in refused}
                     if saved:

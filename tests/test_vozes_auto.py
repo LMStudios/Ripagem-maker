@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 
 import test_automatico as base
-from plataforma import (automatico as A, comparar_amostras as CA, esteira as E, ml_core as M, trocas as T,
+from plataforma import (automatico as A, banco_vozes as BV, comparar_amostras as CA, esteira as E, ml_core as M, trocas as T,
                         vozes as V, vozes_auto as VA)
 
 
@@ -219,6 +219,54 @@ class FlowTests(base.AutomaticFlowTests):
         saved = A.load(self.out)['config']
         self.assertEqual((saved['vozes'], saved['clonar'], saved['mesma_voz']), ({}, [], {}))
         self.assertEqual(saved['voz_bloqueada'], ['A', 'B'])
+
+    def bank(self, account):
+        """Liga o banco de vozes numa pasta de teste, com a conta simulada em `account` (voz -> espera verificação)."""
+        listed = lambda provider, refresh=False: [{'id': i, 'nome': 'Voz ' + i, **({'verificar': True} if check else {})} for i, check in account.items()]
+        ana = np.array([1, 0], dtype=np.float32)
+        for mock in (patch.object(BV, 'file', return_value=self.out.parent / 'banco.json'), patch.object(BV, 'seed'),
+                     patch.object(BV, 'KEEP_S', 0), patch.object(BV, 'HEAR_S', 0), patch.object(CA, 'available', return_value=True),
+                     patch.object(CA, 'voice', return_value=ana), patch.object(CA, 'one_person', return_value=ana),
+                     patch.object(V, 'account_voices', side_effect=listed)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_voice_waiting_for_verification_is_offered_and_works_after_it_without_another_clone(self):
+        voice = 'VozDaAna000000000001'
+        account = {voice: True}
+        self.bank(account)
+        self.prepare()
+        result, clones, _ = self.execute(clone=lambda name: (voice, True))
+        self.assertEqual((result['fase'], len(clones)), ('vozes', 1), result)
+        self.assertIn('exigem verificação', result['pendencia'])
+        review = E.review_for(self.out, result['pendencia'])
+        self.assertEqual({(c['atual'], c['verificar'], c['clonavel']) for c in review['speakers']}, {(voice, 'Voz ' + voice, False)}, review)
+        answer = {'vozes': {c['speaker']: voice for c in review['speakers']}}
+        with patch.object(A, 'submit'):
+            with self.assertRaisesRegex(ValueError, 'ainda pede a verificação'):
+                E.apply_review(self.out, 'vozes', answer)
+            account[voice] = False
+            E.apply_review(self.out, 'vozes', answer)
+        result, clones, spoken = self.execute()
+        self.assertEqual((result['fase'], clones, set(spoken)), ('takes', [], {voice}), result)
+        self.assertEqual(BV.load()[0]['situacao'], 'pronta')
+
+    def test_next_vsl_uses_the_same_voice_without_any_clone(self):
+        self.bank({'velha': False})
+        self.prepare()
+        BV.save([{'provider': 'elevenlabs', 'voz': 'velha', 'vetor': [1, 0], 'situacao': 'pronta', 'vsl': 'VSL 1', 'usada': 1}])
+        result, clones, spoken = self.execute()
+        self.assertEqual((result['fase'], clones, set(spoken)), ('takes', [], {'velha'}), result)
+        self.assertIn('voz já usada em VSL 1', VA.summary(A.load(self.out)['vozes_escolhidas']))
+
+    def test_prepared_vsl_warns_before_spending(self):
+        self.bank({'velha': True})
+        self.prepare()
+        BV.save([{'provider': 'elevenlabs', 'voz': 'velha', 'vetor': [1, 0], 'situacao': 'verificar', 'vsl': 'VSL 1', 'usada': 1}])
+        config = A.load(self.out)['config']
+        before = json.dumps(config, sort_keys=True)
+        self.assertEqual(A.voices_ahead(self.job(), self.out, config, T.load(self.out)), ['A', 'B'])
+        self.assertEqual(json.dumps(config, sort_keys=True), before, 'só avisa, não escolhe')
 
     def test_lent_voice_refused_marks_the_owner_too(self):
         blocked = V.Refused(V.REFUSALS['detected_blocked_voice'][0] + ' (HTTP 403 · detected_blocked_voice)', 403, 'detected_blocked_voice')

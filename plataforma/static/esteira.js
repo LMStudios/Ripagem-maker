@@ -749,11 +749,11 @@ function todoOf(item) {
       <label><input type="checkbox" data-accept-original> Aceito manter o áudio original nessas falas</label>
       <button type="button" class="btn ghost" data-run="pular-voz-recusada" disabled>Confirmar e continuar</button>
      </details>` : ''}
-     <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-ref="${esc(x.referencia || '')}" data-atual="${esc(x.atual || '')}">
+     <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-ref="${esc(x.referencia || '')}" data-atual="${esc(x.atual || '')}"${x.verificar ? ' data-verificar' : ''}>
       ${x.pendentes ? '<option value="__original">Manter áudio original e marcar no XML</option>' : ''}
       ${!x.clonavel && !x.atual ? '<option value="" selected disabled>Escolha uma voz</option>' : ''}
       ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)}${x.loop15 ? ' · repetir até 15 s' : x.duvida ? ' · amostra curta' : ' (recomendado)'}</option>` : ''}
-      ${x.atual ? `<option value="${esc(x.atual)}" selected>${x.referencia ? 'Sugestão · Speaker '+esc(x.referencia) : 'Voz já usada neste speaker'}</option>` : ''}
+      ${x.atual ? `<option value="${esc(x.atual)}" selected>${x.verificar ? esc(x.verificar) + ' · já verifiquei no ElevenLabs' : x.referencia ? 'Sugestão · Speaker '+esc(x.referencia) : 'Voz já usada neste speaker'}</option>` : ''}
       ${(x.iguais || []).length ? `<optgroup label="Mesma pessoa de outro speaker">${x.iguais.map(sp => `<option value="MESMA_${esc(sp)}">Mesma voz do speaker ${esc(sp)}${sp === x.referencia ? ' · a mais parecida' : ''}</option>`).join('')}</optgroup>` : ''}
       <optgroup label="Vozes da sua conta" data-voice-list><option disabled>Carregando as vozes da conta…</option></optgroup>
       <option value="__colar">Colar um ID…</option>
@@ -787,7 +787,7 @@ function todoOf(item) {
    if (!got || got.loading) continue;
    const voices = got.voices || [];
    const known = voices.find(v => v.id === atual);
-   if (known) { const saved = select.querySelector(`option[value="${CSS.escape(atual)}"]:not([data-conta])`); if (saved) saved.textContent = known.nome + (select.dataset.ref ? ' · sugestão '+select.dataset.ref : ' (já usada neste speaker)'); }
+   if (known) { const saved = select.querySelector(`option[value="${CSS.escape(atual)}"]:not([data-conta])`); if (saved) saved.textContent = known.nome + ('verificar' in select.dataset ? ' · já verifiquei no ElevenLabs' : select.dataset.ref ? ' · sugestão '+select.dataset.ref : ' (já usada neste speaker)'); }
    group.innerHTML = got.erro ? `<option disabled>${esc(got.erro)}</option>` : voices.length
     ? voices.filter(v => v.id !== atual).map(v => `<option value="${esc(v.id)}" data-conta>${esc(v.nome)}${v.tipo === 'clonada' ? ' · sua' : ''}</option>`).join('')
     : '<option disabled>Nenhuma voz na conta</option>';

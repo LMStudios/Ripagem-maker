@@ -11,6 +11,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
+from . import banco_vozes as BV
 from . import credenciais as C
 from . import ml_core as M
 from . import vozes as V
@@ -176,12 +177,22 @@ def run(job, folder, options, key):
             sample = prepare_sample(job, folder, options['amostra'])
             if job.cancel:
                 raise M.Cancelled()
+            # Repetir o pedido criava outra voz na conta, também à espera da verificação.
+            ready, waiting, _ = BV.recognise(job, folder, {'amostra': {'arquivo': Path(sample).name}}, ['amostra'], provider)
+            if waiting:
+                raise ValueError(f'Esta voz já está na sua conta com o nome “{waiting["amostra"]["nome"]}” e exige verificação no ElevenLabs. '
+                                 'Verifique em My Voices e gere de novo: o app usa essa voz, sem criar outra.')
+            if (ready.get('amostra') or {}).get('situacao') == BV.VERIFY or (ready.get('amostra') or {}).get('verificada'):
+                voice = ready['amostra']['voz']  # não é um clone deste lote: “excluir o clone” não apaga esta voz
+                warnings.append('Usei a voz desta pessoa que você verificou no ElevenLabs.')
+        if not voice:
             job.step = 'Clonando a voz da amostra'
             progress('Clonando a voz')
             voice, verification = V.clone(provider, key, sample, 'DR Studio · Lote · ' + job.id)
             created = voice
             if verification:
                 unverified = voice
+                BV.remember(folder, provider, voice, Path(sample).name, 'amostra', BV.VERIFY, job=job)
                 raise ValueError(f'Esta voz ({voice}) exige verificação no ElevenLabs. Ela foi mantida na sua conta: verifique-a lá '
                                  'e depois use "Usar um ID de voz que já existe" com esse ID.')
         for n in pending:

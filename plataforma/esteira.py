@@ -2335,8 +2335,10 @@ def project_state(out, detailed=False):
                                                      'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
             return done | _final_check(out)
         if raw.get('preparada') and AUTO.waiting_voices(raw):
+            verify = raw.get('voz_verificar') or []
+            ahead = f' Antes, verifique no ElevenLabs a voz de: {", ".join(verify)}.' if verify else ''
             return result | {'status': 'revisao', 'fase': 'vozes', 'preparada': True, 'retomavel': False, 'revisao': None,
-                             'secundaria': None, 'mensagem': auto.get('mensagem') or AUTO.PREPARED_MESSAGE,
+                             'secundaria': None, 'mensagem': (auto.get('mensagem') or AUTO.PREPARED_MESSAGE) + ahead,
                              'acao': {'tipo': 'gerar-vozes', 'rotulo': 'Gerar vozes e continuar'}}
         message = auto.get('mensagem') or ''
         waiting = _auto_retry(out, raw, auto, message)
@@ -2722,6 +2724,8 @@ def review_for(out, message, *, plan=None):
                 if other not in refused and voice and voice != previous.get(sp) and voice != CLONE:
                     suggestions[sp]=(other,voice)
                     break
+        # A voz desta pessoa já existe na conta e só falta a verificação: fica escolhida, sem ID para copiar.
+        held = {sp: d['verificar'] for sp, d in doubts.items() if sp in speakers and d.get('verificar')}
         # Dúvida da escolha automática: mostra o motivo e deixa ouvir o speaker que lembra esta voz.
         near = {sp: d['parecido'] for sp, d in doubts.items() if sp in speakers and sp not in suggestions and d.get('parecido')}
         lenders = [sp for sp in plan.get('speakers') or [] if sp != 'A_CONFIRMAR' and sp not in refused and sp not in speakers
@@ -2736,15 +2740,16 @@ def review_for(out, message, *, plan=None):
                            if set(speakers) <= doubts.keys() and not rejected else f'{len(loops)} amostra(s) serão repetidas até 15 s. Confira e continue.' if loops else f'{len(speakers)} vozes para revisar · {len(suggestions)} sugestões. Confira antes de gerar.'),
                 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp),
                               'clonavel': bool((samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file())
-                                          and (sp not in refused or sp in loops),
+                                          and (sp not in refused or sp in loops) and not held.get(sp),
+                              'verificar': (doubts.get(sp) or {}).get('nome') or '' if held.get(sp) else '',
                               'loop15': sp in loops,
                               'referencia': suggestions.get(sp, (near.get(sp, ''),))[0],
                               'comparar': _speaker_sample(out, samples, suggestions[sp][0] if sp in suggestions else near[sp])
                                           if sp in suggestions or sp in near else '',
                               'duvida': sp in doubts and sp not in rejected,
                               'iguais': sorted(lenders, key=lambda other: (other != near.get(sp), other)),
-                              'atual': suggestions.get(sp, ('',''))[1] if sp in rejected else _valid_voice(config.get('vozes', {}).get(sp)) or _valid_voice(saved.get(sp)),
-                              'aviso': 'Usar a voz deste speaker em loop de 15 s somente para clonagem.' if sp in loops else (f"Amostra curta ({samples.get(sp,{}).get('duracao_s',0):.1f} s). " +
+                              'atual': held[sp] if held.get(sp) else suggestions.get(sp, ('',''))[1] if sp in rejected else _valid_voice(config.get('vozes', {}).get(sp)) or _valid_voice(saved.get(sp)),
+                              'aviso': doubts[sp]['motivo'] if held.get(sp) else 'Usar a voz deste speaker em loop de 15 s somente para clonagem.' if sp in loops else (f"Amostra curta ({samples.get(sp,{}).get('duracao_s',0):.1f} s). " +
                                         (f"Voz semelhante ao speaker {suggestions[sp][0]}. Compare antes de confirmar." if sp in suggestions else "Escolha uma voz ou mantenha o áudio original.")) if sp in short else guidance if sp in rejected
                                        else (doubts.get(sp) or {}).get('motivo', '')}
                              | ({'voz_recusada': previous[sp]} if sp in rejected and previous.get(sp) else {})
@@ -2981,6 +2986,17 @@ def _apply_review(out, action, body):
             problem = VOICES.voice_id_problem(voice)
             if problem:
                 raise ValueError(f'Speaker {speaker}: {problem}. Escolha a voz na lista da sua conta.')
+        doubts = (AUTO.load(out) or {}).get('duvidas_voz') or {}
+        waiting = {sp: v for sp, v in chosen.items() if (doubts.get(sp) or {}).get('verificar') == v}
+        if waiting:
+            try:
+                account = VOICES.voice_status('elevenlabs', set(waiting.values()))
+            except (OSError, ValueError):
+                account = {}
+            still = sorted(sp for sp, v in waiting.items() if (account.get(v) or {}).get('verificar'))
+            if still:
+                raise ValueError('O ElevenLabs ainda pede a verificação da voz do speaker ' + ', '.join(still) +
+                                 '. Conclua em My Voices e clique de novo, ou escolha outra voz.')
         if cloned:
             samples = T.load(out).get('samples') or {}
             missing = [sp for sp in cloned if not (samples.get(sp) or {}).get('arquivo') or not (Path(out) / samples[sp]['arquivo']).is_file()]

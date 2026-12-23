@@ -2,13 +2,14 @@
 
 Quem tem amostra boa ganha a própria voz (clonada da VSL). Amostra curta usa a voz de outro speaker que seja
 comprovadamente a mesma pessoa. Sem nenhum, a própria amostra ainda serve a partir de alguns segundos. O que
-sobra é dúvida: só esses speakers vão para o editor, com o motivo. Nada aqui envia áudio nem gasta créditos;
+sobra é dúvida: só esses speakers vão para o editor, com o motivo. Quem já teve voz em outra VSL usa a mesma
+(banco_vozes). Nada aqui envia áudio nem gasta créditos;
 a clonagem acontece na geração, com a autorização já dada para o projeto.
 """
 import hashlib
 from pathlib import Path
 
-from . import comparar_amostras as CA, ml_core as M, trocas as T
+from . import banco_vozes as BV, comparar_amostras as CA, ml_core as M, trocas as T
 
 GOOD_S = 15                                   # daqui para cima a amostra basta sozinha
 LEAST_S = {'elevenlabs': 4, 'minimax': 10}    # menos que isto não copia a voz com segurança (o MiniMax recusa)
@@ -85,6 +86,17 @@ def _doubt(speaker, length, notes, refused, blocked, alike, available):
     return {'motivo': reason, 'parecido': near}
 
 
+def _known_doubt(waiting, stopped):
+    """A pessoa já tem voz na conta, mas ela não pode ser usada: não cria outra para contornar."""
+    if waiting:
+        reason = (f'É a mesma pessoa da VSL {waiting["vsl"]}. A voz dela já está na sua conta com o nome “{waiting["nome"]}”, '
+                  'mas o ElevenLabs pede a verificação antes de gerar. Verifique em My Voices e continue, ou escolha outra voz.')
+        if waiting.get('biblioteca'):
+            reason += ' O ElevenLabs reconheceu esta voz na Voice Library: adicionar a de lá também resolve.'
+        return {'motivo': reason, 'parecido': '', 'verificar': waiting['voz'], 'nome': waiting['nome']}
+    return {'motivo': f'É a mesma pessoa da VSL {stopped["vsl"]}, e o ElevenLabs bloqueou a voz dela. Escolha outra voz autorizada.', 'parecido': ''}
+
+
 def join(job, out, speaker, others, samples):
     """Junta as amostras curtas da mesma pessoa em uma só, para o clone ter mais voz real."""
     files = [Path(out) / samples[s]['arquivo'] for s in [speaker, *others]]
@@ -107,10 +119,21 @@ def decide(job, out, config, speakers, voices, provider):
                if v.get('arquivo') and (Path(out) / v['arquivo']).is_file()}
     lengths = {s: float(v.get('duracao_s') or T.probe(Path(out) / v['arquivo'])['duration']) for s, v in samples.items()}
     notes = CA.comparar(out, samples, job) if len(samples) > 1 else {s: {} for s in samples}
-    own, same, doubts = choose(set(speakers), lengths, notes, voices, set(config.get('clone_recusado') or []),
-                               set(config.get('voz_bloqueada') or []), provider)
-    config['clonar'] = sorted((set(config.get('clonar') or []) - set(speakers)) | own)
-    config['mesma_voz'] = {s: o for s, o in (config.get('mesma_voz') or {}).items() if s not in speakers} | same
+    refused, blocked = set(config.get('clone_recusado') or []), set(config.get('voz_bloqueada') or [])
+    # Quem já teve voz pronta em outra VSL usa a mesma: nenhum clone novo na conta.
+    ready, waiting, stopped = BV.recognise(job, out, samples, speakers, provider, set(config.get('banco_recusado') or []))
+    if ready:
+        speakers = set(speakers) - ready.keys()
+        config['vozes'] = dict(config.get('vozes') or {}, **{s: e['voz'] for s, e in ready.items()})
+        voices = dict(voices, **{s: e['voz'] for s, e in ready.items()})
+        refused, blocked = refused - ready.keys(), blocked - ready.keys()
+        config.update(clone_recusado=sorted(refused), voz_bloqueada=sorted(blocked))
+    held = waiting.keys() | stopped.keys()
+    own, same, doubts = choose(set(speakers), lengths, notes, voices, refused | held, blocked | held, provider)
+    for speaker in held & doubts.keys():
+        doubts[speaker] = _known_doubt(waiting.get(speaker), stopped.get(speaker))
+    config['clonar'] = sorted((set(config.get('clonar') or []) - set(speakers) - ready.keys()) | own)
+    config['mesma_voz'] = {s: o for s, o in (config.get('mesma_voz') or {}).items() if s not in speakers and s not in ready} | same
     joined = dict(config.get('amostras_juntas') or {})
     for speaker in own:
         joined.pop(speaker, None)
@@ -120,12 +143,19 @@ def decide(job, out, config, speakers, voices, provider):
     config['amostras_juntas'] = joined
     chosen = {s: {'modo': 'propria', 'amostra_s': round(lengths[s], 1)} for s in own}
     chosen |= {s: {'modo': 'mesma', 'de': o} for s, o in same.items()}
+    chosen |= {s: {'modo': 'banco', 'de': e.get('vsl') or 'outra VSL', 'voz': e['voz']} for s, e in ready.items()}
     return chosen, doubts
 
 
+def held(doubts):
+    """Speakers cuja voz já existe na conta e só espera a verificação do ElevenLabs."""
+    return sorted(s for s, d in (doubts or {}).items() if d.get('verificar'))
+
+
 def summary(chosen):
-    """“voz própria: A, C · mesma voz do A: L, M” para a tela da VSL."""
+    """“voz própria: A, C · mesma voz do A: L, M · voz já usada em VSL 03: D” para a tela da VSL."""
     groups = {}
     for speaker, item in sorted((chosen or {}).items()):
-        groups.setdefault(f'mesma voz do {item["de"]}' if item.get('modo') == 'mesma' else 'voz própria', []).append(speaker)
+        name = {'mesma': f'mesma voz do {item.get("de")}', 'banco': f'voz já usada em {item.get("de")}'}.get(item.get('modo'), 'voz própria')
+        groups.setdefault(name, []).append(speaker)
     return ' · '.join(f'{name}: {", ".join(who)}' for name, who in sorted(groups.items(), key=lambda g: g[0] != 'voz própria'))

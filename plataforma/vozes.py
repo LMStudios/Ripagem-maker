@@ -89,6 +89,10 @@ REFUSALS={
 UNUSABLE_VOICE=('não existe na conta','não encontrou a voz','amostra é curta demais', 'exige verificação no ElevenLabs', 'bloqueou esta voz')
 
 
+# O que a recusa diz sobre a voz, para o banco de vozes: '' não serve mais.
+VOICE_REFUSED={'voice_not_found':'','voice_does_not_exist':'','voice_sample_too_short':'','detected_captcha_voice':'verificar','voice_access_denied':'verificar','detected_blocked_voice':'bloqueada'}
+
+
 def unusable_voice(message):
     return any(k in str(message or '') for k in UNUSABLE_VOICE)
 
@@ -176,6 +180,7 @@ def clone(provider,key,path,label,job=None):
             data=retrying(add,job,'Clonagem',only_rate_limit=True)
         voice=data.get('voice_id')
         if not voice:raise ValueError('ElevenLabs não retornou o identificador da voz.')
+        if data.get('library_voice_match'):LIBRARY_MATCH.add(voice)
         return voice,bool(data.get('requires_verification'))
     if T.probe(path)['duration']<10:raise ValueError('MiniMax exige pelo menos 10 segundos de amostra deste speaker. Use um ID de voz existente ou outro trecho.')
     headers={'Authorization':'Bearer '+key}
@@ -189,6 +194,33 @@ def clone(provider,key,path,label,job=None):
     return voice,False
 
 ACCOUNT_CACHE={};ACCOUNT_TTL=300
+LIBRARY_MATCH=set()  # clones que o ElevenLabs reconheceu como voz protegida da Voice Library
+
+
+def needs_verification(voice):
+    check=voice.get('voice_verification') or {}
+    return bool(check.get('requires_verification') and not check.get('is_verified'))
+
+
+def eleven_voices(key):
+    """Todas as vozes da conta. A lista simples para de responder acima de 500 vozes: aí vai por páginas."""
+    def get(path,params=None):
+        return retrying(lambda:response_ok(requests.get('https://api.elevenlabs.io'+path,params=params,headers={'xi-api-key':key},timeout=(15,30)),key),None,'Lista de vozes',delays=(1,3)).json()
+    try:return get('/v1/voices').get('voices') or []
+    except Refused as error:
+        if error.status in (401,402,403) or error.code in REFUSALS:raise
+    found=[];token=None
+    for _ in range(50):
+        page=get('/v2/voices',{'page_size':100,**({'next_page_token':token} if token else {})})
+        found+=page.get('voices') or [];token=page.get('next_page_token')
+        if not page.get('has_more') or not token:break
+    return found
+
+
+def voice_status(provider,ids):
+    """{voz: {nome, verificar}} das vozes que ainda existem na conta. Só consulta: não gasta créditos."""
+    account={v['id']:v for v in account_voices(provider,refresh=True)}
+    return {i:{'nome':account[i]['nome'],'verificar':bool(account[i].get('verificar'))} for i in ids if i in account}
 
 
 def account_voices(provider,refresh=False):
@@ -203,12 +235,12 @@ def account_voices(provider,refresh=False):
     except RuntimeError as error:raise ValueError(str(error)) from None
     voices=[]
     if provider=='elevenlabs':
-        r=retrying(lambda:response_ok(requests.get('https://api.elevenlabs.io/v1/voices',headers={'xi-api-key':key},timeout=(15,30)),key),None,'Lista de vozes',delays=(1,3))
-        for v in r.json().get('voices') or []:
+        for v in eleven_voices(key):
             if v.get('voice_id'):
                 voices.append({'id':v['voice_id'],'nome':str(v.get('name') or v['voice_id']).strip()[:80],
                                'tipo':'clonada' if v.get('category') in ('cloned','professional') else 'biblioteca' if v.get('category')=='premade' else str(v.get('category') or ''),
-                               'previa':v.get('preview_url') or ''})
+                               'previa':v.get('preview_url') or '',
+                               **({'verificar':True} if needs_verification(v) else {})})
     else:
         data=retrying(lambda:minimax_ok(requests.post('https://api.minimax.io/v1/get_voice',headers={'Authorization':'Bearer '+key},json={'voice_type':'all'},timeout=(15,30)),key),None,'Lista de vozes',delays=(1,3))
         for group,kind in (('voice_cloning','clonada'),('voice_generation','criada'),('system_voice','biblioteca')):
@@ -296,7 +328,8 @@ def submit(out,options):
 
 def generate(job,out,options,key):
     provider=options['provider'];model=options['model'];plan=T.load(out);rows=selected_rows(plan,options,out)
-    from . import vozes_auto as VA
+    from . import banco_vozes as BV, vozes_auto as VA
+    heard={}  # (speaker da amostra, voz) -> pronta, verificar ou bloqueada, para o banco de vozes
     same=options.get('mesma_voz') or {};joined=options.get('amostras') or {}
     mapping={s:str(v).strip() for s,v in options.get('voices',{}).items()};created=[];clones={};results=[];warnings=[];blocked={}
     folder=Path(out)/'trocas'/'gerados';folder.mkdir(parents=True,exist_ok=True)
@@ -333,6 +366,7 @@ def generate(job,out,options,key):
                     voice,verification=clone(provider,key,Path(out)/sample,'DR Studio · Speaker '+source+' · '+job.id,job=job)
                     created.append(voice);mapping[source]=mapping[speaker]=voice;clones[source]=clones[speaker]=voice
                     if verification:
+                        heard[source,voice]=BV.VERIFY
                         blocked[source]=blocked[speaker]='Esta voz exige verificação no ElevenLabs. Confira sua conta e informe o ID de uma voz verificada.'
                         raise ValueError(blocked[speaker])
                 job.step=f'Gerando frase {i+1} de {len(rows)} · Speaker {speaker}';progress('Gerando áudio',row)
@@ -343,10 +377,12 @@ def generate(job,out,options,key):
                 if job.cancel:raise M.Cancelled()
                 path=T.audio_path(out,row,'GERADO','.mp3');path.write_bytes(data);progress('Conferindo duração e ajustando áudio',row)
                 audio=T.fit(job,out,row,path,options.get('autofit',True),trim_edges=True);audio.update(assinatura=fingerprint,provider=provider,model=model,voice_id=voice,texto_enviado=spoken,contexto_usado=False)
-                T.record_audio(out,row['id'],audio,preserve_ready=True);results.append({'id':row['id'],'status':audio['status']})
+                T.record_audio(out,row['id'],audio,preserve_ready=True);results.append({'id':row['id'],'status':audio['status']});heard[source,voice]=BV.READY
             except M.Cancelled:raise
             except Exception as error:
                 message=str(error).replace(key,'[chave omitida]')
+                if isinstance(error,Refused) and error.code in VOICE_REFUSED and mapping.get(speaker):
+                    heard[source,mapping[speaker]]=VOICE_REFUSED[error.code]
                 if isinstance(error,Refused) and not already_blocked:
                     if error.scope=='conta':blocked['*']=message
                     else:
@@ -364,7 +400,13 @@ def generate(job,out,options,key):
             for voice in created:
                 try:delete_created(provider,key,voice)
                 except Exception:warnings.append('Não foi possível excluir um clone criado nesta geração. Confira a lista de vozes na sua conta: '+voice)
-        elif created:warnings.append('Clones criados nesta geração foram mantidos na sua conta: '+', '.join(created))
+        for (speaker,voice),situation in heard.items():
+            if options.get('excluir_clones') and voice in created:continue
+            if situation!=BV.READY:BV.refused(provider,voice,situation)
+            sample=joined.get(speaker) or (plan.get('samples') or {}).get(speaker,{}).get('arquivo')
+            if situation and sample and (situation==BV.READY or voice in created):
+                BV.remember(out,provider,voice,sample,speaker,situation,'clonada' if voice in created else 'escolhida',library=voice in LIBRARY_MATCH)
+        if created and not options.get('excluir_clones'):warnings.append('Clones criados nesta geração foram mantidos na sua conta: '+', '.join(created))
     job.step='Geração concluída — ouça e aprove os áudios' if not any('erro' in r for r in results) else 'Geração encerrada com frases pendentes — confira os erros'
     progress('Concluído' if not any('erro' in r for r in results) else 'Concluído com pendências')
     return {'resultados':results,'avisos':warnings,'vozes_criadas':clones,'cobranca':'As gerações usam créditos da conta; novas tentativas podem ser cobradas.'}

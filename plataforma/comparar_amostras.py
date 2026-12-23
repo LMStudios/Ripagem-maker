@@ -26,6 +26,8 @@ SAME = .72
 ALIKE = .55     # entre as duas notas, lembra a voz mas não dá para afirmar
 TOGETHER = .5   # dentro do mesmo speaker, abaixo disto o trecho é de outra pessoa (depoimento medido: 0 a 0,2)
 PIECE_S = 6     # amostra longa: média de pedaços de 6 s
+# O pedaço menos parecido com os outros: 0,71 ou mais em 18 amostras de uma pessoa; 0,30 e 0,33 nas duas misturadas.
+ONE_PERSON = .6
 _LOCK = threading.RLock()
 _SESSION = {}
 
@@ -84,18 +86,37 @@ def vector(signal, job=None):
     return result / size if np.isfinite(size) and size > 1e-6 else None
 
 
-def voice(path, job=None):
-    """Vetor médio de uma amostra inteira."""
+def _pieces(path, job=None):
     signal = PV.decode(M.FFMPEG, path, 0, 60)
     if signal is None:
-        return None
+        return []
     size = PIECE_S * PV.SR
     pieces = [signal[at:at + size] for at in range(0, max(1, len(signal) - 2 * PV.SR), size)]
-    found = [v for v in (vector(piece, job) for piece in pieces) if v is not None]
+    return [v for v in (vector(piece, job) for piece in pieces) if v is not None]
+
+
+def voice(path, job=None):
+    """Vetor médio de uma amostra inteira."""
+    found = _pieces(path, job)
     if not found:
         return None
     mean = np.mean(found, axis=0)
     return mean / np.linalg.norm(mean)
+
+
+def one_person(path, job=None):
+    """Vetor de uma amostra só quando todos os pedaços são da mesma pessoa; None se houver outra no meio."""
+    found = np.array(_pieces(path, job))
+    if not len(found):
+        return None
+    if len(found) > 1 and float((((found @ found.T).sum(1) - 1) / (len(found) - 1)).min()) < ONE_PERSON:
+        return None
+    return _unit(found)
+
+
+def available():
+    """O comparador já está neste computador? Aqui não baixa nada."""
+    return 'model' in _SESSION or (M.WS / 'componentes' / 'voz' / MODEL_NAME).is_file()
 
 
 # ------------------------------------------------------------------ amostra de uma pessoa só
