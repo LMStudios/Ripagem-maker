@@ -182,4 +182,8 @@ class TranscriptionFlowTests(unittest.TestCase):
             project = out / state['folder']
             units = sorted(p.name for p in D.cache(project).glob('unidade_*.jsonl'))
             self.assertEqual(units, ['unidade_00000.000.jsonl', 'unidade_00060.000.jsonl'])
-            self.assertEqual(D.view(project)['leitura_adiantada_min'], 2)
+            # O resumo é gravado depois que os processos de leitura fecham, um instante após o último minuto lido.
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and 'leitura_adiantada_min' not in D.view(project):
+                time.sleep(.2)
+            self.assertEqual(D.view(project).get('leitura_adiantada_min'), 2)

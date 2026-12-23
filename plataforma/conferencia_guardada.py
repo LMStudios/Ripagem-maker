@@ -28,7 +28,8 @@ def stamp(out):
                 for entry in entries:
                     if entry.name in ('trocas', 'visuais') and entry.is_dir():
                         continue  # o conteúdo delas já entra arquivo por arquivo
-                    info = entry.stat()
+                    # No Windows a listagem devolve data atrasada (e nenhum número de arquivo): pergunta a cada arquivo.
+                    info = os.stat(entry.path) if os.name == 'nt' else entry.stat()
                     rows.append((folder.name, entry.name, info.st_mtime_ns, info.st_size, info.st_ino))
         except OSError:
             continue

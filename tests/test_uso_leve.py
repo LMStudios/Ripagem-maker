@@ -140,8 +140,9 @@ class SessionTests(unittest.TestCase):
         self.x = {'x': np.ones((2, 3), np.float32)}
 
     def session(self, gpu, **options):
+        # measured=False: o caminho do Mac, também quando os testes rodam no Windows.
         self.cpu, self.opened = Fake(), []
-        return SL.Session(self.cpu, self.model, opener=lambda path, shape: self.opened.append(shape) or gpu, **options)
+        return SL.Session(self.cpu, self.model, opener=lambda path, shape: self.opened.append(shape) or gpu, measured=False, **options)
 
     def test_only_repeated_sizes_go_to_the_gpu_and_the_first_ones_are_checked(self):
         gpu = Fake()
@@ -182,7 +183,7 @@ class SessionTests(unittest.TestCase):
         def opener(path, shape):
             tries.append(shape)
             raise RuntimeError('Failed to create MLModel')
-        session = SL.Session(Fake(), self.model, opener=opener)
+        session = SL.Session(Fake(), self.model, opener=opener, measured=False)
         for _ in range(8):
             session.run(None, self.x)
         self.assertEqual(len(tries), 1)
