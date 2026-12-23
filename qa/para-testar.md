@@ -4,6 +4,13 @@ O que não deu para testar no desenvolvimento: placa de vídeo real, chaves reai
 Cada PR acrescenta aqui uma seção com a versão. Quem testar marca o item com `[x]`, a data e o nome, ou descreve o que aconteceu.
 Use **Relatar problema** (Mais ferramentas, na tela da VSL) para mandar o que der errado.
 
+## 3.42.0
+- [ ] Windows com placa de vídeo: abra uma VSL e espere a leitura da imagem. Em Ajustes aparece se a leitura usa a placa ou o processador, e o app continua respondendo.
+- [ ] VSL inteira, do link ao XML, com troca de modo de uso e a chave do Gemini: ouça as falas adaptadas e confira se nenhuma fala de concorrente ou remédio mudou.
+- [ ] Mesma VSL sem a chave do Gemini: o app para no modo de uso e mostra as falas para adaptar.
+- [ ] Duas VSLs com a mesma pessoa: na segunda, a voz aparece como "voz já usada em" e nenhum clone novo é criado no ElevenLabs. Ouça antes de entregar.
+- [ ] Voz que o ElevenLabs pede para verificar: a voz fica escolhida, e depois da verificação a VSL continua.
+
 ## 3.41.0
 - [ ] VSL com troca de modo de uso (ex.: adesivo → conta-gotas) no piloto automático, com a chave do Gemini em Ajustes: as falas de modo de uso são adaptadas e confirmadas sozinhas. Se sobrar alguma, a tela diz quantas faltam.
 - [ ] Na tela de uma VSL já transcrita, abra **Produto**: aparece o nome do produto antigo, quantas vezes a transcrição escreveu e as outras grafias. Corrija o nome (ex.: GLPro) e clique em **Confirmar e buscar**: as frases são buscadas de novo.

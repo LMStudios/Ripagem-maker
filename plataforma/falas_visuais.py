@@ -124,7 +124,9 @@ def view(out):
   if stale:result['aviso']='A busca visual precisa ser atualizada. A conferência da transcrição continua disponível.'
   task=next((j for j in list(M.JOBS.values()) if j.kind=='conferencia_fala_visual' and j.status in ('na_fila','executando') and str(Path(j.params.get('out','')).resolve())==str(Path(out).resolve())),None)
   if task:result['tarefa']=task.id
-  T.write(path(out),result);return result
+  # A lista de VSLs relê isto a cada poucos segundos: sem mudança, o arquivo fica como está.
+  if json.loads(json.dumps(result))!=saved:T.write(path(out),result)
+  return result
 
 def validated_row(plan,row,body,approved=False):
   if row['conflito']:raise ValueError('Há outras falas sobrepostas ou intervalo muito longo. Ajuste as falas existentes antes de incluir.')

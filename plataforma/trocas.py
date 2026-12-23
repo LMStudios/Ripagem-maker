@@ -96,6 +96,7 @@ def load(out):
 def build(out,product,include_prices=False,form_config=None,only_prices=False):
     with LOCK:
         from . import otimizacao as OT
+        from . import mencoes as MC
         only_prices=bool(only_prices or OT.active(out))
         if only_prices:include_prices=True
         candidates=[]
@@ -117,7 +118,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
                 same=next((r for r in phrases if r['start']==p['start'] and r['end']==p['end'] and r['text']==p['text']),None)
                 changed=p.get('novo') or p['text']
                 if meta.get('produto_novo'):
-                    changed=re.sub(r'(?<!\w)'+re.escape(product)+r'(?!\w)',lambda _:meta['produto_novo'],changed,flags=re.I)
+                    changed=MC.swap_name(changed,[product],meta['produto_novo'])
                 if same:
                     same.update(novo=changed,origem='produto_e_preco')
                     for key in ('ofertas_incluidas', 'kits_inseridos', 'revisar'):
@@ -125,7 +126,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
                             same[key] = p[key]
                 else:phrases.append(dict(p,novo=changed,origem='preco_kit'))
         raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
-        from . import editorial as E
+        from . import editorial as E, quem_fala as QF
         from .mencoes import transcript_words
         raw['words']=transcript_words(raw)
         speakers=sorted({str(w['speaker']) for w in raw['words'] if w.get('speaker') is not None})
@@ -141,7 +142,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
                 old_name=p.get('produto_novo')
                 if old_name and old_name!=meta.get('produto_novo'):p['novo']=p['novo'].replace(old_name,meta.get('produto_novo') or product)
                 phrases.append(p)
-        if not only_prices:phrases= formas.augment(phrases,raw,form,[product]+[a.strip() for a in str(meta.get('produto_aliases') or '').split(',')],meta.get('produto_novo') or '')
+        if not only_prices:phrases= formas.augment(phrases,raw,form,MC.names(product,meta.get('produto_aliases')),meta.get('produto_novo') or '')
         old={r['id']:r for r in previous.get('itens',[]) if previous.get('somente_valores',False)==only_prices}
         info=probe(source(out));rows=[]
         for p in sorted(phrases,key=lambda r:r['start']):
@@ -154,6 +155,9 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
                 if p.get('novo_sem_sugestoes') and p.get('novo')==p.get('novo_com_sugestoes'):
                     row['novo_sem_sugestoes']=p['novo_sem_sugestoes']
             if row.get('speaker_confirmado'):row['speaker_pendente']=False;row['speaker_aviso']=''
+            elif row['speaker']!='A_CONFIRMAR' and prior.get('voz_versao') and not prior.get('speaker_pendente') and prior.get('speaker')==row['speaker']:
+                # Já conferida pela voz: remontar a lista não volta a pedir o speaker.
+                row.update({k:prior[k] for k in ('voz_conferida','voz_versao','speaker_de') if k in prior},speaker_pendente=False,speaker_aviso='')
             if prior.get('audio') and prior.get('base_novo')!=(p.get('novo') or p['text']):row['historico_audio']=prior.get('historico_audio',[])+[copy.deepcopy(prior['audio'])]
             if not prior and p.get('forma_intervalo_anterior'):
                 previous_interval=old.get(digest(p['forma_intervalo_anterior']),{})
@@ -177,7 +181,7 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
             if form.get('ativo'):row['forma_residuos']=form_residue(row,row['novo'],form)
             if p.get('kits_inseridos'):row['kits_inseridos']=p['kits_inseridos']
             rows.append(row)
-        plan={'somente_valores':only_prices,'produto':product,'produto_aliases':meta.get('produto_aliases',''),'produto_novo':product if only_prices else meta.get('produto_novo') or '', 'incluir_precos':include_prices,'speakers':sorted(set(speakers)|{r['speaker'] for r in rows}),'itens':rows,'fps':info['fps'],'duracao_s':info['duration'],'revisao':None,'samples':previous.get('samples',{}),'modo_duracao':previous.get('modo_duracao','fixo' if previous else 'expandir'),'forma':form,'editorial':previous.get('editorial',{}),'trilha':previous.get('trilha',{}),'voz_teste':previous.get('voz_teste'),'recuperadas_visuais':recovered}
+        plan={'somente_valores':only_prices,'produto':product,'produto_aliases':meta.get('produto_aliases',''),'produto_novo':product if only_prices else meta.get('produto_novo') or '', 'incluir_precos':include_prices,'speakers':sorted(set(speakers)|{r['speaker'] for r in rows}|set(QF.people(out,raw.get('utterances') or []))),'itens':rows,'fps':info['fps'],'duracao_s':info['duration'],'revisao':None,'samples':previous.get('samples',{}),'modo_duracao':previous.get('modo_duracao','fixo' if previous else 'expandir'),'forma':form,'editorial':previous.get('editorial',{}),'trilha':previous.get('trilha',{}),'voz_teste':previous.get('voz_teste'),'recuperadas_visuais':recovered}
         if price_start is not None:
             plan['inicio_precos_ms']=price_start
         from . import identidade_entrega as ID
@@ -199,12 +203,8 @@ def build(out,product,include_prices=False,form_config=None,only_prices=False):
         return plan
 
 def form_original_text(plan,row):
-    from .mencoes import names
-    product=plan.get('produto_novo')
-    old=sorted(names(plan.get('produto'),plan.get('produto_aliases')),key=len,reverse=True)
-    if not product or not old:return row['original']
-    pattern=r'(?<!\w)(?:'+ '|'.join(map(re.escape,old)) +r')(?!\w)'
-    return re.sub(pattern,lambda _:product,row['original'],flags=re.I)
+    from .mencoes import names,swap_name
+    return swap_name(row['original'],names(plan.get('produto'),plan.get('produto_aliases')),plan.get('produto_novo'))
 
 
 def save(out,updates,*,aprender_forma=True):
@@ -333,7 +333,7 @@ def approved(plan,with_audio=False):
 
 VOICE_NOTICE='A voz deste trecho parece ser do speaker {}, não do {}. Ouça o original e confirme a pessoa.'
 STRANGER_NOTICE='A voz deste trecho não combina com nenhum speaker. Pode ser outra pessoa: ouça o original e confirme quem fala.'
-VOICE_CHECK='voz-2'  # versão da conferência: falas conferidas por uma versão anterior são conferidas de novo
+VOICE_CHECK='voz-2'  # conferência usada quando o comparador de vozes (quem_fala.py) não está disponível
 SHORT_S=1.5          # fala curta demais para ter timbre: usa o trecho inteiro da transcrição em que ela está
 
 
@@ -348,6 +348,16 @@ def _voice_window(row,utterances):
     start,size=PV.utterance_bounds(around)
     return (start,size) if size>length else (row['inicio_ms']/1000,length)
 
+LONG_SPEECH_MS=8000  # fala corrida: a transcrição acerta quem fala; uma frase parecida no meio dela não muda a pessoa
+
+def _long_speech(row,utterances):
+    return any(str(u.get('speaker'))==str(row['speaker']) and u.get('start',0)<=row['inicio_ms']+300 and u.get('end',0)>=row['fim_ms']-300
+               and u['end']-u['start']>=LONG_SPEECH_MS for u in utterances or [])
+
+def _voice_checked(row):
+    from .quem_fala import VERSION
+    return row.get('voz_conferida')==row['speaker'] and row.get('voz_versao') in (VOICE_CHECK,VERSION)
+
 def voice_check(job,out,plan,profiles,src,utterances=None):
     """Marca para conferência as falas cuja voz está mais perto de outro speaker.
     Só avisa: a pessoa confirma ou troca o speaker na etapa Falas."""
@@ -357,12 +367,13 @@ def voice_check(job,out,plan,profiles,src,utterances=None):
     for row in plan['itens']:
         speaker=row['speaker']
         if job.cancel:raise M.Cancelled()
-        if speaker=='A_CONFIRMAR' or row.get('speaker_confirmado') or row.get('speaker_pendente') or (row.get('voz_conferida')==speaker and row.get('voz_versao')==VOICE_CHECK):continue
+        if speaker=='A_CONFIRMAR' or row.get('speaker_confirmado') or row.get('speaker_pendente') or _voice_checked(row):continue
         start,length=_voice_window(row,utterances)
         vector=PV.features(PV.decode(M.FFMPEG,src,start,min(length,20))) if length>=1.2 else None
         suggestion=profiles.suggest(vector,speaker)
         stranger=not suggestion and profiles.stranger(vector,speaker)
-        flagged[row['id']]=(speaker,suggestion,profiles.ambiguous(vector,speaker) or stranger,stranger)
+        doubtful=stranger or profiles.ambiguous(vector,speaker) and not _long_speech(row,utterances)
+        flagged[row['id']]=(speaker,suggestion,doubtful,stranger)
     if not flagged:return flagged
     with LOCK:
         current=load(out)
@@ -379,8 +390,13 @@ def voice_check(job,out,plan,profiles,src,utterances=None):
     return {k:v[1] or v[0] for k,v in flagged.items() if v[1] or v[2]}
 
 def check_generation_voices(job,out,rows):
-    from . import perfil_voz as PV
-    unchecked=[row for row in rows if not row.get('speaker_confirmado') and (row.get('voz_conferida')!=row['speaker'] or row.get('voz_versao')!=VOICE_CHECK)]
+    from . import perfil_voz as PV, quem_fala as QF
+    problem='Há vozes parecidas ou atribuídas a outro speaker. Confira os avisos na etapa Falas e retome a geração.'
+    checked=QF.resolve(job,out,apply=False,only={row['id'] for row in rows})
+    if checked is not None:
+        if checked['duvidas']:raise ValueError(problem)
+        return
+    unchecked=[row for row in rows if not row.get('speaker_confirmado') and not _voice_checked(row)]
     if not unchecked:return
     raw=json.loads((Path(out)/'transcricao_bruta.json').read_text())
     utterances=raw.get('utterances') or []
@@ -389,24 +405,34 @@ def check_generation_voices(job,out,rows):
     job.step='Conferindo as vozes antes de gerar'
     profiles,_=PV.build(M.FFMPEG,src,utterances,cancel=lambda:job.cancel)
     if voice_check(job,out,{'itens':unchecked},profiles,src,utterances):
-        raise ValueError('Há vozes parecidas ou atribuídas a outro speaker. Confira os avisos na etapa Falas e retome a geração.')
+        raise ValueError(problem)
 
 def sample_job(job,out):
-    from . import perfil_voz as PV
+    from . import comparar_amostras as CA, perfil_voz as PV, quem_fala as QF
     plan=load(out);raw=json.loads((Path(out)/'transcricao_bruta.json').read_text());src=source(out);samples={}
     utterances=raw.get('utterances') or []
     job.step='Conferindo as vozes dos speakers'
     profiles,vectors=PV.build(M.FFMPEG,src,utterances,cancel=lambda:job.cancel)
-    suspicious=voice_check(job,out,plan,profiles,src,utterances)
+    checked=QF.resolve(job,out,apply=False)
+    suspicious=voice_check(job,out,plan,profiles,src,utterances) if checked is None else {}
     plan=load(out)
+    if checked:suspicious={r['id']:r.get('speaker_sugerido') or r['speaker'] for r in plan['itens'] if r['id'] in checked['duvidas']}
+    ready=lambda sp:(plan.get('samples') or {}).get(sp,{}).get('arquivo') and (Path(out)/plan['samples'][sp]['arquivo']).is_file()
+    unlabeled={sp for sp in plan['speakers'] if sp!='A_CONFIRMAR' and not ready(sp)}-{str(u.get('speaker')) for u in utterances}
+    nearby=QF.excerpts(job,out,plan,utterances,unlabeled) if unlabeled else {}
     for speaker in plan['speakers']:
         if speaker=='A_CONFIRMAR':continue
         existing=plan.get('samples',{}).get(speaker,{})
         if existing.get('arquivo') and (Path(out)/existing['arquivo']).is_file():samples[speaker]=existing;continue
-        intervals=[];total=0
-        for u in sorted(utterances,key=lambda u:u['end']-u['start'],reverse=True):
-            if str(u.get('speaker') or 'A_CONFIRMAR')!=speaker:continue
-            if any(str(v.get('speaker') or 'A_CONFIRMAR')!=speaker and v['start']<u['end'] and v['end']>u['start'] for v in utterances):continue
+        alone=[u for u in sorted(utterances,key=lambda u:u['end']-u['start'],reverse=True) if str(u.get('speaker') or 'A_CONFIRMAR')==speaker
+               and not any(str(v.get('speaker') or 'A_CONFIRMAR')!=speaker and v['start']<u['end'] and v['end']>u['start'] for v in utterances)]
+        # Só a voz de quem será regravado: duas pessoas na mesma amostra viram um clone que não é nenhuma delas.
+        job.step='Escolhendo a amostra do speaker '+speaker
+        intervals=CA.mesma_pessoa(src,[PV.utterance_bounds(u) for u in alone],
+                                  [(r['inicio_ms']/1000,r['duracao_s']) for r in plan['itens'] if r['speaker']==speaker],job) if alone else nearby.get(speaker)
+        intervals=intervals or []
+        total=sum(length for _,length in intervals)
+        for u in [] if intervals else alone:
             # Bordas pelas palavras: sem respiro ou fim de frase de outra pessoa.
             start,length=PV.utterance_bounds(u);length=min(length,60-total)
             if length<1:continue

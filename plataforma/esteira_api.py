@@ -63,11 +63,12 @@ def handle(handler, method, path):
         query = parse_qs(urlsplit(handler.path).query)
         if method == 'GET' and path == '/api/esteira':
             E.sync_sources()
-            waiting = E.auto_candidates()
+            states = E.views()
+            waiting = E.auto_candidates(states)
             squad = E.preferences()['preparar_ao_chegar']
             if waiting or squad:
                 _auto_start_in_background(waiting, handler, squad)
-            _send(handler, 200, E.board())
+            _send(handler, 200, E.board(states))
         elif method == 'GET' and path == '/api/esteira/qualidade':
             _send(handler, 200, E.quality())
         elif method == 'GET' and path == '/api/esteira/squad':

@@ -6,7 +6,7 @@ transcrição em diante não espera o Whisper carregar de novo. Regras:
   processo próprio, como antes, sem fila extra.
 - Cancelar encerra o processo (o próximo pedido abre outro); um erro dentro da transcrição não
   derruba o serviço.
-- Sem uso por IDLE_S segundos, o processo fecha para devolver a memória.
+- Sem uso por IDLE_S segundos (IDLE_LIGHT_S no modo leve), o processo fecha para devolver a memória.
 - RIPAGEM_ASR_PERSISTENTE=0 volta ao processo por transcrição.
 """
 import atexit
@@ -20,6 +20,7 @@ from collections import deque
 from . import ml_core as M
 
 IDLE_S = 600
+IDLE_LIGHT_S = 180  # no modo leve a memória do modelo volta antes para os outros programas
 _LOCK = threading.Lock()   # quem está usando o processo compartilhado
 _STATE = threading.Lock()  # protege _proc e _last
 _proc = None
@@ -98,11 +99,17 @@ def _watch():
     _watcher.start()
 
 
+def _idle_limit():
+    from . import recursos_leitura as RL
+    return min(IDLE_S, IDLE_LIGHT_S) if RL.light() else IDLE_S
+
+
 def _close_if_idle():
-    """Fecha o processo parado há mais de IDLE_S, nunca no meio de uma transcrição."""
-    if _alive() and time.monotonic() - _last > IDLE_S and _LOCK.acquire(blocking=False):
+    """Fecha o processo parado há mais do que o limite, nunca no meio de uma transcrição."""
+    limit = _idle_limit()
+    if _alive() and time.monotonic() - _last > limit and _LOCK.acquire(blocking=False):
         try:
-            if time.monotonic() - _last > IDLE_S:
+            if time.monotonic() - _last > limit:
                 stop()
                 return True
         finally:

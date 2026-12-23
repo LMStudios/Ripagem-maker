@@ -38,6 +38,55 @@ def engine_params(threads, accelerator=None):
     return params
 
 
+def light_sessions():
+    """Módulo das sessões leves. Este arquivo roda como programa: a pasta do app precisa entrar no caminho."""
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from plataforma import sessao_leve
+    return sessao_leve
+
+
+def quiet_threads():
+    """As threads da leitura dormem entre uma conta e outra, em vez de girar à toa (menos ~18% de processador)."""
+    try:
+        from rapidocr.inference_engine.onnxruntime.main import OrtInferSession
+        original = OrtInferSession._init_sess_opts
+        if getattr(original, 'quiet', False):
+            return
+
+        def quiet(cfg):
+            options = original(cfg)
+            options.add_session_config_entry('session.intra_op.allow_spinning', '0')
+            return options
+        quiet.quiet = True
+        OrtInferSession._init_sess_opts = staticmethod(quiet)
+    except Exception:  # noqa: BLE001 - outra versão do leitor: lê do mesmo jeito, só gasta mais
+        pass
+
+
+def on_gpu(engine):
+    """A busca de texto, que é a conta mais pesada, vai para a placa de vídeo: Mac com chip Apple e Windows com DirectML."""
+    try:
+        SL = light_sessions()
+        if not (SL.supported() or SL.windows()):
+            return engine
+        if engine.text_det is None:
+            engine._load_det_model()  # o RapidOCR só abriria o modelo na primeira leitura
+        holder = engine.text_det.session
+        if not isinstance(holder.session, SL.Session):
+            holder.session = SL.Session(holder.session, holder.session._model_path)
+    except Exception as exc:  # noqa: BLE001
+        print(f'Leitura mantida no processador ({str(exc)[:160]}).', file=sys.stderr, flush=True)
+    return engine
+
+
+def uses_gpu(engine):
+    """A busca de texto deste leitor vai para a placa de vídeo, e compensa mandar o quadro inteiro."""
+    session = getattr(getattr(getattr(engine, 'text_det', None), 'session', None), 'session', None)
+    return getattr(session, 'whole', None) is True
+
+
 def make_engine(threads, accelerator=None):
     """RapidOCR pronto para ler. Se a placa de vídeo falhar, usa a CPU.
 
@@ -46,14 +95,17 @@ def make_engine(threads, accelerator=None):
     MLModel". Uma leitura de teste revela isso logo e a leitura segue na CPU.
     """
     from rapidocr import RapidOCR
+    quiet_threads()
     if accelerator:
         try:
             engine = RapidOCR(params=engine_params(threads, accelerator))
             engine(np.full((64, 200, 3), 255, dtype=np.uint8))
+            if accelerator == 'dml':
+                engine = on_gpu(engine)  # com o tamanho do quadro fixado, o DirectML rende mais
             return _FallbackEngine(engine, lambda: RapidOCR(params=engine_params(threads)))
         except Exception as exc:
             print(f'Placa de vídeo indisponível para a leitura ({str(exc)[:160]}). Usando a CPU.', file=sys.stderr, flush=True)
-    return RapidOCR(params=engine_params(threads))
+    return on_gpu(RapidOCR(params=engine_params(threads)))
 
 
 class _FallbackEngine:
@@ -102,7 +154,9 @@ def tiny(rgb):
 
 def frames(args, start, duration=None, rate=RATE):
     duration = args.duracao if duration is None else duration
-    decoder_limits = ['-threads', '1', '-filter_threads', '1'] if sys.platform == 'win32' else []
+    # Sem limite, o ffmpeg pega todos os núcleos em cada processo. Abrir pelo chip de vídeo do Mac não compensa: ele
+    # converte as cores de outro jeito (até 50 níveis de diferença), muda a leitura e não fica mais rápido.
+    decoder_limits = ['-threads', '1', '-filter_threads', '1'] if sys.platform == 'win32' else ['-threads', '2']
     encoder_limits = ['-threads', '1'] if sys.platform == 'win32' else []
     cmd = [args.ffmpeg, *decoder_limits, '-v', 'error', '-nostdin', '-ss', f'{max(0, start):.3f}', '-i', args.video, '-t', f'{duration:.3f}', '-an',
            '-vf', f'fps={rate},scale={args.largura}:{args.altura}:flags=area', '-f', 'rawvideo', '-pix_fmt', 'rgb24', *encoder_limits, '-']
@@ -168,6 +222,11 @@ def read_region(engine, rgb, region):
     det = getattr(engine, 'text_det', None)
     if det is None or getattr(det, 'limit_type', None) != 'min' or not getattr(det, 'limit_side_len', None) or not crop.size:
         return None
+    if uses_gpu(engine):
+        # O quadro inteiro, com o resto apagado, mantém o tamanho fixo que a placa de vídeo já conhece.
+        canvas = np.zeros_like(rgb)
+        canvas[y0:y1, x0:x1] = crop
+        crop, x0, y0 = canvas, 0, 0
     ratio = max(1.0, det.limit_side_len / min(h, w))
     original = det.limit_side_len
     det.limit_side_len = max(32, round(min(crop.shape[:2]) * ratio))
@@ -640,7 +699,18 @@ def verify_accelerator(accelerator, threads):
     return result
 
 
+def verify_card(threads):
+    """Lê quadros de teste como a leitura de verdade e diz o que ficou: placa ou processador, e por quê."""
+    engine = make_engine(threads)
+    rows = [len(read(engine, frame)) for _ in range(3) for frame in _sample_frames()]
+    session = engine.text_det.session.session
+    return {'off': getattr(session, 'off', 'sem placa neste sistema'), 'relacao': sorted(getattr(session, '_ratios', {}).values()), 'textos': rows}
+
+
 def main():
+    if sys.argv[1:2] == ['verificar-placa']:
+        print(json.dumps(verify_card(2), ensure_ascii=False), flush=True)
+        return
     if sys.argv[1:2] == ['verificar-acelerador']:
         ap = argparse.ArgumentParser()
         ap.add_argument('modo')
@@ -661,8 +731,10 @@ def main():
     ap.add_argument('--refinar')
     ap.add_argument('--aparencia')
     ap.add_argument('--limites')
-    ap.add_argument('--acelerador', choices=('coreml', 'dml'))
+    ap.add_argument('--acelerador', choices=('coreml', 'dml', 'cpu'))
     a = ap.parse_args()
+    if a.acelerador == 'cpu':  # o editor desligou a placa em Ajustes
+        os.environ['RIPAGEM_SEM_PLACA'], a.acelerador = '1', None
     if sys.platform == 'win32':
         import cv2
         cv2.setNumThreads(1)

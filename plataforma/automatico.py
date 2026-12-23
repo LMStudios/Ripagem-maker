@@ -48,7 +48,7 @@ def validate(config, prices):
             O.config({'demanda': demand, **extra})
     requested = config.get('forma') or {}
     # A demanda pode trazer a troca de forma; o que foi preenchido na tela tem prioridade.
-    if not requested.get('ativo') and (parsed.get('forma') or {}).get('ativo') and not prices:
+    if not requested.get('ativo') and config.get('manter_uso') is not True and (parsed.get('forma') or {}).get('ativo') and not prices:
         requested = parsed['forma']
     form = FORMS.normalize(requested)
     voices = config.get('vozes', {})
@@ -65,7 +65,12 @@ def validate(config, prices):
     return {**extra, **({'forma_produto': product_form} if product_form else {}), 'avisos_demanda': parsed['avisos'],
             'pasta': '' if optional else str(Path(root).resolve()), 'demanda': demand, 'forma': form,
             'vozes': voices, 'autoriza': True, 'fluxo_squad': config.get('fluxo_squad') is True, 'renderizar_video': config.get('renderizar_video') is True,
-            'aguardar_vozes': config.get('aguardar_vozes') is True}
+            'aguardar_vozes': config.get('aguardar_vozes') is True,
+            # Forma do produto novo informada na demanda, e o pedido explícito de não mexer no modo de uso.
+            **({'forma_nova': config['forma_nova']} if config.get('forma_nova') in FORMS.FORMS else {}),
+            **({'manter_uso': True} if config.get('manter_uso') is True else {}),
+            **({'confirmar_precos': False} if config.get('confirmar_precos') is False else {}),
+            **({'escolher_vozes': False} if config.get('escolher_vozes') is False else {})}
 
 
 NAME_MESSAGE = 'Confirme o nome do produto original para o app buscar as frases.'
@@ -179,6 +184,28 @@ def pause(out):
 PREPARED_MESSAGE = 'Preparada: transcrição, falas e leitura do vídeo prontas. Confira e gere as vozes para continuar.'
 
 
+def check_speakers(job, out, state):
+    """Corrige o speaker das falas que a transcrição deu a outra pessoa. Só a dúvida fica para o editor, com as amostras prontas."""
+    from . import quem_fala as QF, trocas as T
+    found = QF.resolve(job, out) or {'mudou': [], 'duvidas': []}
+    moves = {m['id']: m for m in state.get('speakers_corrigidos') or []}
+    for move in found['mudou']:
+        moves[move['id']] = {**move, 'de': moves.get(move['id'], move)['de'], 'nova': move['nova'] or moves.get(move['id'], move)['nova']}
+    if moves:
+        state['speakers_corrigidos'] = list(moves.values())
+    plan = T.load(out)
+    pending = any(r.get('aprovado') and (r.get('speaker_pendente') or r['speaker'] == 'A_CONFIRMAR') for r in plan['itens'])
+    if pending or found['mudou'] and plan.get('samples'):
+        try:
+            T.sample_job(job, out)  # quem mudou de pessoa refaz a amostra; na dúvida, o editor compara as vozes
+        except M.Cancelled:
+            raise
+        except Exception:  # noqa: BLE001 - sem amostra o editor ainda ouve o trecho, e as vozes tentam de novo
+            pass
+        plan = T.load(out)
+    return plan
+
+
 def waiting_voices(state):
     """Preparada sozinha ao chegar: as vozes (créditos) esperam o clique do editor."""
     return bool((state.get('config') or {}).get('aguardar_vozes')) and not state.get('vozes_liberadas')
@@ -228,16 +255,13 @@ def resume_on_edit(out, action):
 
 
 def adapt_usage(job, out, plan, state):
-    """Troca de modo de uso sem o editor: o Gemini reescreve as falas pendentes e as que passam na mesma
-    conferência da confirmação manual ficam confirmadas. Só sobra para o editor o que não deu para adaptar.
+    """Troca de modo de uso sem o editor: a IA lê cada trecho com sinal de uso, decide se fala do produto e reescreve
+    (plataforma/uso_ia.py). Inclui as frases que ficariam com o áudio original, antes de gastar com vozes.
 
-    Cada fala é enviada uma vez (forma_ia_aplicada); devolve (plano, aviso para o editor ou '')."""
-    from . import credenciais as C, fichas as FI, gemini_formas as GF
-    pending = {row['id'] for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')
-               and not row.get('speaker_pendente')}
-    if not pending:
-        return plan, ''
-    memory = {(r['original'], r['base']): r for r in FI.adaptations_for(plan) if not r['revisar']}
+    Só sobra para o editor o que não passou na conferência. Devolve (plano, aviso para o editor ou '')."""
+    from . import credenciais as C, fichas as FI, uso_ia as UI
+    pending = {row['id'] for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada')}
+    memory = {(r['original'], r['base']): r for r in FI.adaptations_for(plan) if not r['revisar']} if pending else {}
     for row in plan['itens']:
         base = row.get('base_novo') or row['original']
         example = memory.get((row['original'], base))
@@ -249,34 +273,37 @@ def adapt_usage(job, out, plan, state):
         except ValueError:
             continue
         pending.remove(row['id'])
-    if not pending:
+    if not UI.pending(out, plan):
         return plan, ''
     try:
         key = C.key('gemini')
     except RuntimeError:
         return plan, ('Falta adaptar o modo de uso. Para o app adaptar sozinho, coloque a chave do Gemini em '
-                      'Ajustes → Integrações e APIs; ou adapte as falas em Falas.')
-    note = ''
-    fresh = {row['id'] for row in plan['itens'] if row['id'] in pending and not row.get('forma_ia_aplicada')}
-    if fresh:
-        job.step = 'Adaptando o modo de uso das falas'
-        try:
-            result = GF.generate(job, out, key, only_pending=True)
-            ready = [item['id'] for item in result['itens'] if item['id'] in fresh and not item['pendente'] and item['texto']]
-            if ready:
-                GF.apply(out, ready)
-        except M.Cancelled:
-            raise
-        except ValueError as error:
-            note = str(error)
-    # Rascunhos do Gemini (desta vez ou de antes) que passam nas mesmas checagens viram confirmados.
-    for row in T.load(out)['itens']:
-        if row['id'] in pending and row.get('forma_ia_aplicada') and not row.get('forma_confirmada'):
-            try:
-                T.save(out, [{'id': row['id'], 'forma_confirmada': True}], aprender_forma=False)
-            except ValueError:
-                continue
-    return T.load(out), note
+                      'Ajustes → Integrações e APIs; ou adapte as falas em Falas.') if pending else ''
+    job.step = 'Adaptando o modo de uso das falas'
+    try:
+        UI.run(job, out, key)
+    except ValueError as error:
+        return T.load(out), str(error)
+    return T.load(out), ''
+
+
+def discover_form(out, config, product):
+    """A VSL vende uma forma e o produto novo é de outra: liga a troca de modo de uso sem perguntar.
+
+    A forma do produto novo vem da ficha da equipe (respondida uma vez) ou da demanda; a da VSL, da transcrição."""
+    from . import fichas as FI, forma_video as FVID
+    if (config.get('forma') or {}).get('ativo') or config.get('manter_uso') or not product:
+        return None
+    try:
+        sheet = FI.get(product) or {}
+    except (OSError, ValueError):
+        sheet = {}
+    target = config.get('forma_nova') or sheet.get('forma')
+    found = FVID.different(out, target)
+    if not found:
+        return None
+    return FORMS.normalize({'ativo': True, 'origem': found, 'destino': target, **FI.usage_for(product, target)})
 
 
 def candidates(plan):
@@ -473,11 +500,31 @@ def _visual_read(job, out, prices):
     return visual
 
 
+def voices_ahead(job, out, config, plan):
+    """Speakers que vão parar na verificação do ElevenLabs, sem clonar nem gravar nada. Dúvida ou falha: vazio."""
+    from . import experiencia as X, vozes_auto as VA
+    if config.get('escolher_vozes') is False:
+        return []
+    try:
+        prefs = X.preferences(out)
+        voices = (config.get('vozes') or {}) | {s: v for s, v in (prefs.get('voices') or {}).items() if v.strip()}
+        missing = {r['speaker'] for r in candidates(plan)} - {s for s, v in voices.items() if v} - set(config.get('clonar') or [])
+        if not missing:
+            return []
+        T.sample_job(job, out)
+        _, doubts = VA.decide(job, out, json.loads(json.dumps(config)), missing, voices, prefs.get('provider', 'elevenlabs'))
+        return VA.held(doubts)
+    except M.Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - o aviso é um adianto; a escolha de verdade acontece na geração
+        return []
+
+
 def run(job, out):
     from . import credenciais as C, editorial as E, experiencia as X
     from . import finalizacao as F, legendas as L, legendas_video as LV, otimizacao as OT, valores as VAL
     from . import visuais as VIS, vozes as V, workflow as W
-    from . import conferencia_falas as CFA
+    from . import comparar_amostras as CA, conferencia_falas as CFA, vozes_auto as VA
 
     out = Path(out)
     state = load(out)
@@ -515,11 +562,18 @@ def run(job, out):
         plan = T.load(out)
         if not state['textos']:
             destination = plan.get('produto_novo')
+            if not prices and not (plan.get('forma') or {}).get('ativo'):
+                found = discover_form(out, config, destination)
+                if found:
+                    config['forma'] = found
+                    state['forma_automatica'] = {'origem': found['origem'], 'destino': found['destino']}
+                    T.write(path(out), state)
             form = config.get('forma') or {}
-            if not prices and destination and form.get('ativo') and form.get('uso_novo'):
+            if not prices and destination and form.get('ativo'):
+                # A forma fica na ficha mesmo sem instrução de uso: a próxima VSL deste produto não pergunta.
                 try:
                     sheet = FI.get(destination) or {}
-                    if sheet.get('forma') in (None, form['destino']) and not sheet.get('uso_novo'):
+                    if sheet.get('forma') in (None, form['destino']) and not (sheet.get('forma') and sheet.get('uso_novo')):
                         FI.from_form(destination, form)
                 except (OSError, ValueError):
                     pass
@@ -540,8 +594,11 @@ def run(job, out):
                 plan = T.build(out, plan['produto'], plan.get('incluir_precos', False), config['forma'])
             if (prices or config.get('fluxo_squad') and config.get('demanda')) and not (out / 'trocas' / 'ofertas.json').exists():
                 if config.get('fluxo_squad') and KITS.is_task(config['demanda']):
-                    result = O.preview_task(out, config, insert_kits=not prices)
-                    O.apply(out, result, combined=not prices)
+                    result = O.preview_task(out, config, insert_kits=not prices, allow_same=not prices)
+                    if result['blocos']:
+                        O.apply(out, result, combined=not prices)
+                    else:  # a VSL já vende pelos preços da task: segue sem fala de preço
+                        state['precos_iguais'] = True
                 else:
                     O.apply(out, O.preview(out, config, VAL.RX_PRICE, VAL.price_key, combined=not prices),
                             combined=not prices)
@@ -554,20 +611,30 @@ def run(job, out):
             raise ValueError('Há menções com grafia aproximada. Confira os trechos marcados em Falas e selecione as menções corretas antes de retomar.')
         if not prices and (config.get('forma') or {}).get('ativo'):
             plan, usage_note = adapt_usage(job, out, plan, state)
+            selected = {row['id'] for row in candidates(plan)}  # inclui as frases que a adaptação acrescentou
         else:
             usage_note = ''
+        if usage_note and transient(ValueError(usage_note)):
+            raise ValueError(usage_note)  # internet ou limite do Gemini: tenta de novo sozinho, antes de gastar com vozes
         if config.get('fluxo_squad') and any(row.get('forma_pendente') and not row.get('forma_confirmada')
                                              for row in candidates(plan)):
             left = sum(1 for row in candidates(plan) if row.get('forma_pendente') and not row.get('forma_confirmada'))
             raise ValueError(usage_note or ('O modo de uso requer conferência antes de gerar as falas.' if not left else
                              f'Falta adaptar {left} fala{"s" if left > 1 else ""} do modo de uso: o app não conseguiu reescrever '
                              'sem inventar dose ou mecanismo. Confira só essas em Falas.'))
-        if config.get('fluxo_squad') and any(offer_row(plan, row) and not row.get('aprovado') for row in candidates(plan)):
-            raise ValueError('A oferta requer conferência antes de gerar as falas.')
+        waiting = [row for row in candidates(plan) if offer_row(plan, row) and not row.get('aprovado')]
+        if config.get('fluxo_squad') and waiting:
+            from . import oferta_auto as OA
+            doubts = OA.review(out, plan, waiting) if config.get('confirmar_precos') is not False else OA.clear(out)
+            if doubts is None or doubts:
+                raise ValueError('A oferta requer conferência antes de gerar as falas.')
+            OA.record(out, waiting)
+            state['precos_confirmados'] = len(waiting)
         changes = [{'id': row['id'], 'aprovado': row['id'] in selected} for row in plan['itens']
                    if bool(row.get('aprovado')) != (row['id'] in selected)]
         if changes:
             plan = T.save(out, changes)
+        plan = check_speakers(job, out, state)
         T.approved(plan)
         from . import coerencia as CO
         CO.require(out, plan)
@@ -583,7 +650,9 @@ def run(job, out):
                 raise
             except Exception:  # noqa: BLE001 - a busca visual roda de novo na etapa Takes
                 pass
+            # Avisa já aqui qual voz o ElevenLabs quer verificada: dá para resolver antes de gerar.
             checkpoint('vozes', PREPARED_MESSAGE, 'pausado', preparada=True, pausa_manual=False,
+                       voz_verificar=voices_ahead(job, out, config, plan),
                        nova_tentativa_em=None, falha_passageira=False)
             return {'preparada': True, 'fase': 'vozes'}
 
@@ -605,25 +674,55 @@ def run(job, out):
             if retry in state['falhas_voz']:
                 options['row_ids'] = [retry]
             rows = V.selected_rows(T.load(out), options, out)
-            mapping = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items()
-                                         if voice.strip() and speaker not in (config.get('clone_recusado') or [])}
-            # Speakers marcados para clonar usam a amostra do próprio speaker: sem ID para copiar.
-            samples = T.load(out).get('samples') or {}
-            clone = {sp for sp in (config.get('clonar') or [])
-                     if (samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file()}
-            for sp in clone:
-                mapping.pop(sp, None)
-            missing = sorted({r['speaker'] for r in rows if r['speaker'] not in clone and not mapping.get(r['speaker'], '').strip()})
-            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and sp not in clone and V.voice_id_problem(mapping.get(sp))}
-            if missing or invalid:
+            automatic = config.get('escolher_vozes') is not False
+
+            def assigned():
+                voices = config['vozes'] | {speaker: voice for speaker, voice in (prefs.get('voices') or {}).items()
+                                            if voice.strip() and speaker not in (config.get('clone_recusado') or [])}
+                # Speakers marcados para clonar usam a amostra do próprio speaker: sem ID para copiar.
+                samples = T.load(out).get('samples') or {}
+                clone = {sp for sp in (config.get('clonar') or [])
+                         if (samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file()}
+                for sp in clone:
+                    voices.pop(sp, None)
+                # Mesma pessoa de outro speaker: usa a voz dele, já pronta ou clonada nesta geração.
+                links, same = config.get('mesma_voz') or {}, {}
+                for sp in links:
+                    source = VA.owner(links, sp)
+                    if sp in clone or voices.get(sp, '').strip():
+                        continue
+                    if voices.get(source, '').strip():
+                        voices[sp] = voices[source]
+                    elif source in clone:
+                        same[sp] = source
+                return voices, clone, same, sorted({r['speaker'] for r in rows if r['speaker'] not in clone and r['speaker'] not in same
+                                                    and not voices.get(r['speaker'], '').strip()})
+
+            mapping, clone, same, missing = assigned()
+            doubts, sampled = {}, False
+            if missing and automatic:
                 T.sample_job(job, out)
+                sampled = True
+                chosen, doubts = VA.decide(job, out, config, missing, mapping, provider)
+                checkpoint('vozes', 'Vozes escolhidas pelas amostras dos speakers', duvidas_voz=doubts,
+                           vozes_escolhidas=(state.get('vozes_escolhidas') or {}) | chosen)
+                mapping, clone, same, missing = assigned()
+            invalid = {sp: V.voice_id_problem(mapping[sp]) for sp in sorted({r['speaker'] for r in rows}) if sp not in missing and sp not in clone and sp not in same and V.voice_id_problem(mapping.get(sp))}
+            if missing or invalid:
+                if not sampled:
+                    T.sample_job(job, out)
                 why = ''.join(f' O speaker {sp}: {reason}.' for sp, reason in invalid.items())
+                if VA.held(doubts):
+                    why += ' O ElevenLabs pede a verificação da voz de: ' + ', '.join(VA.held(doubts)) + '.'
                 raise ValueError('Defina a voz para speaker ' + ', '.join(sorted([*missing, *invalid])) +
                                  ' em Gerar falas por speaker. As amostras locais estão disponíveis.' + why +
                                  (' Copie o Voice ID da voz no serviço de voz (no ElevenLabs, em My Voices, 20 caracteres).' if invalid else ''))
             options['voices'] = mapping
             if clone:
                 options['autoriza_clonagem'] = True
+                options['mesma_voz'] = same
+                options['amostras'] = {sp: file for sp, file in (config.get('amostras_juntas') or {}).items()
+                                       if sp in clone and (out / file).is_file()}
             key = V.validate(out, options)
             T.check_generation_voices(job,out,V.selected_rows(T.load(out),options,out))
             result = V.generate(job, out, options, key)
@@ -632,7 +731,13 @@ def run(job, out):
             unverified = {sp for sp, error in failures_by_speaker if 'exige verificação' in error}
             blocked = {sp for sp, error in failures_by_speaker if 'detected_blocked_voice' in error}
             short_samples = {sp for sp, error in failures_by_speaker if 'voice_sample_too_short' in error or 'amostra é curta demais' in error}
+            # Quem emprestou a voz foi recusado junto, mesmo sem fala própria nesta geração.
+            links = config.get('mesma_voz') or {}
+            lenders = {sp: VA.owner(links, sp) for sp in links if mapping.get(sp) == mapping.get(VA.owner(links, sp))}
+            unverified, blocked, short_samples = ({*group, *(lenders[sp] for sp in group if sp in lenders)}
+                                                  for group in (unverified, blocked, short_samples))
             refused = unverified | blocked | short_samples
+            denied = {v for sp in refused for v in (created.get(sp), mapping.get(sp)) if v}
             created = {sp: v for sp, v in created.items() if sp not in refused}
             if refused:
                 with T.LOCK:
@@ -640,7 +745,14 @@ def run(job, out):
                     for target in [config] + ([saved['config']] if saved else []):
                         target['vozes'] = {sp: v for sp, v in target['vozes'].items() if sp not in refused}
                         target['clonar'] = sorted(set(target.get('clonar') or []) - refused)
+                        if short_samples and provider=='elevenlabs':
+                            attempted=short_samples & (clone | same.keys())
+                            target['loop_15_recusado']=sorted(set(target.get('loop_15_recusado',[])) | attempted)
                         target['clone_recusado'] = sorted(set(target.get('clone_recusado') or []) | refused)
+                        target['voz_bloqueada'] = sorted(set(target.get('voz_bloqueada') or []) | unverified | blocked)
+                        target['banco_recusado'] = sorted(set(target.get('banco_recusado') or []) | denied)
+                        target['mesma_voz'] = {sp: source for sp, source in (target.get('mesma_voz') or {}).items()
+                                               if sp not in refused and source not in refused}
                     if saved:
                         T.write(path(out), saved)
             if created:
@@ -653,14 +765,29 @@ def run(job, out):
                         saved['config']['vozes'] = dict(saved['config'].get('vozes') or {}, **created)
                         saved['config']['clonar'] = config['clonar']
                         T.write(path(out), saved)
+                # As próximas gerações desta execução usam o clone pronto, em vez de criar outro na conta.
+                options['voices'] = mapping | created
             # Voz inexistente na conta: repetir não adianta. Volta para a escolha da voz do speaker.
             wrong = sorted({r['speaker'] for r in result['resultados'] if r.get('speaker') and
                             r['speaker'] not in refused and V.unusable_voice(r.get('erro'))})
+            if refused and automatic:
+                needed = refused & {r['speaker'] for r in rows}
+                chosen, doubts = VA.decide(job, out, config, needed, {sp: v for sp, v in options['voices'].items()
+                                                                      if sp not in refused}, provider)
+                checkpoint('vozes', 'Trocando a voz recusada pela de outro speaker da mesma pessoa', duvidas_voz=doubts,
+                           vozes_escolhidas=(state.get('vozes_escolhidas') or {}) | chosen)
+                if not doubts:
+                    if retry:
+                        checkpoint('vozes', state['mensagem'], repetir_fala=retry)
+                    return run(job, out)  # cada volta aumenta a lista de recusados: não repete para sempre
+                refused = set(doubts)
+                unverified, blocked, short_samples = unverified & refused, blocked & refused, short_samples & refused
             if refused:
                 reasons = []
                 if blocked:
                     reasons.append('O ElevenLabs bloqueou a voz de: ' + ', '.join(sorted(blocked)) + '. Escolha outra voz autorizada.')
                 if short_samples:
+                    CA.comparar(out, T.load(out).get('samples') or {}, job)
                     reasons.append('A amostra é curta demais para clonar a voz de: ' + ', '.join(sorted(short_samples)) +
                                    '. Escolha uma voz existente ou mantenha o áudio original.')
                 if unverified - blocked:

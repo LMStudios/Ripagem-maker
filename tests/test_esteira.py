@@ -560,7 +560,9 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(review['itens'][0]['mencoes'], ['Glukashield'])
             self.assertEqual(review['fonte'], '_fonte.mp4')
             voices = E.review_for(out, 'Defina a voz para speaker A em Gerar falas por speaker. As amostras locais estão disponíveis.')
-            self.assertEqual(voices['speakers'], [{'speaker': 'A', 'amostra': 'trocas/amostras/a.mp3', 'clonavel': False, 'atual': '', 'aviso': ''}])
+            [speaker] = voices['speakers']
+            self.assertEqual({k: speaker[k] for k in ('speaker', 'amostra', 'clonavel', 'atual', 'aviso')},
+                             {'speaker': 'A', 'amostra': 'trocas/amostras/a.mp3', 'clonavel': False, 'atual': '', 'aviso': ''})
             self.assertIn(voices['provider'], ('elevenlabs', 'minimax'))
             self.assertIsNone(E.review_for(out, 'A legenda ficou vazia.'))
         with patch.object(T, 'save') as save, patch.object(A, 'submit') as submit:

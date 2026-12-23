@@ -752,7 +752,7 @@ def first_product_ms(rows,texts,sentences,product):
 
 def augment(phrases,raw,config,old_names,new_name):
     if not config.get('ativo'):return phrases
-    from .mencoes import transcript_words
+    from .mencoes import swap_name,transcript_words
     rows=[dict(r) for r in phrases]
     old_brands=signals.name_pattern(old_names)
     words=transcript_words(raw);sentences=[];current=[]
@@ -807,10 +807,7 @@ def augment(phrases,raw,config,old_names,new_name):
             j=i+step
             if follows[i] and near(i,j) and (usage[j] or context[j]):context[i]=True
     def swapped(text):
-        changed=text
-        if new_name:
-            for name in sorted(filter(None,old_names),key=len,reverse=True):changed=re.sub(r'(?<!\w)'+re.escape(name)+r'(?!\w)',lambda _:new_name,changed,flags=re.I)
-        return changed
+        return swap_name(text,old_names,new_name)
     for index,sentence in enumerate(sentences):
         text=texts[index]
         if not usage[index] and not context[index]:continue

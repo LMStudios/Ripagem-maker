@@ -4,7 +4,7 @@
   if (typeof routes === 'undefined' || !routes['/ajustes']) return;
   // Três abas: o que se configura uma vez (Essencial), o resto (Avançado) e a versão.
   const GROUPS = [
-    ['essencial', 'Essencial', /Automação|Demandas|Integraç|API|AssemblyAI|^Equipe|Conta|login|Pasta principal/i],
+    ['essencial', 'Essencial', /Uso do computador|Automação|Demandas|Integraç|API|AssemblyAI|^Equipe|Conta|login|Pasta principal/i],
     ['avancado', 'Avançado', /Aparência|Fluxo de Troca|Notificaç|Experiência|Margem|Tratamento de áudio|Limpar o início|Transcrição|Pasta|Mover um projeto|Armazenamento|Limpeza|placa de vídeo/i],
     ['versao', 'Versão e atualizações', /Versão|Atualiza/i],
   ];

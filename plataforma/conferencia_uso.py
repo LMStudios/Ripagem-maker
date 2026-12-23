@@ -12,7 +12,7 @@ import requests
 
 from . import formas as F, ml_core as M, trocas as T
 from .gemini_config import MODEL, BASE_URL, unavailable, post as gemini_post
-from .mencoes import transcript_words
+from .mencoes import swap_name, transcript_words
 
 DISMISSED = 'trocas/uso_descartados.json'
 GEMINI = 'trocas/gemini_uso.json'
@@ -62,6 +62,17 @@ def _read(out, name, key):
         return {}
     data = json.loads(file.read_text())
     return data if data.get('base') == key else {}
+
+
+def dismissed_rows(out, form):
+    try:
+        return _read(out, DISMISSED, basis(out, form)).get('itens') or {}
+    except OSError:  # sem transcrição não há frase descartada
+        return {}
+
+
+def dismissed_ids(out, form):
+    return set(dismissed_rows(out, form))
 
 
 def rule_reasons(items, form):
@@ -153,6 +164,21 @@ def dismiss(out, sentence_id, reason):
     return scan(out)
 
 
+def dismiss_spans(out, spans):
+    """Descarta de uma vez as frases cobertas por trechos já decididos: [(início, fim, motivo)]."""
+    if not spans:
+        return
+    with T.LOCK:
+        plan = T.load(out)
+        key = basis(out, config(plan))
+        data = _read(out, DISMISSED, key) or {'base': key, 'itens': {}}
+        for row in sentences(json.loads((Path(out) / 'transcricao_bruta.json').read_text())):
+            reason = next((why for a, b, why in spans if a < row['fim_ms'] and b > row['inicio_ms']), None)
+            if reason:
+                data['itens'][row['id']] = {'motivo': reason[:500], 'texto': row['texto'], 'inicio_ms': row['inicio_ms']}
+        T.write(Path(out) / DISMISSED, data)
+
+
 def restore(out, sentence_id):
     with T.LOCK:
         plan = T.load(out)
@@ -163,13 +189,20 @@ def restore(out, sentence_id):
     return scan(out)
 
 
-def include(out, sentence_id):
-    """Transforma o trecho em fala do plano, pendente de adaptação; não gera voz."""
+def include(out, sentence_id, *, sentence=None):
+    """Transforma o trecho em fala do plano, pendente de adaptação; não gera voz.
+
+    Com `sentence` (trecho escolhido pela adaptação automática), não depende de a regra local tê-lo apontado."""
     with T.LOCK:
         plan = T.load(out)
         form = config(plan)
-        report = scan(out, plan)
-        row = next((r for r in report['itens'] if r['id'] == sentence_id), None)
+        if sentence is not None:
+            found = next((s for s in sentences(json.loads((Path(out) / 'transcricao_bruta.json').read_text())) if s['id'] == sentence_id), None)
+            row = found and dict(found, status='sem_fala')
+            if found and any(r['inicio_ms'] < found['fim_ms'] and r['fim_ms'] > found['inicio_ms'] for r in plan['itens']):
+                row['status'] = 'fora_da_selecao'
+        else:
+            row = next((r for r in scan(out, plan)['itens'] if r['id'] == sentence_id), None)
         if not row:
             raise ValueError('Trecho não encontrado. Atualize a conferência.')
         if row['status'] != 'sem_fala':
@@ -177,7 +210,7 @@ def include(out, sentence_id):
         speaker = row['speaker'] if row['speaker'] in plan['speakers'] else 'A_CONFIRMAR'
         swapped = row['texto']
         if plan.get('produto_novo') and plan.get('produto'):
-            swapped = re.sub(r'(?<!\w)' + re.escape(plan['produto']) + r'(?!\w)', lambda _: plan['produto_novo'], swapped, flags=re.I)
+            swapped = swap_name(swapped, [plan['produto']], plan['produto_novo'])
         new, notes = F.adapt(swapped, form)
         if not F.pending(notes) and new == row['texto']:
             notes = notes + [F.PENDING]
@@ -200,7 +233,7 @@ def include(out, sentence_id):
         plan.pop('previa', None)
         plan.pop('entrega', None)
         T.write(T.plan_path(out), plan)
-    return {'plano': plan, 'conferencia': scan(out), 'id_fala': rid}
+    return {'plano': plan, 'conferencia': scan(out) if sentence is None else None, 'id_fala': rid}
 
 
 def require(out, plan=None, *, job=None):

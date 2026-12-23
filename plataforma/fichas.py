@@ -14,6 +14,7 @@ import unicodedata
 from pathlib import Path
 
 from . import formas as F
+from .mencoes import is_drug
 
 FIELDS = ('forma', 'uso_novo', 'descricao_nova', 'vantagens', 'via_uso', 'preco_cheio', 'dias_por_frasco',
           'grafias', 'pasta_takes', 'adaptacoes_uso')
@@ -114,6 +115,8 @@ def _value(field, value):
         seen, items = set(), []
         for item in value:
             text = str(item).strip()[:500] if isinstance(item, (str, int, float)) else ''
+            if field == 'grafias' and is_drug(text):
+                continue  # inclusive o que já foi salvo assim e o que vier da equipe
             if text and text.casefold() not in seen:
                 seen.add(text.casefold())
                 items.append(text)

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from plataforma import acelerador_ocr as AC, deteccao_visual as D, ml_core as M, recursos_leitura as RL, trocas as T
+from plataforma import acelerador_ocr as AC, deteccao_visual as D, ml_core as M, recursos_leitura as RL, sessao_leve as SL, trocas as T
 
 HAS_OCR = importlib.util.find_spec('rapidocr') is not None
 
@@ -53,7 +53,7 @@ class RunManyTests(unittest.TestCase):
                 proc.kill(); proc.wait(); proc.stdout.close(); proc.stderr.close()
 
     def test_memory_limits_processes(self):
-        with patch.object(RL.sys, 'platform', 'linux'), patch.object(RL.os, 'cpu_count', return_value=16), \
+        with patch.object(RL, 'mode', return_value=RL.FAST), patch.object(RL.sys, 'platform', 'linux'), patch.object(RL.os, 'cpu_count', return_value=16), \
              patch.object(AC, 'active', return_value=None):
             with patch.object(RL, 'available_mb', return_value=2500):
                 self.assertEqual(RL.budget(20)[0], 1)
@@ -64,12 +64,13 @@ class RunManyTests(unittest.TestCase):
                 self.assertEqual(RL.budget(3), (3, 5))
 
     def test_accelerator_limits_processes(self):
-        with patch.object(RL.sys, 'platform', 'win32'), patch.object(RL.os, 'cpu_count', return_value=16), \
+        with patch.object(RL, 'mode', return_value=RL.FAST), patch.object(RL.sys, 'platform', 'win32'), patch.object(RL.os, 'cpu_count', return_value=16), \
              patch.object(RL, 'available_mb', return_value=None), patch.object(AC, 'active', return_value='dml'):
             self.assertEqual(RL.budget(20), (2, 8))
 
-    def test_mac_reads_in_parallel_on_the_cpu_instead_of_coreml(self):
-        with patch.object(RL.sys, 'platform', 'darwin'), patch.object(RL.os, 'cpu_count', return_value=10), \
+    def test_mac_intel_reads_in_parallel_on_the_cpu_instead_of_coreml(self):
+        with patch.object(RL, 'mode', return_value=RL.FAST), patch.object(RL, 'tight_memory', return_value=False), \
+             patch.object(SL.platform, 'machine', return_value='x86_64'), patch.object(RL.sys, 'platform', 'darwin'), patch.object(RL.os, 'cpu_count', return_value=10), \
              patch.object(RL, 'available_mb', return_value=None), patch.object(AC, 'active', return_value='coreml'):
             self.assertEqual(RL.budget(62), (4, 2))
             self.assertEqual(AC.args(4), [])
@@ -181,4 +182,8 @@ class TranscriptionFlowTests(unittest.TestCase):
             project = out / state['folder']
             units = sorted(p.name for p in D.cache(project).glob('unidade_*.jsonl'))
             self.assertEqual(units, ['unidade_00000.000.jsonl', 'unidade_00060.000.jsonl'])
-            self.assertEqual(D.view(project)['leitura_adiantada_min'], 2)
+            # O resumo é gravado depois que os processos de leitura fecham, um instante após o último minuto lido.
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and 'leitura_adiantada_min' not in D.view(project):
+                time.sleep(.2)
+            self.assertEqual(D.view(project).get('leitura_adiantada_min'), 2)

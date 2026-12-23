@@ -3,9 +3,9 @@
  const NEEDS_YOU = new Set(['pendencia', 'revisao', 'erro']);
  const RUNNING = new Set(['transcrevendo', 'baixando', 'preparando', 'processando']);
  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
- let timer = 0, last = '';
+ let timer = 0, last = '', heard = 0, heardBusy = 0;
  function draw(items) {
-  const live = items.filter(i => !i.arquivada);
+  const live = items.filter(i => !i.arquivada && !i.anterior_de);
   const waiting = live.filter(i => NEEDS_YOU.has(i.status)), errors = waiting.filter(i => i.status === 'erro').length;
   let badge = document.getElementById('nav-badge-demandas');
   const link = document.querySelector('.nav a[data-r="/"]');
@@ -29,11 +29,14 @@
  async function tick() {
   clearTimeout(timer);
   let busy = 0;
-  if (!document.hidden) {
+  // A tela inicial já consulta a mesma lista: enquanto ela estiver aberta, a barra só aproveita a resposta.
+  if (Date.now() - heard < (heardBusy ? 6000 : 17000)) busy = heardBusy;
+  else if (!document.hidden) {
    try { const r = await fetch('/api/esteira'); if (r.ok) busy = draw((await r.json()).itens || []); } catch { /* mantém o último estado se o servidor piscar */ }
   }
   timer = setTimeout(tick, busy ? 4000 : 15000);
  }
+ window.addEventListener('rm-esteira', e => { heard = Date.now(); heardBusy = draw(e.detail || []); });
  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tick); else tick();
 })();

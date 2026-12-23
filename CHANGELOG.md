@@ -1,5 +1,17 @@
 # Notas de versão
 
+## 3.42.0
+- Modo de uso: com a chave do Gemini em Ajustes, a IA lê o roteiro inteiro e adapta o argumento, não só a palavra. Falas sobre concorrentes e remédios ficam como estão. Sem a chave, essas falas esperam você em Falas, e são mais do que antes.
+- Preços que batem com a tabela da task seguem sozinhos. Só a dúvida pede conferência, com o motivo.
+- Vozes: depois que você libera os créditos da VSL, o app clona a voz de cada speaker e só pergunta na dúvida. Para escolher à mão, desligue "Escolher a voz de cada speaker" nos ajustes das VSLs.
+- Banco de vozes: a mesma pessoa usa a mesma voz nas próximas VSLs deste computador, sem clonar de novo. Se o ElevenLabs pedir verificação, a voz fica escolhida e você continua depois de verificar.
+- Speakers: o app compara a voz de cada fala e corrige quem está falando. Na dúvida, abre o cartão com as amostras.
+- App mais leve: o modo Leve vem ligado e usa até metade do processador. Se o computador estiver livre, escolha Rápido em Ajustes, em "Enquanto o app trabalha".
+- Windows: a leitura da imagem usa a placa de vídeo quando ela dá o mesmo resultado e é pelo menos 2 vezes mais rápida. Se falhar, volta ao processador.
+- A lista de VSLs abre mais rápido, e as tentativas da mesma VSL ficam num item só. Nada é apagado.
+- O relatório de uso mostra onde as VSLs param e por quê.
+- Nomes de remédios, como Ozempic, não são mais trocados pelo nome do produto novo.
+
 ## 3.41.5
 - A revisão aceita o nome novo completo quando ele inclui o antigo, como Glycoreset Pro. A checagem ainda sinaliza ocorrências separadas de Glycoreset.
 

@@ -22,7 +22,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import armazenamento as STORAGE
+from . import armazenamento as STORAGE, conferencia_guardada as SAVED, tentativas as AT
 
 LOCK = threading.RLock()
 ROOT = STORAGE.PROJECT / 'plataforma/workspace/esteira'
@@ -42,6 +42,8 @@ DEFAULTS = {
     'iniciar_automaticamente': True,
     'autoriza_consumo': False,     # transcrição e vozes sem confirmação por projeto
     'preparar_ao_chegar': False,   # task nova do Squad: baixa, transcreve e prepara sozinha; as vozes esperam o editor
+    'confirmar_precos': True,      # preço que bate com a tabela da task segue sozinho; dúvida continua com o editor
+    'escolher_vozes': True,        # clona a voz de cada speaker pela amostra; dúvida continua com o editor
     'limite_minutos_mes': 0,       # 0 = sem limite
     'limite_minutos_video': 0,
     'idioma': 'auto',
@@ -220,6 +222,7 @@ def _clean_pref(key, value):
 
 
 CLONE = 'CLONAR'
+SAME_VOICE = 'MESMA_'                # + speaker: usa a voz de outro speaker da VSL, já pronta ou clonada na geração
 
 
 def _valid_voice(voice):
@@ -504,11 +507,21 @@ def missing_fields(demand):
     return missing
 
 
-USAGE_QUESTION = 'O produto novo tem outra forma ou outro modo de uso?'
+USAGE_QUESTION = 'Em que forma é o produto novo?'
+
+
+def product_form(name):
+    """Forma do produto novo já respondida pela equipe (ficha), ou ''."""
+    from . import fichas as FI
+    try:
+        return (FI.get(name or '') or {}).get('forma') or ''
+    except (OSError, ValueError):
+        return ''
 
 
 def usage_question_open(demand):
-    """A troca de modo de uso é decidida antes de começar: sem resposta, o projeto terminaria sem adaptar o modo de uso."""
+    """O app só precisa saber a forma do produto novo, uma vez por produto: depois de ouvir a VSL ele compara e
+    decide sozinho se o modo de uso muda (automatico.discover_form)."""
     if demand.get('tipo_trabalho') in ('otimizacao', 'ml') or prices_only(demand):
         return False
     form = demand.get('forma') or {}
@@ -516,7 +529,9 @@ def usage_question_open(demand):
         return False
     if demand.get('troca_uso') is None and NO_USAGE_CHANGE.search(str(demand.get('modo_uso') or '')):
         return False  # a demanda já diz por escrito que não muda
-    return demand.get('troca_uso') != 'nao'
+    if demand.get('troca_uso') == 'auto' and form.get('destino'):
+        return False
+    return demand.get('troca_uso') != 'nao' and not product_form(demand.get('produto_novo'))
 
 
 NO_USAGE_CHANGE = re.compile(r'^\s*(?:n[aã]o\b|nenhuma?\b|sem (?:troca|mudan[cç]a|altera[cç][aã]o)|mesm[oa]s?\b|igual|mant[eé]m|manter)', re.I)
@@ -525,6 +540,15 @@ NO_USAGE_CHANGE = re.compile(r'^\s*(?:n[aã]o\b|nenhuma?\b|sem (?:troca|mudan[c�
 def usage_answer(demand):
     """'sim', 'nao' ou '' (sem resposta): o que já se sabe sobre a troca de modo de uso desta demanda."""
     form = demand.get('forma') or {}
+    target = form.get('destino') or product_form(demand.get('produto_novo'))
+    if demand.get('troca_uso') != 'nao' and target and not form.get('origem'):
+        out = project_dir(demand)
+        if out:
+            from . import forma_video as FVID
+            try:
+                return 'sim' if FVID.different(out, target) else 'nao'
+            except (OSError, ValueError):
+                return ''
     if demand.get('troca_uso') in ('sim', 'nao'):
         return demand['troca_uso']
     if form.get('origem') and form.get('destino'):
@@ -538,14 +562,20 @@ def form_options():
 
 
 def _usage_answer(clean):
-    """troca_uso=nao, ou sim com forma original e nova (o modo de uso novo só entra se o editor escrever)."""
+    """auto com a forma do produto novo (o app compara com a VSL), nao para não mexer no modo de uso, ou sim com as
+    duas formas. O modo de uso novo só entra se o editor escrever."""
     from . import formas as FORMS
     answer = clean.pop('troca_uso')
     source, target, usage = clean.pop('forma_origem', ''), clean.pop('forma_destino', ''), clean.pop('uso_novo', '')
     if answer == 'nao':
         return {'troca_uso': 'nao', 'forma': {}, 'modo_uso': 'Sem troca de modo de uso'}
+    if answer == 'auto':
+        if target not in FORMS.FORMS:
+            raise ValueError('Escolha a forma do produto novo.')
+        return {'troca_uso': 'auto', 'forma': {'destino': target}, 'uso_novo': usage,
+                'modo_uso': 'Produto novo: ' + next(o['rotulo'] for o in form_options() if o['valor'] == target).lower()}
     if answer != 'sim':
-        raise ValueError('Responda se o produto novo tem outra forma ou outro modo de uso.')
+        raise ValueError('Responda em que forma é o produto novo.')
     if source not in FORMS.FORMS or target not in FORMS.FORMS:
         raise ValueError('Escolha a forma original e a forma nova do produto.')
     FORMS.normalize({'ativo': True, 'origem': source, 'destino': target, 'uso_novo': usage})
@@ -1000,7 +1030,7 @@ def set_fields(did, values):
     clean = {k: re.sub(r'\s+', ' ', str(v or '')).strip()[:1000 if k == 'uso_novo' else 400] for k, v in values.items()}
     usage = _usage_answer(clean) if 'troca_uso' in clean else {}
     if not usage and any(k in clean for k in ('forma_origem', 'forma_destino', 'uso_novo')):
-        raise ValueError('Responda se o produto novo tem outra forma ou outro modo de uso.')
+        raise ValueError('Responda em que forma é o produto novo.')
     if 'vsl_url' in clean and clean['vsl_url'] and not URL.fullmatch(clean['vsl_url']):
         raise ValueError('Cole o link completo da VSL.')
     if 'video_local' in clean and clean['video_local'] and not Path(clean['video_local']).is_absolute():
@@ -1013,7 +1043,16 @@ def set_fields(did, values):
         if 'modo_uso' in clean:
             clean['forma'] = form_change(clean['modo_uso'])
             clean['troca_uso'] = 'sim' if clean['forma'] else current.get('troca_uso')
-        return update(did, **clean, **usage, editados=edited, bloqueio=None)
+        saved = update(did, **clean, **usage, editados=edited, bloqueio=None)
+        if usage.get('troca_uso') == 'auto' and saved.get('produto_novo'):
+            # Respondida uma vez: as próximas VSLs deste produto, de qualquer editor, não perguntam.
+            from . import fichas as FI
+            try:
+                if not product_form(saved['produto_novo']):
+                    FI.save(saved['produto_novo'], {'forma': usage['forma']['destino'], 'uso_novo': usage['uso_novo']})
+            except (OSError, ValueError):
+                pass
+        return saved
 
 
 def archive(did, value=True):
@@ -1100,24 +1139,39 @@ def sync_sources(force=False):
     return _SYNC['erro']
 
 
-def auto_candidates():
+def views():
+    """Estado de cada demanda, calculado uma vez por consulta: a lista e o início automático usam o mesmo.
+    Uma demanda com arquivo danificado fica com o erro no lugar do estado e não esconde as outras."""
+    found = {}
+    for did, demand in load().items():
+        try:
+            found[did] = view(did, demand)
+        except Exception as error:  # noqa: BLE001
+            found[did] = error
+    return found
+
+
+def auto_candidates(states=None):
     """Demandas que chegaram pela pasta ou pelo endereço do squad e ainda não começaram."""
     prefs = preferences()
     if not prefs['iniciar_automaticamente']:
         return []
+    states = views() if states is None else states
     demands = load()
     running = 0
     waiting = []
+    root = AT.roots(demands)
     for did, demand in demands.items():
         if demand.get('arquivada'):
             continue
-        try:
-            status = view(did, demand)['status']
-        except (OSError, ValueError):
+        state = states.get(did)
+        if state is None or isinstance(state, Exception):
             continue
+        status = state['status']
         if status in ('baixando', 'preparando', 'transcrevendo'):
             running += 1
-        elif status == 'nova' and not demand.get('bloqueio') and (demand.get('auto') or _due_soon(demand)):
+        elif status == 'nova' and not demand.get('bloqueio') and (demand.get('auto') or _due_soon(demand)) \
+                and not AT.newer_exists(did, demands, root):
             waiting.append(did)
     # A entrega mais próxima começa primeiro.
     waiting.sort(key=lambda did: _deadline_key(demands[did].get('prazo')))
@@ -1280,7 +1334,9 @@ def automatic_config(demand, prefs):
         form = {'ativo': False}
     return {'fluxo_squad': bool(demand.get('squad_identidade')), 'pasta': demand.get('pasta_takes') or ('' if demand.get('tipo_trabalho') == 'otimizacao' else find_takes(demand, prefs)), 'demanda': demand.get('oferta', ''),
             'forma': form, 'vozes': dict(prefs['vozes']), 'autoriza': True,
-            'renderizar_video': prefs['renderizar_video'], 'pasta_opcional': True,
+            'forma_nova': (demand.get('forma') or {}).get('destino') or '', 'manter_uso': demand.get('troca_uso') == 'nao',
+            'renderizar_video': prefs['renderizar_video'], 'pasta_opcional': True, 'confirmar_precos': prefs['confirmar_precos'],
+            'escolher_vozes': prefs['escolher_vozes'],
             # Preparada sozinha: as vozes gastam créditos e esperam o editor, salvo se ele liberou tudo nos Ajustes.
             'aguardar_vozes': bool(demand.get('preparo_automatico') and not prefs['autoriza_consumo'] and not demand.get('autorizado'))}
 
@@ -1352,7 +1408,11 @@ def resolve_form_conflict(did, choice):
 
 
 def _block(did, kind, message, **extra):
+    before = ((load().get(did) or {}).get('bloqueio') or {}).get('tipo')
     update(did, bloqueio={'tipo': kind, 'mensagem': message, **extra})
+    if before != kind:  # a mesma parada relida não conta de novo
+        from . import telemetria
+        telemetria.demand_stopped(did, kind)
     return view(did)
 
 
@@ -1881,6 +1941,23 @@ def _view(did, demand=None, *, detailed=False):
     block = demand.get('bloqueio')
     if out:
         state = info | project_state(out, detailed=detailed)
+        from . import automatico as AUTO
+        found = (AUTO.load(out) or {}).get('forma_automatica')
+        prices = AUTO.load(out) or {}
+        if prices.get('precos_iguais'):
+            state['precos_conferidos'] = 'A VSL já vende pelos preços da task'
+        elif prices.get('precos_confirmados'):
+            count = prices['precos_confirmados']
+            state['precos_conferidos'] = f'{count} fala{"s" if count > 1 else ""} conferida{"s" if count > 1 else ""} pelo app com a task'
+        if prices.get('speakers_corrigidos'):
+            from .quem_fala import summary
+            state['speakers_conferidos'] = summary(prices['speakers_corrigidos'])
+        if prices.get('vozes_escolhidas'):
+            from .vozes_auto import summary
+            state['vozes_conferidas'] = summary(prices['vozes_escolhidas'])
+        if found:
+            names = {o['valor']: o['rotulo'] for o in form_options()}
+            state['modo_uso'] = f"{names[found['origem']]} → {names[found['destino']].lower()} (o app percebeu na VSL)"
         if demand.get('squad_status') == 'em_ajustes':
             from . import ciclo_revisao as CR
             back = CR.last_return(out)
@@ -2127,29 +2204,44 @@ def delivery_audit_review(out, message, plan):
     pending = (CU if usage else CM).scan(out, plan)['pendencias']
     if not pending:
         return None
-    item = pending[0]
-    row = next((r for r in plan['itens'] if r['id'] == item['id_fala']), {})
-    candidate = None
-    if mentions and not row:
-        visual = FV.view(out)
-        candidate = next((r for r in visual['itens'] if r.get('origem_evidencia') == 'transcricao_integral'
-                          and r['inicio_ms'] <= item['inicio_ms'] < r['fim_ms']), None)
-    if usage and not row:
-        from . import formas
-        draft = formas.adapt(item['texto'], CU.config(plan))[0]
-    else:
-        draft = (candidate or row).get('novo', item['texto'])
+    rows = {r['id']: r for r in plan['itens']}
+    visual = FV.view(out)['itens'] if mentions and any(p['id_fala'] not in rows for p in pending) else []
+
+    def card(item):
+        row = rows.get(item['id_fala'], {})
+        candidate = None if row else next((r for r in visual if r.get('origem_evidencia') == 'transcricao_integral'
+                                           and r['inicio_ms'] <= item['inicio_ms'] < r['fim_ms']), None)
+        if usage and not row:
+            from . import formas
+            draft = formas.adapt(item['texto'], CU.config(plan))[0]
+        else:
+            draft = (candidate or row).get('novo', item['texto'])
+        return {'id': item['id'], 'inicio_ms': (candidate or row or item)['inicio_ms'],
+                'fim_ms': (candidate or row or item)['fim_ms'], 'original': (candidate or row).get('original', item['texto']),
+                'novo': draft, 'speaker': (candidate or row).get('speaker', item.get('speaker')),
+                'motivo': ' · '.join(item['motivos']) if usage else 'Menção do produto antigo em ' + item['termo'],
+                'pode_corrigir': usage or bool(row or candidate)}
     source = '_fonte' + T.source(out).suffix
     return {'tipo': 'pendencia-entrega', 'categoria': 'uso' if usage else 'mencao', 'fonte': source,
             'total': len(pending), 'speakers': [sp for sp in plan['speakers'] if sp != 'A_CONFIRMAR'],
-            'itens': [{'id': item['id'], 'inicio_ms': (candidate or row or item)['inicio_ms'],
-                       'fim_ms': (candidate or row or item)['fim_ms'], 'original': (candidate or row).get('original', item['texto']),
-                       'novo': draft, 'speaker': (candidate or row).get('speaker', item.get('speaker')),
-                       'motivo': ' · '.join(item['motivos']) if usage else 'Menção do produto antigo em ' + item['termo'],
-                       'pode_corrigir': usage or bool(row or candidate)}]}
+            'itens': [card(item) for item in pending[:60]]}
 
 
 def decide_delivery_audit(out, body):
+    """Uma resposta, ou todas as do cartão em `respostas`. Uma correção pode resolver outra pendência da mesma fala."""
+    answers = body['respostas'] if isinstance(body.get('respostas'), list) else [body]
+    if not answers or not all(isinstance(a, dict) for a in answers):
+        raise ValueError('Responda os trechos antes de continuar.')
+    for number, answer in enumerate(answers):
+        try:
+            _decide_delivery_item(out, answer, optional=len(answers) > 1)
+        except ValueError as error:
+            if number:
+                raise ValueError(f'{number} de {len(answers)} respostas já foram salvas. Confira a próxima: {error}') from None
+            raise
+
+
+def _decide_delivery_item(out, body, optional=False):
     from . import automatico as AUTO, conferencia_uso as CU, conferencia_mencoes as CM, falas_visuais as FV, trocas as T
     with T.LOCK:
         state = AUTO.load(out)
@@ -2157,12 +2249,14 @@ def decide_delivery_audit(out, body):
             raise ValueError('A pendência mudou. Atualize a VSL.')
         plan = T.load(out)
         review = delivery_audit_review(out, state.get('mensagem', ''), plan)
-        if not review or review['itens'][0]['id'] != body.get('pendencia'):
+        card = next((c for c in review['itens'] if c['id'] == body.get('pendencia')), None) if review else None
+        if card is None:
+            if optional:
+                return  # a correção anterior já resolveu este trecho
             raise ValueError('A pendência mudou. Atualize a VSL.')
-        card = review['itens'][0]
         usage = review['categoria'] == 'uso'
         audit = (CU if usage else CM).scan(out, plan)
-        item = audit['pendencias'][0]
+        item = next(p for p in audit['pendencias'] if p['id'] == card['id'])
         if body.get('decisao') == 'manter':
             reason = str(body.get('motivo') or '').strip()
             if not 10 <= len(reason) <= 500:
@@ -2241,8 +2335,10 @@ def project_state(out, detailed=False):
                                                      'acao': {'tipo': 'baixar', 'rotulo': 'Baixar entrega'}}
             return done | _final_check(out)
         if raw.get('preparada') and AUTO.waiting_voices(raw):
+            verify = raw.get('voz_verificar') or []
+            ahead = f' Antes, verifique no ElevenLabs a voz de: {", ".join(verify)}.' if verify else ''
             return result | {'status': 'revisao', 'fase': 'vozes', 'preparada': True, 'retomavel': False, 'revisao': None,
-                             'secundaria': None, 'mensagem': auto.get('mensagem') or AUTO.PREPARED_MESSAGE,
+                             'secundaria': None, 'mensagem': (auto.get('mensagem') or AUTO.PREPARED_MESSAGE) + ahead,
                              'acao': {'tipo': 'gerar-vozes', 'rotulo': 'Gerar vozes e continuar'}}
         message = auto.get('mensagem') or ''
         waiting = _auto_retry(out, raw, auto, message)
@@ -2278,7 +2374,8 @@ def project_state(out, detailed=False):
                     review = _name_review(out, plan, raw)
         if not review and phase == 'takes' and 'produto original em falas' in message.lower() and not plan.get('somente_valores'):
             review = _name_review(out, plan, raw, so_visual=True)
-        if phase == 'entrega' and not raw.get('pausa_manual') and (audit := delivery_audit_review(out, message, plan)):
+        if phase == 'entrega' and not raw.get('pausa_manual') and (
+                audit := SAVED.get(out, 'entrega:' + message, lambda: delivery_audit_review(out, message, plan))):
             from . import trocas as T
             saved = T.flow_state(out) if plan.get('entrega_revisao') else {}
             if audit['categoria'] == 'mencao' and saved.get('entrega_revisao_atual'):
@@ -2411,21 +2508,40 @@ def _resolve_overlap(out, body):
     T.write(T.plan_path(out), plan)
 
 
-def _resolve_script_alert(out, body):
-    from . import coerencia as CO, editorial, trocas as T
-    plan = T.load(out)
-    alert = next((row for row in CO.check(out, plan)['pendencias'] if row['id'] == body.get('alerta')), None)
-    if alert is None:
+def _resolve_script_alerts(out, body):
+    """Todas as respostas do cartão de uma vez. Textos são validados antes: ou tudo entra, ou nada muda."""
+    from . import coerencia as CO, trocas as T
+    answers = body['alertas'] if isinstance(body.get('alertas'), list) else [body]
+    known = {row['id']: row for row in CO.check(out, T.load(out))['pendencias']}
+    if not answers or not all(isinstance(a, dict) and a.get('alerta') in known for a in answers):
         raise ValueError('O alerta mudou. Atualize a VSL.')
+    for answer in answers:
+        _check_script_answer(known[answer['alerta']], answer)
+    for answer in answers:
+        first = known[answer['alerta']]
+        # Uma frase com dois motivos aparece uma vez só no cartão: a resposta vale para os dois.
+        same = [a for a in known.values() if (a['inicio_ms'], a['texto']) == (first['inicio_ms'], first['texto'])]
+        for alert in same if answer.get('decisao') == 'manter' else [first]:
+            _resolve_script_alert(out, dict(answer, alerta=alert['id']), alert)
+
+
+def _check_script_answer(alert, body):
     if body.get('decisao') == 'manter':
-        reason = str(body.get('motivo') or 'Trecho mantido pelo editor na revisão da VSL.').strip()
-        if not 10 <= len(reason) <= 300:
+        if not 10 <= len(str(body.get('motivo') or 'Trecho mantido pelo editor na revisão da VSL.').strip()) <= 300:
             raise ValueError('Explique em 10 a 300 caracteres por que o trecho pode ficar.')
-        CO.ignore(out, alert['id'], reason)
         return
     text = str(body.get('texto') or '').strip()
     if body.get('decisao') != 'editar' or not text or len(text) > 8000 or text == alert['texto']:
         raise ValueError('Edite o texto ou confirme por que o trecho pode ficar.')
+
+
+def _resolve_script_alert(out, body, alert):
+    from . import coerencia as CO, editorial, trocas as T
+    plan = T.load(out)
+    if body.get('decisao') == 'manter':
+        CO.ignore(out, alert['id'], str(body.get('motivo') or 'Trecho mantido pelo editor na revisão da VSL.').strip())
+        return
+    text = str(body.get('texto') or '').strip()
     if alert['id_fala']:
         T.save(out, [{'id': alert['id_fala'], 'novo': text}])
         return
@@ -2474,13 +2590,19 @@ def review_for(out, message, *, plan=None):
                               for r in pair]}
     if 'a checagem final encontrou' in message.lower():
         from . import coerencia as CO
-        pending = CO.check(out, plan)['pendencias']
+        pending = SAVED.get(out, 'roteiro', lambda: CO.check(out, plan))['pendencias']
         if pending:
-            alert = pending[0]
-            current = next((r for r in plan['itens'] if r['id'] == alert['id_fala']), None)
-            return {'tipo': 'alerta-roteiro', 'titulo': f'Confira os alertas do roteiro ({len(pending)} restantes).',
-                    'fonte': source, 'itens': [alert | {'original': (current or {}).get('original', alert['texto']),
-                                                       'audio': (current or {}).get('original_audio') or ''}]}
+            rows = {r['id']: r for r in plan['itens']}
+            phrases = {}
+            for alert in pending:
+                entry = phrases.setdefault((alert['inicio_ms'], alert['texto']), dict(alert))
+                if entry['id'] != alert['id']:
+                    entry['motivo'] += ' ' + alert['motivo']
+            items = [alert | {'original': rows.get(alert['id_fala'], {}).get('original', alert['texto']),
+                              'audio': rows.get(alert['id_fala'], {}).get('original_audio') or ''} for alert in phrases.values()]
+            count = len(items)
+            return {'tipo': 'alerta-roteiro', 'titulo': f'Confira {count} trecho{"s" if count > 1 else ""} do roteiro.',
+                    'fonte': source, 'itens': items[:60]}
     if message.startswith('Não foi possível gerar esta fala'):
         state = AUTO.load(out)
         failures = AUTO.pending_voice_failures(out, plan, state.get('falhas_voz') or {})
@@ -2502,11 +2624,19 @@ def review_for(out, message, *, plan=None):
                  'novo': row['novo'], 'erro': failures[row['id']]}]}
     if 'oferta requer conferência' in message.lower():
         rows = [row for row in AUTO.candidates(plan) if AUTO.offer_row(plan, row) and not row.get('aprovado')]
+        # Só as falas em dúvida: as que bateram com a tabela da task já foram conferidas pelo app (oferta_auto.py).
+        from . import oferta_auto as OA
+        checked = OA.saved(out)
+        doubts, sure = checked.get('duvidas') or {}, set(checked.get('confirmadas') or [])
+        ready = sum(row['id'] in sure for row in rows)
+        rows = [row for row in rows if row['id'] not in sure] or rows
         if rows:
             return {'tipo': 'oferta', 'titulo': 'Confira os preços nos trechos da oferta.', 'fonte': source,
+                    'conferidas': ready if any(row['id'] in doubts for row in rows) else 0,
                     'itens': [{'id': row['id'], 'inicio_ms': row['inicio_ms'], 'fim_ms': row['fim_ms'],
-                               'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or ''}
-                              for row in rows if not row.get('aprovado')][:30]}
+                               'original': row['original'], 'novo': row['novo'], 'audio': row.get('original_audio') or '',
+                               'motivos': doubts.get(row['id'], [])}
+                              for row in rows][:30]}
     form = plan.get('forma') or {}
     approval_issues = {r['id']: issue for r in plan['itens'] if r.get('aprovado')
                        and (issue := T.approval_usage_issue(r, form))}
@@ -2554,9 +2684,10 @@ def review_for(out, message, *, plan=None):
         rows = [r for r in plan['itens'] if r.get('aprovado') and (r.get('speaker') == 'A_CONFIRMAR' or r.get('speaker_pendente'))]
         if not rows:
             return None
+        from . import editorial as ED
         count = len(rows)
         return {'tipo': 'speakers', 'titulo': f'Confirme quem fala em {count} trecho{"s" if count > 1 else ""}.', 'fonte': source,
-                'speakers': speaker_list, 'novos_disponiveis': _next_speakers(speakers_all, min(count, 60)),
+                'speakers': speaker_list, 'novos_disponiveis': ED.next_speakers(speakers_all, min(count, 60)),
                 'itens': [{'id': r['id'], 'inicio_ms': r['inicio_ms'], 'fim_ms': r['fim_ms'], 'original': r['original'],
                            'sugestao': next((sp for sp in (r.get('speaker_sugerido'), r.get('speaker')) if sp in speakers_all), ''), 'aviso': r.get('speaker_aviso') or '',
                            'audio': r.get('original_audio') or ''} for r in rows[:60]]}
@@ -2576,17 +2707,51 @@ def review_for(out, message, *, plan=None):
         guidance = message.split(' em Gerar falas por speaker. ', 1)[-1]
         rejected = refused | (set(speakers) if 'não encontrou o Voice ID' in guidance else set())
         previous = _project_voices(out, plan)
+        from . import comparar_amostras as CA
+        notes = CA.ler(out, samples)
+        doubts = state.get('duvidas_voz') or {}
+        short = set()
+        for names in re.findall(r'curta demais para clonar a voz de: ([^.]*)',guidance):
+            short.update(s.strip() for s in names.split(','))
+        loops={sp for sp in short & refused if provider=='elevenlabs'
+               and 0 < float(samples.get(sp,{}).get('duracao_s') or 0) < 15
+               and (Path(out)/samples[sp]['arquivo']).is_file()
+               and sp not in config.get('loop_15_recusado',[])}
+        suggestions = {}
+        for sp in (short & refused) - loops:
+            for other in CA.parecidos(notes, sp):
+                voice = _valid_voice((config.get('vozes') or {}).get(other))
+                if other not in refused and voice and voice != previous.get(sp) and voice != CLONE:
+                    suggestions[sp]=(other,voice)
+                    break
+        # A voz desta pessoa já existe na conta e só falta a verificação: fica escolhida, sem ID para copiar.
+        held = {sp: d['verificar'] for sp, d in doubts.items() if sp in speakers and d.get('verificar')}
+        # Dúvida da escolha automática: mostra o motivo e deixa ouvir o speaker que lembra esta voz.
+        near = {sp: d['parecido'] for sp, d in doubts.items() if sp in speakers and sp not in suggestions and d.get('parecido')}
+        lenders = [sp for sp in plan.get('speakers') or [] if sp != 'A_CONFIRMAR' and sp not in refused and sp not in speakers
+                   and (_valid_voice((config.get('vozes') or {}).get(sp)) or (samples.get(sp) or {}).get('arquivo'))]
         pending_counts = {sp: 0 for sp in refused.intersection(speakers)}
         for row in plan['itens']:
             sp = row['speaker']
             if sp in pending_counts and row.get('aprovado') and not AUTO.ready_audio(out, plan, row):
                 pending_counts[sp] += 1
-        return {'tipo': 'vozes', 'provider': provider, 'motivo': guidance if rejected else '', 'titulo': 'Escolha a voz ' + ('do speaker ' if len(speakers) == 1 else 'dos speakers ') + ', '.join(speakers) + ' para gerar as falas novas.',
+        return {'tipo': 'vozes', 'provider': provider, 'motivo': guidance if rejected else '', 'titulo': (('Só esta voz ficou em dúvida. ' if len(speakers) == 1 else f'Só estas {len(speakers)} vozes ficaram em dúvida. ')
+                           + ('O app já escolheu as outras.' if state.get('vozes_escolhidas') else 'Ouça e escolha.')
+                           if set(speakers) <= doubts.keys() and not rejected else f'{len(loops)} amostra(s) serão repetidas até 15 s. Confira e continue.' if loops else f'{len(speakers)} vozes para revisar · {len(suggestions)} sugestões. Confira antes de gerar.'),
                 'speakers': [{'speaker': sp, 'amostra': _speaker_sample(out, samples, sp),
                               'clonavel': bool((samples.get(sp) or {}).get('arquivo') and (Path(out) / samples[sp]['arquivo']).is_file())
-                                          and sp not in refused,
-                              'atual': '' if sp in rejected else _valid_voice(config.get('vozes', {}).get(sp)) or _valid_voice(saved.get(sp)),
-                              'aviso': guidance if sp in rejected else ''}
+                                          and (sp not in refused or sp in loops) and not held.get(sp),
+                              'verificar': (doubts.get(sp) or {}).get('nome') or '' if held.get(sp) else '',
+                              'loop15': sp in loops,
+                              'referencia': suggestions.get(sp, (near.get(sp, ''),))[0],
+                              'comparar': _speaker_sample(out, samples, suggestions[sp][0] if sp in suggestions else near[sp])
+                                          if sp in suggestions or sp in near else '',
+                              'duvida': sp in doubts and sp not in rejected,
+                              'iguais': sorted(lenders, key=lambda other: (other != near.get(sp), other)),
+                              'atual': held[sp] if held.get(sp) else suggestions.get(sp, ('',''))[1] if sp in rejected else _valid_voice(config.get('vozes', {}).get(sp)) or _valid_voice(saved.get(sp)),
+                              'aviso': doubts[sp]['motivo'] if held.get(sp) else 'Usar a voz deste speaker em loop de 15 s somente para clonagem.' if sp in loops else (f"Amostra curta ({samples.get(sp,{}).get('duracao_s',0):.1f} s). " +
+                                        (f"Voz semelhante ao speaker {suggestions[sp][0]}. Compare antes de confirmar." if sp in suggestions else "Escolha uma voz ou mantenha o áudio original.")) if sp in short else guidance if sp in rejected
+                                       else (doubts.get(sp) or {}).get('motivo', '')}
                              | ({'voz_recusada': previous[sp]} if sp in rejected and previous.get(sp) else {})
                              | ({'pendentes': pending_counts[sp]} if pending_counts.get(sp) else {})
                              for sp in speakers]}
@@ -2686,7 +2851,7 @@ def _apply_review(out, action, body):
             if action == 'sobreposicao':
                 _resolve_overlap(out, body)
             else:
-                _resolve_script_alert(out, body)
+                _resolve_script_alerts(out, body)
     elif action == 'identificar':
         from . import deteccao_visual as visual, nome_produto as NP, otimizacao, projetos as PROJ
         if NP.pending(out) or AUTO.waiting_name(AUTO.load(out)):
@@ -2804,19 +2969,34 @@ def _apply_review(out, action, body):
         T.save(out, updates)
     elif action == 'vozes':
         voices = body.get('vozes')
-        if not isinstance(voices, dict) or not voices or any(
+        orig = body.get('originais',[])
+        if not isinstance(orig,list) or any(not isinstance(x,str) for x in orig):
+            raise ValueError('Seleção de originais inválida.')
+        if not isinstance(voices, dict) or not (voices or orig) or any(
                 not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', str(k)) or not isinstance(v, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', v.strip())
                 for k, v in voices.items()):
             raise ValueError('Escolha a voz de cada speaker.')
         voices = {k: v.strip() for k, v in voices.items()}
         # CLONAR: o app cria a voz a partir da amostra do próprio speaker, sem ID para copiar.
         cloned = sorted(k for k, v in voices.items() if v == CLONE)
-        chosen = {k: v for k, v in voices.items() if v != CLONE}
+        same = {k: v[len(SAME_VOICE):] for k, v in voices.items() if v.startswith(SAME_VOICE)}
+        chosen = {k: v for k, v in voices.items() if v != CLONE and k not in same}
         from . import vozes as VOICES
         for speaker, voice in chosen.items():
             problem = VOICES.voice_id_problem(voice)
             if problem:
                 raise ValueError(f'Speaker {speaker}: {problem}. Escolha a voz na lista da sua conta.')
+        doubts = (AUTO.load(out) or {}).get('duvidas_voz') or {}
+        waiting = {sp: v for sp, v in chosen.items() if (doubts.get(sp) or {}).get('verificar') == v}
+        if waiting:
+            try:
+                account = VOICES.voice_status('elevenlabs', set(waiting.values()))
+            except (OSError, ValueError):
+                account = {}
+            still = sorted(sp for sp, v in waiting.items() if (account.get(v) or {}).get('verificar'))
+            if still:
+                raise ValueError('O ElevenLabs ainda pede a verificação da voz do speaker ' + ', '.join(still) +
+                                 '. Conclua em My Voices e clique de novo, ou escolha outra voz.')
         if cloned:
             samples = T.load(out).get('samples') or {}
             missing = [sp for sp in cloned if not (samples.get(sp) or {}).get('arquivo') or not (Path(out) / samples[sp]['arquivo']).is_file()]
@@ -2826,14 +3006,45 @@ def _apply_review(out, action, body):
             state = AUTO.load(out)
             if not state:
                 raise ValueError('Este projeto não está no modo automático.')
-            current = {k: v for k, v in (state['config'].get('vozes') or {}).items() if k not in cloned}
+            lent = {}
+            if same:
+                # A voz emprestada vem pronta do outro speaker ou é clonada da amostra dele na geração.
+                from .vozes_auto import owner
+                links = {k: v for k, v in (state['config'].get('mesma_voz') or {}).items() if k not in voices} | same
+                samples = T.load(out).get('samples') or {}
+                ready = _project_voices(out, T.load(out)) | chosen
+                for speaker in same:
+                    source = owner(links, speaker)
+                    if source in same or not _valid_voice(ready.get(source)) and not (
+                            source not in (state['config'].get('clone_recusado') or []) and (samples.get(source) or {}).get('arquivo') and (Path(out) / samples[source]['arquivo']).is_file()):
+                        raise ValueError(f'O speaker {same[speaker]} ainda não tem voz para emprestar ao {speaker}. Escolha outra.')
+                    lent[speaker] = source
+                    if not _valid_voice(ready.get(source)):
+                        cloned = sorted({*cloned, source})
+            if orig:
+                review=review_for(out,state.get('mensagem','')) or {}
+                allowed={x['speaker'] for x in review.get('speakers',[]) if x.get('pendentes')}
+                if AUTO.active(out) or body.get('aceita_audio_original') is not True or not set(orig)<=allowed or set(orig)&voices.keys():
+                    raise ValueError('Confirme os trechos que devem permanecer originais.')
+                plan=T.load(out)
+                for row in plan['itens']:
+                    if row['speaker'] in orig and row.get('aprovado') and not AUTO.ready_audio(out,plan,row):
+                        row.update(aprovado=False,falha_voz_aceita=state['mensagem'])
+                        state.setdefault('falhas_voz',{}).pop(row['id'],None)
+                plan['revisao']=None
+                plan.pop('previa',None)
+                state.pop('repetir_fala',None)
+                T.write(T.plan_path(out),plan)
+            current = {k: v for k, v in (state['config'].get('vozes') or {}).items() if k not in cloned and k not in lent}
             state['config']['vozes'] = dict(current, **chosen)
-            state['config']['clonar'] = sorted(set(state['config'].get('clonar') or []) - set(chosen) | set(cloned))
+            state['config']['clonar'] = sorted(set(state['config'].get('clonar') or []) - set(chosen) - set(lent) | set(cloned))
+            if lent or state['config'].get('mesma_voz'):
+                state['config']['mesma_voz'] = {k: v for k, v in (state['config'].get('mesma_voz') or {}).items() if k not in voices} | lent
             T.write(AUTO.path(out), state)
             plan = T.load(out) if T.plan_path(out).is_file() else {}
             saved = (plan.get('preferencias_voz') or {}).get('voices')
-            if isinstance(saved, dict) and (chosen.keys() | set(cloned)) & saved.keys():
-                for speaker in saved.keys() & (chosen.keys() | set(cloned)):
+            if isinstance(saved, dict) and (chosen.keys() | set(cloned) | lent.keys()) & saved.keys():
+                for speaker in saved.keys() & (chosen.keys() | set(cloned) | lent.keys()):
                     saved[speaker] = chosen.get(speaker, '')
                 T.write(T.plan_path(out), plan)
         keep = body.get('padrao')
@@ -2890,24 +3101,6 @@ def _project_voices(out, plan):
     return dict(config.get('vozes') or {}, **{k: v for k, v in saved.items() if isinstance(v, str) and v.strip()})
 
 
-def _next_speakers(speakers, count):
-    def number(label):
-        value = 0
-        for char in label:
-            value = value * 26 + ord(char) - ord('A') + 1
-        return value
-
-    def label(value):
-        chars = []
-        while value:
-            value, remainder = divmod(value - 1, 26)
-            chars.append(chr(ord('A') + remainder))
-        return ''.join(reversed(chars))
-
-    last = max((number(sp) for sp in speakers if re.fullmatch(r'[A-Z]{1,3}', sp)), default=0)
-    return [label(last + offset) for offset in range(1, count + 1)]
-
-
 def _discard_audio(out, ids):
     """Fala marcada para gerar de novo: o áudio vai para o histórico e a esteira gera outro ao continuar."""
     import copy
@@ -2933,7 +3126,7 @@ def _assign_speakers(out, chosen, new=None):
     with T.LOCK:
         plan = T.load(out)
         existing = [sp for sp in plan.get('speakers') or [] if sp != 'A_CONFIRMAR']
-        if not isinstance(new, list) or len(new) > 60 or new != _next_speakers(existing, len(new)):
+        if not isinstance(new, list) or len(new) > 60 or new != ED.next_speakers(existing, len(new)):
             raise ValueError('A lista de speakers mudou. Atualize a VSL antes de confirmar.')
         if chosen.keys() - {row['id'] for row in plan['itens']}:
             raise ValueError('Há uma frase desconhecida.')
@@ -2954,18 +3147,15 @@ def _public(state):
     return {k: v for k, v in state.items() if not k.startswith('_')}
 
 
-def board():
+def board(states=None):
     """Lista única: demandas e projetos, o que precisa de ação humana primeiro."""
     from . import projetos as PROJ
     warning = sync_sources()
     cards, linked = [], set()
-    for did, demand in load().items():
-        try:
-            state = view(did, demand)
-        except Exception:
-            # Uma demanda com arquivo danificado não pode esconder as outras.
+    for state in (views() if states is None else states).values():
+        if isinstance(state, Exception):
             import traceback
-            traceback.print_exc()
+            traceback.print_exception(state)
             continue
         if state.get('pasta'):
             linked.add(state['pasta'])
@@ -2987,6 +3177,7 @@ def board():
                                        'arquivada': bool(meta.get('arquivado')), 'em_uso': project['em_uso']})
     today = date.today()
     demands = load()
+    AT.group(cards, demands)
     for card in cards:
         found = deadline_date(card.get('prazo'), today)
         card['prazo_data'] = found.isoformat() if found else ''
@@ -3146,8 +3337,8 @@ def regenerate_vsl(card_id, mode, profile=None):
     config = state.get('config') or {}
     meta = PROJ.read_meta(out)
     did = uuid.uuid4().hex[:12]
-    name = (original.get('titulo') or meta.get('nome') or out.name) + (
-        ' · Cópia' if mode == 'duplicar' else ' · Novo início')
+    name = original.get('titulo') or meta.get('nome') or out.name
+    name = name + ' · Cópia' if mode == 'duplicar' else AT.base_title(name) + AT.SUFFIX
     demand = {key: original[key] for key in ('oferta', 'modo_uso', 'forma', 'uso_novo', 'pasta_takes',
                                                'numero_vsl', 'copy', 'tipo_trabalho') if key in original}
     demand.update(id=did, titulo=name, origem='local', criado=_now(), atualizado=_now(),
@@ -3162,6 +3353,8 @@ def regenerate_vsl(card_id, mode, profile=None):
     if form.get('ativo'):
         demand.update(forma=form, uso_novo=form.get('uso_novo', ''))
     if mode == 'recomecar':
+        if original:
+            demand['tentativa_de'] = original['id']
         with LOCK:
             save(load() | {did: demand | {'bloqueio': {'tipo': 'autorizacao', 'mensagem': AUTH_MESSAGE}}})
         return _public(view(did))

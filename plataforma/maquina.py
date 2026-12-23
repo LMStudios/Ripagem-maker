@@ -71,6 +71,20 @@ def system_name():
     return {'Darwin': 'macOS', 'Windows': 'Windows', 'Linux': 'Linux'}.get(platform.system(), 'Outro')
 
 
+def card():
+    """Quem lê a imagem neste computador: a placa de vídeo ou o processador, e por quê."""
+    try:
+        from . import sessao_leve
+        found = sessao_leve.situation()
+    except Exception:  # noqa: BLE001
+        return None
+    if not found:
+        return None
+    if found['placa']:
+        return 'placa de vídeo' + (f' ({str(found["vezes"]).replace(".", ",")}x)' if found.get('vezes') else '')
+    return ('processador: ' + found['motivo'])[:160]
+
+
 def profile():
     """Resumo do computador para o relatório de uso."""
     total, available = memory()
@@ -78,6 +92,7 @@ def profile():
         'sistema': system_name(),
         'versao_sistema': platform.release()[:40],
         'arquitetura': platform.machine()[:20],
+        'leitura_placa': card(),
         'nucleos': cores(),
         'memoria_gb': round(total, 1) if total else None,
         'memoria_livre_gb': round(available, 1) if available else None,

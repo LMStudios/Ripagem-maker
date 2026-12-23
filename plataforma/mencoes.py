@@ -12,8 +12,54 @@ def compact(value):
     return re.sub('[^a-z0-9]', '', ''.join(c for c in value if not unicodedata.combining(c)))
 
 
+# Remédios conhecidos nunca são outro jeito de escrever o nome do produto: a VSL os cita para comparar.
+# "Ozempic" salvo como grafia do GL Patch fez o roteiro atacar o próprio produto novo.
+DRUGS = frozenset("""
+ozempic wegovy mounjaro zepbound rybelsus trulicity victoza saxenda semaglutide semaglutida tirzepatide tirzepatida liraglutide
+liraglutida metformin metformina glucophage jardiance farxiga januvia insulin insulina lantus humalog lisinopril losartan
+viagra cialis levitra sildenafil sildenafila tadalafil tadalafila statin statins estatina estatinas lipitor crestor
+atorvastatin atorvastatina xanax ambien adderall gabapentin gabapentina lyrica pregabalin pregabalina neurontin ibuprofen
+ibuprofeno advil tylenol aleve aspirin aspirina prednisone prednisona flomax finasteride finasterida propecia minoxidil
+rogaine synthroid levothyroxine levotiroxina aricept donepezil donepezila namenda memantine botox
+""".split())
+
+
+def is_drug(name):
+    return compact(name) in DRUGS
+
+
 def names(product, aliases=''):
-    return list(dict.fromkeys(s.strip() for s in [str(product or ''), *re.split(r'[,;\n]+', str(aliases or ''))] if s.strip()))
+    """Nome do produto e grafias. O nome vale como foi escrito; remédio conhecido não entra como grafia."""
+    product = str(product or '').strip()
+    extra = [s.strip() for s in re.split(r'[,;\n]+', str(aliases or ''))]
+    return list(dict.fromkeys(s for s in [product, *(s for s in extra if not is_drug(s))] if s))
+
+
+_FORM_NOUN = re.compile(r'(?:patch(?:es)?|drops?|sprays?|capsules?|gumm(?:y|ies)|powder|tonic|tablets?|strips?|cream|serum|formula)$', re.I)
+# Depois do nome, estas palavras são o núcleo ("the GLYCORESET PRO treatment"): o artigo fica.
+_NAME_MODIFIES = (r'treatment|formula|revolution|system|kits?|bottles?|box(?:es)?|team|family|website|guarantee|protocol|method|'
+                  r'community|program|package|page|order|label|clinical|story|movement|lab|company|difference|effect|users?|customers?')
+
+
+def fix_article(text, old_names, new_name):
+    """"With the GL Patch" vira "With GLYCORESET PRO": o artigo era da palavra "patch", que saiu do nome."""
+    if not new_name or _FORM_NOUN.search(new_name) or not any(_FORM_NOUN.search(str(n).strip()) for n in old_names):
+        return text
+    name = re.escape(new_name)
+    return re.sub(r'\bthe\s+(' + name + r')(?!\w)(?!\s+(?:' + _NAME_MODIFIES + r')\b)', r'\1', text, flags=re.I)
+
+
+def swap_name(text, old_names, new_name):
+    """Troca o nome antigo pelo novo, uma vez só.
+
+    Quando o nome novo contém o antigo (GlycoReset → GLYCORESET PRO), o que já está escrito com o nome novo
+    fica intacto; sem isso o texto do kit virava "GLYCORESET PRO PRO"."""
+    old = sorted({str(n).strip() for n in old_names if str(n or '').strip()}, key=len, reverse=True)
+    if not new_name or not old:
+        return text
+    pattern = r'(?<!\w)(?:(?P<novo>' + re.escape(new_name) + r')|' + '|'.join(map(re.escape, old)) + r')(?!\w)'
+    changed = re.sub(pattern, lambda m: m[0] if m['novo'] else new_name, str(text), flags=re.I)
+    return fix_article(changed, old, new_name) if changed != text else changed
 
 
 def transcript_words(data):

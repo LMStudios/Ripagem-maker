@@ -18,7 +18,8 @@ STAGE_NAMES = {
 TASK_NAMES = {
     'transcricao': 'Transcrição e separação de falas', 'vozes': 'Geração de vozes', 'amostras': 'Amostras de voz',
     'deteccao_visual': 'Busca visual do produto antigo', 'visual_preparo': 'Preparo dos takes', 'visual_fresta': 'Correção de frestas',
-    'visual_automatico': 'Takes automáticos', 'entrega_rapida': 'XML rápido', 'entrega_final': 'XML final',
+    'ripagem_automatica': 'Ripagem automática', 'deteccao_preparacao': 'Leitura da imagem', 'lote_vozes': 'Áudios em lote',
+    'esteira_preparar': 'Preparo do vídeo', 'visual_automatico': 'Takes automáticos', 'entrega_rapida': 'XML rápido', 'entrega_final': 'XML final',
 }
 
 
@@ -71,6 +72,9 @@ def aggregate(events, names=None, *, source='local'):
     # (ex.: "Não localizei a primeira menção" quando a transcrição escreve o nome de outro jeito).
     recurring = defaultdict(lambda: {'vezes': 0, 'projetos': set(), 'editores': set(), 'sistemas': set(), 'ultima': None})
     warnings = Counter()
+    runs = defaultdict(list)  # execuções da ripagem automática que já dizem como terminaram
+    early_stops = defaultdict(set)  # paradas antes da transcrição: motivo → demandas
+    early_count = Counter()
     stage_time = defaultdict(lambda: {'ativo': [], 'ocioso': [], 'visitas': 0, 'voltas': 0})
     machines = {}
     editors = defaultdict(lambda: {'projetos': set(), 'cliques': 0, 'erros': 0, 'ativo_s': 0, 'sessoes': set(), 'sistemas': set()})
@@ -97,7 +101,7 @@ def aggregate(events, names=None, *, source='local'):
             key = (editor, data.get('sistema'), data.get('nucleos'), data.get('memoria_gb'), data.get('processador'))
             machines[key] = {'editor': editor, 'sistema': data.get('sistema'), 'versao_sistema': data.get('versao_sistema'),
                              'nucleos': data.get('nucleos'), 'memoria_gb': data.get('memoria_gb'), 'processador': data.get('processador'),
-                             'arquitetura': data.get('arquitetura'), 'versao_app': e.get('versao_app')}
+                             'arquitetura': data.get('arquitetura'), 'versao_app': e.get('versao_app'), 'leitura': data.get('leitura_placa')}
         elif kind == 'clique':
             key = (data.get('texto') or data.get('alvo') or '?', data.get('alvo') or '')
             clicks[key] += 1
@@ -139,6 +143,9 @@ def aggregate(events, names=None, *, source='local'):
                    'sistema': e.get('sistema'), 'editor': editor, 'audio_s': data.get('audio_s'), 'processos': data.get('processos'),
                    'projeto': pid, 'quando': e['quando'], 'automatico': data.get('automatico')}
             tasks[name].append(row)
+            if pid and data.get('resultado'):
+                runs[pid].append({'fim': _t(e['quando']), 'duracao_s': data.get('duracao_s') or 0, 'espera_s': data.get('espera_s') or 0,
+                                  'resultado': data['resultado'], 'motivo': data.get('motivo') or 'outro'})
             for step in data.get('passos') or []:
                 if isinstance(step, dict) and step.get('passo'):
                     steps[(name, step['passo'])].append({'s': step.get('segundos'), 'sistema': e.get('sistema')})
@@ -181,6 +188,9 @@ def aggregate(events, names=None, *, source='local'):
             ed['erros'] += 1
             if p is not None:
                 p['erros'] += 1
+        elif kind == 'aviso' and data.get('tipo_aviso') == 'parada':
+            early_stops[data.get('motivo') or 'outro'].add(data.get('vsl'))
+            early_count[data.get('motivo') or 'outro'] += 1
         elif kind == 'aviso':
             warnings[(data.get('tipo_aviso'), data.get('rota'))] += 1
             if p is not None:
@@ -211,6 +221,10 @@ def aggregate(events, names=None, *, source='local'):
             'repeticoes': repeats,
         })
     vsl.sort(key=lambda r: r['inicio'] or '', reverse=True)
+
+    stops, outcome = _stops(runs, early_stops, early_count)
+    for row in vsl:
+        row['situacao'] = outcome.get(row['id'], '')
 
     # ---- processos
     process = []
@@ -279,6 +293,7 @@ def aggregate(events, names=None, *, source='local'):
                                 'vsls': len(v['projetos']), 'editores': len(v['editores']), 'sistemas': sorted(v['sistemas']),
                                 'ultima': v['ultima']} for k, v in recurring.items() if v['vezes'] >= 2),
                               key=lambda x: (-x['vsls'], -x['vezes'], x['mensagem']))[:25],
+        'paradas': stops, 'entregas': {'entregues': sum(v == 'Entregue' for v in outcome.values()), 'com_registro': len(outcome)},
         'erros_interface': [{'mensagem': k[0], 'arquivo': k[1], 'vezes': v} for k, v in js_errors.most_common(25)],
         'avisos': [{'tipo': k[0], 'rota': k[1], 'vezes': v} for k, v in warnings.most_common(25)],
     }
@@ -286,9 +301,41 @@ def aggregate(events, names=None, *, source='local'):
     return result
 
 
+def _stops(runs, early, early_count):
+    """Onde as VSLs param, quantas e por quanto tempo esperaram até alguém retomar."""
+    from . import paradas
+    found = defaultdict(lambda: {'vsls': set(), 'vezes': 0, 'esperas': [], 'abertas': 0})
+    outcome = {}
+    for pid, rows in runs.items():
+        rows.sort(key=lambda r: r['fim'])
+        for i, row in enumerate(rows):
+            if row['resultado'] != 'parou':
+                continue
+            entry = found[row['motivo']]
+            entry['vsls'].add(pid)
+            entry['vezes'] += 1
+            if i + 1 < len(rows):
+                nxt = rows[i + 1]
+                entry['esperas'].append(max(0.0, (nxt['fim'] - row['fim']).total_seconds() - nxt['duracao_s'] - nxt['espera_s']))
+            else:
+                entry['abertas'] += 1
+        last = rows[-1]
+        outcome[pid] = {'entregue': 'Entregue', 'preparada': 'Espera gerar as vozes', 'tenta_de_novo': 'Tentando de novo'}.get(
+            last['resultado']) or 'Parada: ' + paradas.LABELS.get(last['motivo'], paradas.LABELS['outro'])
+    for key, ids in early.items():
+        found[key]['vsls'] |= ids
+        found[key]['vezes'] += early_count[key]
+    rows = [{'motivo': key, 'rotulo': paradas.LABELS.get(key, paradas.LABELS['outro']), 'vsls': len(v['vsls']), 'vezes': v['vezes'],
+             'espera_mediana_s': _med(v['esperas']), 'espera_total_s': sum(v['esperas']), 'abertas': v['abertas']} for key, v in found.items()]
+    return sorted(rows, key=lambda r: (-r['vsls'], -r['vezes'], r['rotulo'])), outcome
+
+
 def recommendations(r):
     """Sinais automáticos do que otimizar primeiro, em ordem de impacto estimado."""
     tips = []
+    for stop in r.get('paradas', [])[:2]:
+        if stop['vsls'] >= 2:
+            tips.append((stop['vsls'] * 600 + stop['espera_total_s'], f"Parada mais comum: “{stop['rotulo']}” em {stop['vsls']} VSLs ({stop['vezes']} vez(es))."))
     for proc in r['processos'][:6]:
         os_times = proc['por_sistema']
         if os_times.get('Windows') and os_times.get('macOS') and os_times['Windows'] > 1.8 * os_times['macOS']:
@@ -409,18 +456,27 @@ def render(r):
 <title>Relatório de uso · Ripagem Maker</title><style>{CSS}</style></head><body><main>
 <p><a href="javascript:history.back()">← Voltar ao Ripagem Maker</a></p><h1>Relatório de uso do Ripagem Maker</h1>
 <p class="sub">{'Equipe inteira (Supabase)' if r['fonte'] == 'equipe' else 'Somente este computador'} · de {_date(r['periodo']['inicio'])} a {_date(r['periodo']['fim'])} · gerado em {_date(r['gerado_em'])} · {s['eventos']} eventos</p>
-<nav class="toc"><a href="#recomendacoes">O que otimizar</a><a href="#vsls">Cada VSL</a><a href="#processos">Processos mais demorados</a><a href="#passos">Passos internos</a><a href="#fases">Busca visual por fase</a><a href="#botoes">Botões</a><a href="#etapas">Etapas</a><a href="#equipe">Editores</a><a href="#recorrentes">O que se repete</a><a href="#erros">Erros</a><a href="#maquinas">Computadores</a></nav>
+<nav class="toc"><a href="#recomendacoes">O que otimizar</a><a href="#paradas">Onde as VSLs param</a><a href="#vsls">Cada VSL</a><a href="#processos">Processos mais demorados</a><a href="#passos">Passos internos</a><a href="#fases">Busca visual por fase</a><a href="#botoes">Botões</a><a href="#etapas">Etapas</a><a href="#equipe">Editores</a><a href="#recorrentes">O que se repete</a><a href="#erros">Erros</a><a href="#maquinas">Computadores</a></nav>
 <div class="tiles">{''.join(f'<div class="tile"><b>{_e(v)}</b><span>{_e(k)}</span></div>' for k, v in tiles)}</div>"""]
 
     tips = r['recomendacoes']
     parts.append('<section id="recomendacoes"><h2>O que otimizar primeiro</h2><p class="note">Sinais calculados automaticamente, ordenados pelo tempo que cada um consome.</p>'
                  + ('<ol class="tips">' + ''.join(f'<li>{_e(t)}</li>' for t in tips) + '</ol>' if tips else '<p class="vazio">Ainda não há dados suficientes.</p>') + '</section>')
 
+    dv = r.get('entregas') or {}
+    known = (f"{dv['entregues']} de {dv['com_registro']} VSL(s) com registro chegaram à entrega. " if dv.get('com_registro') else
+             'O motivo das paradas começou a ser registrado depois da versão 3.41.5: ainda não há VSL com esse registro no período. ')
+    parts.append('<section id="paradas"><h2>Onde as VSLs param</h2><p class="note">' + _e(known)
+                 + 'Espera = tempo entre a parada e alguém retomar. Ainda paradas não entram na espera.</p>'
+                 + _table(['Motivo', 'VSLs', 'Vezes', 'Espera (mediana)', 'Espera (total)', 'Ainda paradas'],
+                          [[_e(x['rotulo']), _e(x['vsls']), _e(x['vezes']), _e(_dur(x['espera_mediana_s'])), _e(_dur(x['espera_total_s']) if x['espera_mediana_s'] is not None else '—'),
+                            _e(x['abertas'] or '—')] for x in r.get('paradas', [])]) + '</section>')
+
     # VSLs
     vs = r['vsls']
     rows = []
     for v in vs:
-        rows.append([f'<b>{_e(v["nome"])}</b>', _e(', '.join(v['editores'])), _e(', '.join(v['sistemas'])), _e(_date(v['inicio'])),
+        rows.append([f'<b>{_e(v["nome"])}</b>', _e(', '.join(v['editores'])), _e(', '.join(v['sistemas'])), _e(_date(v['inicio'])), _e(v.get('situacao') or '—'),
                      f'<span class="n">{_e(_dur(v["audio_s"]))}</span>', _e(_dur(v['corrido_s'])), _e(_dur(v['ativo_s'])), _e(_dur(v['processamento_s'])),
                      _e(_dur(v['fila_s'])), _e(_n(v['min_por_min_video'], 2)), _e(v['cliques']), _e(v['erros'])])
     detail = []
@@ -435,7 +491,7 @@ def render(r):
     parts.append('<section id="vsls"><h2>Cada VSL</h2><p class="note">Corrido = do primeiro ao último registro. Ativo = editor interagindo (sem contar pausas acima de 90 s). '
                  'Processamento = soma das tarefas. Min/min de vídeo = (ativo + processamento) ÷ duração do vídeo transcrito.</p>'
                  + _bars(vs[:25], lambda v: v['nome'], lambda v: (v['ativo_s'] or 0) + (v['processamento_s'] or 0), title='Tempo total por VSL')
-                 + _table(['VSL', 'Editor', 'Sistema', 'Início', 'Vídeo', 'Corrido', 'Ativo', 'Processamento', 'Fila', 'Min/min de vídeo', 'Cliques', 'Erros'], rows)
+                 + _table(['VSL', 'Editor', 'Sistema', 'Início', 'Situação', 'Vídeo', 'Corrido', 'Ativo', 'Processamento', 'Fila', 'Min/min de vídeo', 'Cliques', 'Erros'], rows)
                  + ''.join(detail) + '</section>')
 
     # processos
@@ -495,9 +551,9 @@ def render(r):
                  + '<h3>Chamadas lentas ou sem resposta</h3>' + _table(['Tipo', 'Rota', 'Vezes'], [[_e(x['tipo']), f'<code>{_e(x["rota"])}</code>', _e(x['vezes'])] for x in r['avisos']])
                  + '</section>')
 
-    parts.append('<section id="maquinas"><h2>Computadores</h2>' + _table(['Editor', 'Sistema', 'Versão do sistema', 'Processador', 'Núcleos', 'Memória', 'Versão do app'],
+    parts.append('<section id="maquinas"><h2>Computadores</h2>' + _table(['Editor', 'Sistema', 'Versão do sistema', 'Processador', 'Núcleos', 'Memória', 'Leitura da imagem', 'Versão do app'],
                  [[_e(m['editor']), _e(m['sistema']), _e(m['versao_sistema']), _e(m['processador'] or m['arquitetura']), _e(m['nucleos']),
-                   _e(f"{m['memoria_gb']} GB" if m['memoria_gb'] else '—'), _e(m['versao_app'])] for m in r['maquinas']]) + '</section>')
+                   _e(f"{m['memoria_gb']} GB" if m['memoria_gb'] else '—'), _e(m.get('leitura') or '—'), _e(m['versao_app'])] for m in r['maquinas']]) + '</section>')
     parts.append(f'<p class="note">Dados brutos deste relatório: <a download="relatorio-uso.json" href="data:application/json;charset=utf-8,{quote(json.dumps(r, ensure_ascii=False, default=list))}">baixar JSON</a>.</p>')
     parts.append('</main></body></html>')
     return ''.join(parts)

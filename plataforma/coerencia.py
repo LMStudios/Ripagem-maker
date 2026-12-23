@@ -16,6 +16,32 @@ DERIVED = re.compile(
 FREE = re.compile(r'\b(?P<n>\d{1,2}|one|two|three|four|five|six|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|un|una|dos|tres)\s+'
                   r'(?:free|extra|bonus|gr[áa]tis|de presente|de brinde|de regalo)\s+(?:bottles?|jars?|frascos?|potes?)\b|'
                   r'\b(?:bottles?|frascos?|potes?)\s+(?:free|gr[áa]tis)\b', re.I)
+# Valor de outra coisa citado perto da oferta (bônus, consulta, injeção, indústria): não é o preço do produto.
+OTHER = re.compile(r'\b(?:bonus(?:es)?|b[ôo]nus|bonos?|cookbook|recipes?|guides?|e-?books?|masterclass|coach\w*|dietitians?|nutritionists?|'
+                   r'therapists?|specialists?|sessions?|consult\w*|injections?|shots?|prescriptions?|medications?|meds|insurance|hospitals?|'
+                   r'surger(?:y|ies)|clinics?|big pharma|industry|(?:b|m|tr)illions?|bilh[õo]es|milh[õo]es|livro|guia|receitas?|consultas?|'
+                   r'inje[çc][õoã]\w*|cirurgia|hospital|libro|gu[íi]a|recetas?|inyecci[óo]n\w*)\b', re.I)
+OWN = re.compile(r'\b(?:bottles?|jars?|pouch(?:es)?|kits?|packs?|bundles?|frascos?|potes?|botellas?|treatment|supply|tratamento)\b', re.I)
+
+
+def other_price(script, index, product=''):
+    """O valor desta frase é de um bônus, consulta ou remédio, e não da oferta do produto."""
+    from .mencoes import DRUGS, compact
+    text = script[index]['texto']
+    if OWN.search(text) or product and re.search(r'(?<!\w)' + re.escape(product) + r'(?!\w)', text, re.I):
+        return False
+    if OTHER.search(text) or any(compact(w) in DRUGS for w in text.split()):
+        return True
+    # "Normally $97, yours free." continua o bônus apresentado nas frases anteriores.
+    for back in range(index - 1, max(-1, index - 13), -1):
+        before = script[back]['texto']
+        if re.search(r'\bbonus|\bb[ôo]nus|\bbonos?\b', before, re.I):
+            return True
+        if OWN.search(before) and '$' in before:
+            return False
+    return False
+
+
 SUMMARY = {
     'forma_nova_criticada': 'A forma do produto está sendo criticada.',
     'forma_antiga_como_produto': 'A forma antiga ainda aparece como se fosse o produto.',
@@ -93,6 +119,16 @@ def offer(out):
             'regiao': (min(starts) - 60000, max(ends) + 120000), 'dias_por_frasco': cfg.get('dias_por_frasco')}
 
 
+def usage_decisions(out, plan):
+    """Frases do áudio original que a conferência do modo de uso já leu e decidiu manter: não viram alerta de novo."""
+    from . import conferencia_uso as CU
+    form = CU.config(plan)
+    if not form.get('ativo'):
+        return set()
+    data = CU.dismissed_rows(out, form)
+    return {(r['inicio_ms'], r['texto']) for r in data.values()}
+
+
 def stale_supply(text, prices):
     """Suprimento ("60-day supply") de um kit que saiu da oferta nova. Vale da oferta até o fim (FAQ, garantia)."""
     return [(days, q) for _a, _b, q, days in VAL.supply_kits(text, prices.get('dias_por_frasco')) if q not in prices['quantidades']]
@@ -108,6 +144,8 @@ def check(out, plan=None):
     prices = offer(out)
     skip = ignored(out)
     issues = []
+    decided = {r['id'] for r in plan['itens'] if r.get('forma_confirmada')}  # já passou pela conferência do modo de uso
+    kept = usage_decisions(out, plan)
     preserved = [r for r in plan['itens'] if r.get('oferta_original_mantida') and not r.get('aprovado')]
 
     def add(kind, sentence, detail):
@@ -116,9 +154,10 @@ def check(out, plan=None):
                        'texto': sentence['texto'], 'fonte': sentence['fonte'], 'id_fala': sentence.get('id_fala'),
                        'motivo': SUMMARY[kind] + (' ' + detail if detail else ''), 'ignorado': issue_id in skip})
 
-    for sentence in script:
+    for index, sentence in enumerate(script):
         text = sentence['texto']
-        if product:
+        reviewed = sentence.get('id_fala') in decided or (sentence['inicio_ms'], sentence['texto']) in kept
+        if product and not reviewed:
             # Regras e modelo somados: o aprendizado pode apontar um trecho a mais, nunca esconder um.
             roles = P.analyze(text, learned=False) + P.analyze(text)
             if any(m['forma'] == product and m['papel'] == 'rival' for m in roles):
@@ -134,6 +173,8 @@ def check(out, plan=None):
                             accepted_spans.append(match.span())
             found = [amount(VAL.price_key(m)) for m in VAL.offer_prices(text)
                      if not any(start <= m.start() and m.end() <= end for start, end in accepted_spans)]
+            if found and other_price(script, index, plan.get('produto_novo') or ''):
+                continue
             stale = [v for v in found if v in prices['antigos']]
             if stale:
                 add('valor_antigo', sentence, 'Valores: ' + ', '.join(sorted(set(stale))) + '.')

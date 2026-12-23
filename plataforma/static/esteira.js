@@ -70,7 +70,7 @@
   },
  };
  const help = (group, key) => esc(HELP[group]?.[key] || '');
- const state = {filter: '', timer: null, picking: false, stagesOpen: false};
+ const state = {older: new Set(), filter: '', timer: null, picking: false, stagesOpen: false};
  const st = s => LABEL[s] || [s, ''];
  const chipOf = s => `<span class="chip ${st(s)[1]}">${esc(st(s)[0])}</span>`;
  const files = (folder, rel) => '/files/' + encodeURIComponent(folder) + '/' + String(rel).replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/');
@@ -91,6 +91,21 @@
    <div class="rm-vsl-progress"><div class="bar"><i style="width:${item.progresso || 0}%"></i></div><span>${item.progresso || 0}%</span></div>
    ${item.arquivada ? `<button type="button" class="btn ghost sm rm-unarchive" data-unarchive="${esc(item.id)}" data-ajuda="Devolve esta VSL para a tela inicial.">Restaurar</button>` : ''}
   </a>`;
+ }
+
+ // Recomeços da mesma VSL ficam recolhidos embaixo da tentativa atual. Nada é apagado: cada um continua abrindo.
+ function attemptDate(value) {
+  const [, m, d, h] = String(value || '').match(/^\d{4}-(\d\d)-(\d\d)T(\d\d:\d\d)/) || [];
+  return m ? `${d}/${m} às ${h}` : 'sem data';
+ }
+ function older(item) {
+  const rows = item.anteriores || [];
+  if (!rows.length) return '';
+  return `<details class="rm-older" data-older="${esc(item.id)}"${state.older.has(item.id) ? ' open' : ''}>
+   <summary data-ajuda="Vezes que esta VSL foi recomeçada. O trabalho antigo continua guardado.">${rows.length === 1 ? '1 tentativa anterior' : `${rows.length} tentativas anteriores`}</summary>
+   <ul>${rows.map(r => `<li><a href="#/vsl?id=${encodeURIComponent(r.id)}">Criada em ${esc(attemptDate(r.criado))}</a>${chipOf(r.status)}<span>${r.progresso || 0}%</span></li>`).join('')}</ul>
+   <button type="button" class="btn ghost sm" data-archive-older="${esc(item.id)}" data-ajuda="Leva só as tentativas anteriores para o Histórico arquivado. A atual continua aqui, e cada uma volta com Restaurar.">Arquivar ${rows.length === 1 ? 'a anterior' : 'as anteriores'}</button>
+  </details>`;
  }
 
  /* ---------------------------------------------------------------- hoje
@@ -152,7 +167,7 @@ function todoOf(item) {
   const sub = [item.produto_novo, item.demanda].filter(Boolean).map(esc).join(' · ');
   return `<a class="rm-task" data-status="${esc(item.status)}" href="#/vsl?id=${encodeURIComponent(item.id)}" data-ajuda="${esc(todo.ajuda || '')}">
    <div class="rm-task-main">
-    <div class="rm-task-top">${when.texto ? `<span class="rm-task-when ${when.classe}">${esc(when.texto)}</span>` : ''}<strong>${esc(item.titulo || item.demanda || 'VSL sem título')}</strong></div>
+    <div class="rm-task-top">${when.texto ? `<span class="rm-task-when ${when.classe}">${esc(when.texto)}</span>` : ''}<strong>${esc(item.titulo || item.demanda || 'VSL sem título')}</strong>${item.tentativa > 1 ? `<span class="rm-attempt">${item.tentativa}ª tentativa</span>` : ''}</div>
     ${sub ? `<span class="rm-task-sub">${sub}</span>` : ''}
     <p class="rm-task-todo">${esc(todo.texto)}</p>
     ${taskTrack(item)}
@@ -165,7 +180,7 @@ function todoOf(item) {
  function drawToday(data) {
   const box = $('#rm-today');
   if (!box) return;
-  const all = data.itens.filter(i => !i.arquivada);
+  const all = data.itens.filter(i => !i.arquivada && !i.anterior_de);
   const rows = all.filter(isToday).sort(byDay);
   const yours = rows.filter(i => NEEDS_YOU.has(i.status) || i.status === 'nova').length;
   const working = rows.filter(i => RUNNING.has(i.status)).length;
@@ -182,21 +197,21 @@ function todoOf(item) {
    const done = rows.filter(i => i.status === 'concluida').length;
    sub.textContent = [yours && 'Comece pela primeira da lista', working && plural(working, 'VSL o app está fazendo sozinho', 'VSLs o app está fazendo sozinho'),
     done && plural(done, 'pronta para entregar', 'prontas para entregar')].filter(Boolean).join(' · ');
-   box.innerHTML = rows.map(taskRow).join('');
+   box.innerHTML = rows.map(i => taskRow(i) + older(i)).join('');
    return;
   }
   // Nada para hoje: sugere a próxima entrega, para adiantar.
   const next = all.filter(i => i.status === 'nova' && i.prazo_dias != null && i.prazo_dias > 0).sort((a, b) => a.prazo_dias - b.prazo_dias)[0];
   head.textContent = 'Nada para fazer hoje';
   sub.textContent = next ? 'Quer adiantar? Esta é a próxima entrega.' : 'Quando chegar uma demanda, ela aparece aqui.';
-  box.innerHTML = next ? taskRow(next) : '';
+  box.innerHTML = next ? taskRow(next) + older(next) : '';
  }
 
  function drawBoard(data) {
   const view = $('#view'), list = $('#rm-vsl-groups', view);
   if (!list) return;
   const q = norm(state.filter);
-  const items = data.itens.filter(i => !i.arquivada && (!q || norm([i.titulo, i.produto_novo, i.demanda, i.squad, i.produto_antigo].join(' ')).includes(q)));
+  const items = data.itens.filter(i => !i.arquivada && (q || !i.anterior_de) && (!q || norm([i.titulo, i.produto_novo, i.demanda, i.squad, i.produto_antigo].join(' ')).includes(q)));
   const archived = data.itens.filter(i => i.arquivada && (!q || norm([i.titulo, i.produto_novo, i.demanda, i.squad, i.produto_antigo].join(' ')).includes(q)));
   const dismissed = (state.dismissed || []).filter(t => !q || norm(t.titulo).includes(q));
   const dismissedHTML = dismissed.map(t => `<div class="rm-vsl-card" data-status="nova"><div class="rm-vsl-card-top"><strong>${esc(t.titulo)}</strong><span class="chip">Squad · não vou fazer</span></div>
@@ -204,7 +219,7 @@ function todoOf(item) {
   const html = GROUPS.map(([key, title, test]) => {
    const rows = items.filter(i => test(i.status));
    if (!rows.length) return '';
-   const body = `<div class="rm-vsl-grid">${rows.map(card).join('')}</div>`;
+   const body = `<div class="rm-vsl-grid">${rows.map(i => older(i) ? `<div class="rm-vsl-item">${card(i)}${older(i)}</div>` : card(i)).join('')}</div>`;
    return key === 'concluidas'
     ? `<details class="rm-vsl-group" data-group="${key}"><summary><h2>${title}</h2><span class="rm-vsl-count">${rows.length}</span></summary>${body}</details>`
     : `<section class="rm-vsl-group" data-group="${key}"><h2>${title} <span class="rm-vsl-count">${rows.length}</span></h2>${body}</section>`;
@@ -212,7 +227,7 @@ function todoOf(item) {
   const open = new Set([...list.querySelectorAll('details[open]')].map(d => d.dataset.group));
   list.innerHTML = html || (data.itens.length ? `<div class="empty">Nenhuma demanda encontrada para “${esc(state.filter)}”.</div>` : '');
   const count = $('#rm-all-count', view);
-  if (count) count.textContent = data.itens.filter(i => !i.arquivada).length;
+  if (count) count.textContent = data.itens.filter(i => !i.arquivada && !i.anterior_de).length;
   const all = $('#rm-all', view);
   if (all) all.hidden = !(data.itens.length || (state.dismissed || []).length);
   open.forEach(g => { const d = list.querySelector(`details[data-group="${g}"]`); if (d) d.open = true; });
@@ -301,6 +316,24 @@ function todoOf(item) {
     redraw();
    } catch (error) { toast(error.message, true); button.disabled = false; }
   };
+  // O quadro é redesenhado a cada consulta: lembra quais listas de tentativas estão abertas.
+  view.querySelector('.rm-vsl').addEventListener('toggle', e => {
+   const id = e.target.dataset?.older;
+   if (id && e.target.isConnected) state.older[e.target.open ? 'add' : 'delete'](id);
+  }, true);
+  view.querySelector('.rm-vsl').addEventListener('click', async e => {
+   const b = e.target.closest('[data-archive-older]');
+   if (!b) return;
+   const rows = state.data?.itens.find(i => i.id === b.dataset.archiveOlder)?.anteriores || [];
+   b.disabled = true;
+   state.changes = (state.changes || 0) + 1;
+   let done = 0;
+   try {
+    for (const row of rows) { await act(row.id, 'arquivar', {valor: true}); done++; }
+    toast(done === 1 ? '1 tentativa anterior arquivada.' : `${done} tentativas anteriores arquivadas.`);
+   } catch (error) { toast(error.message, true); }
+   if (routeIs('/')) { stop(); await refresh(); }
+  });
   $('#rm-today').addEventListener('click', e => {
    const b = e.target.closest('[data-archive]');
    if (!b) return;
@@ -333,6 +366,7 @@ function todoOf(item) {
    if (!routeIs('/')) return stop();
    try {
     const changes = state.changes || 0, data = await api('/api/esteira');
+    window.dispatchEvent(new CustomEvent('rm-esteira', {detail: data.itens || []}));
     if (changes === (state.changes || 0)) { state.data = data; notifyChanges(state.data); drawToday(state.data); drawBoard(state.data); }
     // Task do Squad que já começou (sozinha ou em outra aba) sai de "Recebidas do Squad".
     const started = new Set((state.data?.itens || []).map(i => i.id));
@@ -573,6 +607,7 @@ function todoOf(item) {
  }
  // Modo de uso: uma pergunta só (como se usa o produto novo) e a confirmação de uma vez dos trechos sem aviso.
  function usageIntro(r) {
+  if (r.tipo === 'oferta') return r.conferidas ? `<p class="small">O app já conferiu ${r.conferidas === 1 ? '1 fala' : r.conferidas + ' falas'} com a tabela da task. ${r.itens.length === 1 ? 'Falta só esta.' : 'Faltam só estas.'}</p>` : '';
   if (r.tipo !== 'modo-uso') return '';
   const clean = r.itens.filter(x => !x.residuos?.length).length;
   return `${r.perguntar_uso ? `<details class="rm-usage-ask"><summary>Cadastrar instrução de uso do produto</summary><label class="f"><b>Qual é o modo de uso do produto novo${r.forma_nova ? ' (' + esc(r.forma_nova) + ')' : ''}?</b> Responda uma vez e o app readapta todas as frases com a dose certa.
@@ -591,27 +626,25 @@ function todoOf(item) {
     ${player(clipOf(item, r, {...x, audio: x.original_audio}), 'o áudio original', x.fim_ms - x.inicio_ms)}
     <div class="rm-rev-choice">${radio('sobreposicao', x.id, 'Manter esta fala' + (r.sugestao === x.id ? ' · cobre o trecho inteiro' : ''), '')}</div>
    </div>`).join('')}</div>`;
-  if (r.tipo === 'pendencia-entrega') {
-   const x = r.itens[0];
-   return `<div class="rm-vsl-context rm-vsl-review" data-review="pendencia-entrega">
-    <div class="rm-rev"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
+  if (r.tipo === 'pendencia-entrega') return steps(r.tipo, 'Responda todos os trechos e salve uma vez só.',
+   r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
     <p>${esc(x.original)}</p>${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
-    ${x.pode_corrigir ? `<label class="f">Texto corrigido<textarea data-audit-text rows="4" maxlength="8000">${esc(x.novo)}</textarea></label>
+    ${x.pode_corrigir ? `<label class="f">Texto corrigido<textarea data-review-text rows="4" maxlength="8000">${esc(x.novo)}</textarea></label>
     <label class="f">Speaker<select data-audit-speaker><option value="">Escolher speaker</option>
     ${r.speakers.map(sp => `<option value="${esc(sp)}"${sp === x.speaker ? ' selected' : ''}>Speaker ${esc(sp)}</option>`).join('')}</select></label>` : ''}
-    <details><summary>Manter trecho como está</summary>
-    <label class="f">Motivo<textarea data-audit-reason rows="2" maxlength="500" placeholder="Explique por que este trecho pode ficar."></textarea></label>
-    <button type="button" class="btn ghost" data-run="manter-pendencia-entrega">Confirmar e manter</button>
-    </details></div></div>`;
-  }
-  if (r.tipo === 'alerta-roteiro') {
-   const x = r.itens[0];
-   return `<div class="rm-vsl-context rm-vsl-review" data-review="alerta-roteiro">
-    <div class="rm-rev"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
+    <label class="f">Motivo, se for manter como está<textarea data-review-reason rows="2" maxlength="500" placeholder="Explique por que este trecho pode ficar."></textarea></label>
+    <div class="rm-rev-choice">
+     ${x.pode_corrigir ? radio('o-' + x.id, 'aplicar', 'Usar texto corrigido', '') : ''}
+     ${radio('o-' + x.id, 'manter', 'Manter trecho como está', 'Pede o motivo.')}
+    </div></div>`));
+  if (r.tipo === 'alerta-roteiro') return steps(r.tipo, 'Responda todos os trechos e salve uma vez só.',
+   r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}"><p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.motivo)}</p>
     <p>${esc(x.texto)}</p>${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
-    <label class="f">Texto corrigido<textarea data-alert-text rows="4" maxlength="8000">${esc(x.texto)}</textarea></label>
-    </div></div>`;
-  }
+    <label class="f">Texto corrigido<textarea data-review-text rows="4" maxlength="8000">${esc(x.texto)}</textarea></label>
+    <div class="rm-rev-choice">
+     ${radio('o-' + x.id, 'manter', 'Manter trecho como está', '')}
+     ${radio('o-' + x.id, 'aplicar', 'Usar texto corrigido', 'Edite o texto acima antes de escolher.')}
+    </div></div>`));
   // Mesmo cartão da tela manual (nome-produto.js). O produto novo vem da demanda: não é pedido de novo.
   if (r.tipo === 'identificar') return `<div class="rm-vsl-context rm-vsl-name">${window.RMNomeProduto.html(r, {button: false})}</div>`;
   if (r.tipo === 'kits') return `<div class="rm-vsl-context"><p>${esc(r.aviso)}</p>
@@ -624,6 +657,7 @@ function todoOf(item) {
     <p class="rm-rev-time">${clock(x.inicio_ms)}</p><p>${esc(x.original)}</p>
     ${player(clipOf(item, r, x), 'o áudio original', x.fim_ms - x.inicio_ms)}
     ${x.sugestao_aprendida ? '<p class="small mute">Sugestão de uma adaptação já confirmada para este produto.</p>' : ''}
+    ${(x.motivos || []).map(why => `<p class="small warn-text">${esc(why)}</p>`).join('')}
     <label class="f">Texto para gravar<textarea data-review-text rows="3">${esc(x.novo)}</textarea></label>
     ${r.tipo === 'oferta' ? `<div class="rm-rev-choice">
      ${radio('o-' + x.id, 'aplicar', 'Usar texto adaptado', '')}
@@ -672,6 +706,7 @@ function todoOf(item) {
    r.itens.map(x => `<div class="rm-rev" data-id="${esc(x.id)}" data-ajuda="O app não teve certeza de quem fala neste trecho. Ouça e escolha a pessoa.">
      <div class="rm-rev-top"><span class="rm-rev-time">${clock(x.inicio_ms)}</span>${x.sugestao ? `<span class="rm-rev-hint">Sugestão · Speaker ${esc(x.sugestao)}</span>` : '<span class="rm-rev-hint warn" data-ajuda="O app não reconheceu a voz deste trecho. Ouça e compare com as amostras abaixo.">Sem palpite</span>'}</div>
      <p>${esc(x.original)}</p>
+     ${x.aviso ? `<p class="small mute">${esc(x.aviso)}</p>` : ''}
      ${player(clipOf(item, r, x), 'o trecho de ' + clock(x.inicio_ms), x.fim_ms - x.inicio_ms)}
      <div class="rm-rev-choice" role="radiogroup" aria-label="Quem fala em ${clock(x.inicio_ms)}">
       ${[...r.speakers.map(sp => sp.speaker), ...newSpeakers].map(sp => radio('s-' + x.id, sp, 'Speaker ' + esc(sp), 'Quem fala neste trecho é o speaker ' + sp + '.')).join('')}
@@ -704,19 +739,22 @@ function todoOf(item) {
    setTimeout(() => loadAccountVoices(r.provider || 'elevenlabs'), 0);
    return `<div class="rm-vsl-review" data-review="vozes" data-provider="${esc(r.provider || 'elevenlabs')}">
     <p class="small mute">Ouça a amostra e escolha quem grava as falas novas. Clonar usa a voz do próprio speaker. Não precisa copiar ID.</p>
-    ${r.speakers.map(x => `<div class="rm-rev" data-speaker="${esc(x.speaker)}">
+    ${[...r.speakers].sort((a,b)=>Number(!!a.referencia)-Number(!!b.referencia)).map(x => `<div class="rm-rev" data-speaker="${esc(x.speaker)}">
      <div class="rm-rev-top"><b>Speaker ${esc(x.speaker)}</b>${x.voz_recusada ? `<span class="small mute">Voz recusada: <code>${esc(x.voz_recusada)}</code></span>` : ''}</div>
      ${x.amostra ? player(files(item.pasta, x.amostra), 'a amostra do speaker ' + x.speaker) : ''}
      ${x.aviso ? `<p class="small warn-text">${esc(x.aviso)}</p>` : ''}
+     ${x.comparar ? `<p>Comparar com speaker ${esc(x.referencia)}</p>${player(files(item.pasta,x.comparar),'referência '+x.referencia)}` : ''}
      ${x.pendentes ? `<details><summary>Continuar com o áudio original</summary>
       <p>${x.pendentes} fala(s) deste speaker manterão o áudio original e ficarão marcadas no XML para revisão.</p>
       <label><input type="checkbox" data-accept-original> Aceito manter o áudio original nessas falas</label>
       <button type="button" class="btn ghost" data-run="pular-voz-recusada" disabled>Confirmar e continuar</button>
      </details>` : ''}
-     <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-atual="${esc(x.atual || '')}">
+     <label class="f">Voz<select data-voice="${esc(x.speaker)}" data-ref="${esc(x.referencia || '')}" data-atual="${esc(x.atual || '')}"${x.verificar ? ' data-verificar' : ''}>
+      ${x.pendentes ? '<option value="__original">Manter áudio original e marcar no XML</option>' : ''}
       ${!x.clonavel && !x.atual ? '<option value="" selected disabled>Escolha uma voz</option>' : ''}
-      ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)} (recomendado)</option>` : ''}
-      ${x.atual ? `<option value="${esc(x.atual)}" selected>Voz já usada neste speaker</option>` : ''}
+      ${x.clonavel ? `<option value="CLONAR"${x.atual ? '' : ' selected'}>Clonar a voz do speaker ${esc(x.speaker)}${x.loop15 ? ' · repetir até 15 s' : x.duvida ? ' · amostra curta' : ' (recomendado)'}</option>` : ''}
+      ${x.atual ? `<option value="${esc(x.atual)}" selected>${x.verificar ? esc(x.verificar) + ' · já verifiquei no ElevenLabs' : x.referencia ? 'Sugestão · Speaker '+esc(x.referencia) : 'Voz já usada neste speaker'}</option>` : ''}
+      ${(x.iguais || []).length ? `<optgroup label="Mesma pessoa de outro speaker">${x.iguais.map(sp => `<option value="MESMA_${esc(sp)}">Mesma voz do speaker ${esc(sp)}${sp === x.referencia ? ' · a mais parecida' : ''}</option>`).join('')}</optgroup>` : ''}
       <optgroup label="Vozes da sua conta" data-voice-list><option disabled>Carregando as vozes da conta…</option></optgroup>
       <option value="__colar">Colar um ID…</option>
      </select></label>
@@ -749,7 +787,7 @@ function todoOf(item) {
    if (!got || got.loading) continue;
    const voices = got.voices || [];
    const known = voices.find(v => v.id === atual);
-   if (known) { const saved = select.querySelector(`option[value="${CSS.escape(atual)}"]:not([data-conta])`); if (saved) saved.textContent = known.nome + ' (já usada neste speaker)'; }
+   if (known) { const saved = select.querySelector(`option[value="${CSS.escape(atual)}"]:not([data-conta])`); if (saved) saved.textContent = known.nome + ('verificar' in select.dataset ? ' · já verifiquei no ElevenLabs' : select.dataset.ref ? ' · sugestão '+select.dataset.ref : ' (já usada neste speaker)'); }
    group.innerHTML = got.erro ? `<option disabled>${esc(got.erro)}</option>` : voices.length
     ? voices.filter(v => v.id !== atual).map(v => `<option value="${esc(v.id)}" data-conta>${esc(v.nome)}${v.tipo === 'clonada' ? ' · sua' : ''}</option>`).join('')
     : '<option disabled>Nenhuma voz na conta</option>';
@@ -763,7 +801,7 @@ function todoOf(item) {
   const paste = root.querySelector(`[data-voice-paste="${CSS.escape(select.dataset.voice)}"]`);
   if (paste) { paste.hidden = select.value !== '__colar'; if (voicePicks['vp-' + select.dataset.voice]) paste.value = voicePicks['vp-' + select.dataset.voice]; }
   const keep = root.querySelector(`[data-voice-default="${CSS.escape(select.dataset.voice)}"]`);
-  if (keep) { keep.disabled = select.value === 'CLONAR'; if (keep.disabled) keep.checked = false; }
+  if (keep) { keep.disabled = ['CLONAR','__original'].includes(select.value) || select.value.startsWith('MESMA_'); if (keep.disabled) keep.checked = false; }
  }
 
  // Task do Squad: a previsão sai depois da transcrição, com a quantidade de menções contada pelo app.
@@ -775,34 +813,26 @@ function todoOf(item) {
   </section>`;
  }
 
- // Troca de modo de uso: respondida antes de começar, para o projeto não terminar sem adaptar o modo de uso.
+ // Forma do produto novo: respondida uma vez por produto. O app ouve a VSL e decide sozinho se o modo de uso muda.
  function usageQuestionHTML(c) {
-  const options = first => `<option value="">${first}</option>` + (c.formas || []).map(f => `<option value="${esc(f.valor)}">${esc(f.rotulo)}</option>`).join('');
   return `<fieldset class="rm-vsl-usage" data-usage-question>
    <legend>${esc(c.rotulo)}</legend>
-   <p class="small mute">Exemplo: a VSL fala de gotas e o produto novo é em cápsulas. Com a troca, o app encontra as frases de uso e pede a sua conferência antes de gerar as falas.</p>
-   <div class="rm-rev-choice" role="radiogroup">
-    <label><input type="radio" name="rm-usage" value="nao"> Não, mesma forma e mesmo modo de uso</label>
-    <label><input type="radio" name="rm-usage" value="sim"> Sim, muda</label>
+   <p class="small mute">O app compara com a forma da VSL e adapta as frases de uso sozinho. A resposta fica na ficha: as próximas VSLs deste produto não perguntam.</p>
+   <div data-usage-detail>
+    <label class="f">Forma do produto novo<select data-usage="forma_destino"><option value="">Escolha</option>${(c.formas || []).map(f => `<option value="${esc(f.valor)}">${esc(f.rotulo)}</option>`).join('')}</select></label>
+    <label class="f" data-ajuda="Copie do rótulo ou da ficha do produto. Se não souber, deixe vazio: o app tira a dose antiga e usa uma frase neutra, sem inventar.">Como se usa (opcional)<textarea data-usage="uso_novo" rows="2" maxlength="1000" placeholder="Ex.: Take 10 drops under your tongue every morning."></textarea></label>
    </div>
-   <div data-usage-detail hidden>
-    <div class="row"><label class="f">Forma na VSL original<select data-usage="forma_origem">${options('Escolha')}</select></label>
-    <label class="f">Forma do produto novo<select data-usage="forma_destino">${options('Escolha')}</select></label></div>
-    <label class="f" data-ajuda="Copie da task ou da ficha do produto. Se não souber, deixe vazio: o app não inventa e pede a sua conferência nas frases de uso.">Modo de uso do produto novo (opcional)<textarea data-usage="uso_novo" rows="2" maxlength="1000" placeholder="Ex.: tome 2 cápsulas por dia com água"></textarea></label>
-   </div>
+   <label class="rm-usage-clean"><input type="checkbox" name="rm-usage" value="nao"> Trocar só o nome nesta VSL, sem mexer no modo de uso</label>
   </fieldset>`;
  }
 
  function readUsageQuestion(container) {
   const box = container.querySelector('[data-usage-question]');
   if (!box) return {};
-  const answer = box.querySelector('[name="rm-usage"]:checked')?.value;
-  if (!answer) throw Error('Responda se o produto novo tem outra forma ou outro modo de uso.');
-  if (answer === 'nao') return {troca_uso: 'nao'};
+  if (box.querySelector('[name="rm-usage"]').checked) return {troca_uso: 'nao'};
   const value = key => box.querySelector(`[data-usage="${key}"]`).value.trim();
-  if (!value('forma_origem') || !value('forma_destino')) { box.querySelector('[data-usage="forma_origem"]').focus(); throw Error('Escolha a forma original e a forma nova.'); }
-  if (value('forma_origem') === value('forma_destino')) throw Error('A forma original e a nova precisam ser diferentes.');
-  return {troca_uso: 'sim', forma_origem: value('forma_origem'), forma_destino: value('forma_destino'), uso_novo: value('uso_novo')};
+  if (!value('forma_destino')) { box.querySelector('[data-usage="forma_destino"]').focus(); throw Error('Escolha a forma do produto novo.'); }
+  return {troca_uso: 'auto', forma_destino: value('forma_destino'), uso_novo: value('uso_novo')};
  }
 
  function contextHTML(item, newSpeakers) {
@@ -849,10 +879,10 @@ function todoOf(item) {
     list.push(rel ? {label: e.xml ? 'Salvar XML' : a.rotulo, href: files(item.pasta, rel) + '?dl=1', download: true, xml: e.xml, kind: 'baixar'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
    } else if (a.tipo === 'ajustes') list.push({label: a.rotulo, href: '#/ajustes', kind: 'ajustes'});
    else if (a.tipo === 'relatorio-final') list.push(a.arquivo ? {label: a.rotulo, href: files(item.pasta, a.arquivo), kind: 'relatorio-final'} : {label: 'Abrir entrega', href: studio(item, 6), kind: 'estudio'});
-   else if (a.tipo !== 'pendencia-entrega' || item.revisao?.itens?.[0]?.pode_corrigir) list.push({label: a.rotulo, run: a.tipo});
+   else list.push({label: a.rotulo, run: a.tipo});
   }
   if (item.revisao?.tipo === 'alerta-roteiro')
-   list.push({label: 'Manter trecho como está', run: 'manter-alerta', ghost: true});
+   list.push({label: 'Manter os restantes', run: 'manter-alertas', ghost: true, help: 'Marca "Manter" só nos trechos sem resposta. Confira antes de salvar.'});
   if (item.revisao?.tipo === 'speakers' && item.revisao.itens.some(x => x.sugestao))
    list.push({label: 'Usar sugestões restantes', run: 'sugerir-speakers', ghost: true, help: 'Preenche só os trechos sem resposta. Confira antes de confirmar.'});
   const s = item.secundaria;
@@ -868,6 +898,9 @@ function todoOf(item) {
   const facts = [item.funil ? [item.funil, 'Funil'] : null,
     item.produto_antigo && item.produto_novo ? [item.produto_antigo + ' → ' + item.produto_novo, 'Produtos'] : null,
     item.modo_uso ? [item.modo_uso, 'Modo de uso'] : null,
+    item.precos_conferidos ? [item.precos_conferidos, 'Preços'] : null,
+    item.speakers_conferidos ? [item.speakers_conferidos, 'Speakers'] : null,
+    item.vozes_conferidas ? [item.vozes_conferidas, 'Vozes'] : null,
     duration ? [duration + ' min', 'Duração da VSL'] : null,
     estimate.falas != null ? [estimate.falas, 'Falas para adaptar'] : null,
     duration && estimate.falas == null && item.status === 'transcrevendo' ? [Math.max(1, Math.ceil(duration * .2)) + '–' + Math.max(2, Math.ceil(duration * .5)) + ' min', 'Transcrição estimada'] : null,
@@ -952,7 +985,7 @@ function todoOf(item) {
    const usageBox = body.querySelector('[data-usage-question]');
    if (usageBox) {
     // A tela se redesenha sozinha a cada poucos segundos: a resposta em andamento não pode sumir.
-    const sync = () => { usageBox.querySelector('[data-usage-detail]').hidden = usageBox.querySelector('[name="rm-usage"]:checked')?.value !== 'sim'; };
+    const sync = () => { usageBox.querySelector('[data-usage-detail]').hidden = usageBox.querySelector('[name="rm-usage"]').checked; };
     if (usage?.answer) usageBox.querySelector(`[name="rm-usage"][value="${usage.answer}"]`).checked = true;
     for (const [k, v] of Object.entries(usage?.fields || {})) { const n = usageBox.querySelector(`[data-usage="${k}"]`); if (n) n.value = v; }
     usageBox.addEventListener('change', sync); sync();
@@ -1105,19 +1138,31 @@ function todoOf(item) {
      if (!choice) throw Error('Escolha a fala que deve ficar.');
      body = {ids: item.revisao.itens.map(x => x.id), manter: choice.value};
     }
-    if (kind === 'pendencia-entrega' || kind === 'manter-pendencia-entrega') {
-     const manter = kind === 'manter-pendencia-entrega';
-     body = {pendencia: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'corrigir',
-      motivo: container.querySelector('[data-audit-reason]')?.value.trim(),
-      texto: container.querySelector('[data-audit-text]')?.value.trim(),
-      speaker: container.querySelector('[data-audit-speaker]')?.value};
-     kind = 'pendencia-entrega';
+    if (kind === 'pendencia-entrega') {
+     const cards = stepCards(), missing = cards.findIndex(c => !c.querySelector('input:checked'));
+     if (missing >= 0) { goStep(missing); throw Error('Escolha o que fazer com este trecho.'); }
+     const answers = cards.map(c => ({pendencia: c.dataset.id, decisao: c.querySelector('input:checked').value === 'manter' ? 'manter' : 'corrigir',
+      motivo: c.querySelector('[data-review-reason]').value.trim(), texto: c.querySelector('[data-review-text]')?.value.trim(),
+      speaker: c.querySelector('[data-audit-speaker]')?.value}));
+     const invalid = answers.findIndex(a => a.decisao === 'manter' ? a.motivo.length < 10 : !a.texto || !a.speaker);
+     if (invalid >= 0) { goStep(invalid); throw Error(answers[invalid].decisao === 'manter' ? 'Escreva o motivo para manter este trecho (10 letras ou mais).' : 'Confira o texto e escolha o speaker deste trecho.'); }
+     body = {respostas: answers};
     }
-    if (kind === 'alerta-roteiro' || kind === 'manter-alerta') {
-     const manter = kind === 'manter-alerta';
-     body = {alerta: item.revisao.itens[0].id, decisao: manter ? 'manter' : 'editar',
-      texto: container.querySelector('[data-alert-text]').value.trim()};
-     kind = 'alerta-roteiro';
+    if (kind === 'manter-alertas') {
+     for (const card of stepCards()) {
+      if (card.querySelector('input:checked')) continue;
+      const keep = card.querySelector('input[value="manter"]');
+      keep.checked = true; picks[keep.name] = 'manter';
+     }
+     goStep(stepCards().length - 1);
+     toast('Trechos restantes marcados para manter. Clique em Salvar e continuar.');
+     return;
+    }
+    if (kind === 'alerta-roteiro') {
+     const cards = stepCards(), missing = cards.findIndex(c => !c.querySelector('input:checked'));
+     if (missing >= 0) { goStep(missing); throw Error('Escolha o que fazer com este trecho.'); }
+     body = {alertas: cards.map(c => ({alerta: c.dataset.id, decisao: c.querySelector('input:checked').value === 'manter' ? 'manter' : 'editar',
+      texto: c.querySelector('[data-review-text]').value.trim()}))};
     }
     if (kind === 'kits') {
      const fields = [...container.querySelectorAll('.rm-vsl-context [data-field]')];
@@ -1197,15 +1242,17 @@ function todoOf(item) {
      }
     }
     if (kind === 'vozes') {
-     const vozes = {};
+     const vozes = {}, originais = [];
      for (const input of document.querySelectorAll('[data-review="vozes"] [data-voice]')) {
       let v = input.value.trim();
       if (v === '__colar') { const paste = document.querySelector(`[data-voice-paste="${CSS.escape(input.dataset.voice)}"]`); v = paste.value.trim(); if (!v) { paste.focus(); throw Error('Cole o Voice ID do speaker ' + input.dataset.voice + '.'); } }
       if (!v) { input.focus(); throw Error('Escolha a voz de cada speaker.'); }
+      if(v==='__original'){ originais.push(input.dataset.voice); continue; }
       vozes[input.dataset.voice] = v;
      }
      const defaults = [...document.querySelectorAll('[data-review="vozes"] [data-voice-default]')];
-     body = {vozes, padrao: defaults.filter(c => c.checked).map(c => c.dataset.voiceDefault)};
+     if(originais.length && !window.confirm('Manter o áudio original de '+originais.join(', ')+' e marcar esses trechos no XML para revisão?')) return;
+     body = {vozes, originais, aceita_audio_original:originais.length>0, padrao: defaults.filter(c => c.checked).map(c => c.dataset.voiceDefault)};
      summary = Object.values(vozes).includes('CLONAR') ? 'as vozes marcadas serão clonadas na geração' : '';
     }
     item = await act(item.id, kind, body);
@@ -1486,6 +1533,8 @@ function todoOf(item) {
     ${toggle('iniciar_automaticamente', 'Começar sozinho', 'Ligado: a demanda que chega já baixa a VSL e começa. Desligado: espera você abrir e pedir.', 'Baixa a VSL e começa assim que a demanda for aberta.')}
     ${toggle('preparar_ao_chegar', 'Preparar sozinho quando a task chega do Squad', 'Ligado: a task nova de ripagem ou otimização atribuída a você já baixa a VSL, transcreve e prepara as falas e a leitura do vídeo, com a tela inicial aberta. As vozes gastam créditos e esperam o seu clique. A transcrição respeita os limites acima. Desligado: espera você clicar em Iniciar edição.', 'Transcreve e prepara as falas sozinho. As vozes esperam você.')}
     ${toggle('autoriza_consumo', 'Transcrever e gerar vozes sem pedir', 'Ligado: o app transcreve e gera as vozes sem pedir autorização em cada VSL, respeitando os limites acima. Desligado: o vídeo já baixa, mas a transcrição espera você autorizar.', 'Usa AssemblyAI e o serviço de voz em todas as demandas, dentro dos limites.')}
+    ${toggle('confirmar_precos', 'Confirmar preços que batem com a task', 'Ligado: a fala em que cada preço da VSL virou o preço do mesmo kit na task segue sozinha. Kit que a VSL não cita, desconto e valor sem relação com a task continuam pedindo a sua conferência. Desligado: você confere todas as falas de preço. Vale para as VSLs iniciadas depois.', 'Só pergunta quando algum preço não bater.')}
+    ${toggle('escolher_vozes', 'Escolher a voz de cada speaker', 'Ligado: o app clona a voz de cada pessoa a partir da própria VSL e usa a mesma voz nos speakers que são a mesma pessoa. Amostra curta demais ou voz recusada continua pedindo a sua escolha, com o motivo. Deixe ligado só se a equipe tem autorização para clonar as vozes das VSLs. Desligado: você escolhe a voz de cada speaker.', 'Clona as vozes da VSL e só pergunta na dúvida.')}
     ${toggle('renderizar_video', 'Renderizar vídeo com legendas', 'Além do XML, gera um vídeo pronto com as legendas. Demora mais.', 'Além do XML. Demora mais.')}
    </fieldset>
    <div class="row rm-auto-save"><button class="btn pri" type="button" id="rm-auto-save">Salvar automação</button><span class="small" role="status" id="rm-auto-status"></span></div>`;

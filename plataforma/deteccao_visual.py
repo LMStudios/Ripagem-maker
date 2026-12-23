@@ -539,7 +539,8 @@ def thumbnails(out, items):
     directory.mkdir(parents=True, exist_ok=True)
     src = str(T.source(out))
     key = source_key(out)[:8]
-    ffmpeg_limits = ['-threads', '1', '-filter_threads', '1'] if sys.platform == 'win32' else []
+    gentle = sys.platform == 'win32' or RL.light()
+    ffmpeg_limits = ['-threads', '1', '-filter_threads', '1'] if gentle else []
     jobs = []
     for item in items:
         a, b = item['inicio_ms'], item['fim_ms']
@@ -550,7 +551,7 @@ def thumbnails(out, items):
             if not target.exists():
                 jobs.append([M.FFMPEG, '-v', 'error', '-y', *ffmpeg_limits, '-ss', f'{t / 1000:.3f}', '-i', src, '-frames:v', '1', '-vf', 'scale=-2:160', '-q:v', '5', str(target)])
         item['miniaturas'] = files
-    with ThreadPoolExecutor(1 if sys.platform == 'win32' else 4) as pool:
+    with ThreadPoolExecutor(1 if sys.platform == 'win32' else 2 if gentle else 4) as pool:
         list(pool.map(lambda cmd: subprocess.run(cmd, capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)), jobs))
 
 

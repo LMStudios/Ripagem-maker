@@ -228,7 +228,8 @@ def swap_name(sw, picks, novo):
             k += size
         else:
             out.append(sw[k]["text"]); k += 1
-    return " ".join(out)
+    from plataforma.mencoes import fix_article
+    return fix_article(" ".join(out), [" ".join(w["text"].strip(".,!?;:\"'()") for w in sw[i:i + size]) for i, size, _ in picks], novo)
 
 
 def find_phrases(d, product, aliases="", novo=""):
@@ -1417,8 +1418,8 @@ class H(BaseHTTPRequestHandler):
             from plataforma import credenciais
             return self.send(200,credenciais.status())
         if p.path == "/api/ajustes":
-            from plataforma import acelerador_ocr, transcricao_gpu
-            return self.send(200, STORAGE.status() | {'acelerador_ocr': acelerador_ocr.status(), 'transcricao_gpu': transcricao_gpu.status()})
+            from plataforma import acelerador_ocr, recursos_leitura, transcricao_gpu
+            return self.send(200, STORAGE.status() | {'uso_computador': recursos_leitura.mode(), 'acelerador_ocr': acelerador_ocr.status(), 'transcricao_gpu': transcricao_gpu.status()})
         if p.path == "/api/demonstracao":
             from plataforma import demonstracao as DEMO
             from urllib.parse import parse_qs
@@ -1632,6 +1633,10 @@ class H(BaseHTTPRequestHandler):
             try:
                 busy=lambda:any(j.status in ('na_fila','executando') for j in PLATAFORMA.M.JOBS.values()) or any(j.get('status')=='running' for j in JOBS.values())
                 data=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))) or b'{}')
+                if 'uso_computador' in data:
+                    # Vale a partir da próxima etapa pesada; a que já está rodando termina como começou.
+                    from plataforma import recursos_leitura
+                    return self.send(200, STORAGE.status() | {'uso_computador': recursos_leitura.set_mode(data['uso_computador'])})
                 if 'acelerador_ocr' in data:
                     # A verificação lê quadros de teste por alguns segundos: roda fora da trava das pastas.
                     from plataforma import acelerador_ocr

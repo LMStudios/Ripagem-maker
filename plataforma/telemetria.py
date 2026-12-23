@@ -254,9 +254,20 @@ def job_finished(job):
             'processos': progress.get('processos'), 'nucleos_por_processo': progress.get('nucleos_por_processo'),
             'automatico': bool(params.get('automatico')),
         }
+        if job.kind == 'ripagem_automatica' and job.status == 'concluido':
+            from . import paradas
+            data.update(paradas.outcome(job.result))
         record('tarefa', data, out=params.get('out'), stage=STAGE_OF_KIND.get(job.kind, job.kind))
     except Exception:  # noqa: BLE001
         pass
+
+
+def demand_stopped(did, kind):
+    """A demanda parou antes de ter projeto (falta vídeo, dado, autorização). O id vai embaralhado."""
+    from . import paradas
+    import hashlib
+    record('aviso', {'tipo_aviso': 'parada', 'motivo': paradas.BLOCKS.get(kind, ('outro',))[0],
+                     'vsl': hashlib.sha256(str(did).encode()).hexdigest()[:12]}, stage='inicio')
 
 
 # ---------------------------------------------------------------- eventos da interface

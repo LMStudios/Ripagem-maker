@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import armazenamento as S, ml_core as M, recursos_leitura as RL
+from . import armazenamento as S, ml_core as M, recursos_leitura as RL, sessao_leve as SL
 
 KEY = 'acelerador_ocr'
 FASTER = .85      # a GPU precisa ler em até 85% do tempo da CPU para valer a pena
@@ -38,14 +38,23 @@ PARALLEL_CPU = 2  # com mais processos que isto, a CPU em paralelo lê mais ráp
 def args(processes=1):
     """Argumentos dos processos de leitura: vazio quando a CPU é usada."""
     accelerator = active()
-    if accelerator == 'coreml' and processes > PARALLEL_CPU:
+    if accelerator == 'coreml' and (SL.supported() or processes > PARALLEL_CPU):  # `sessao_leve` já usa a placa, e melhor
         return []
+    if turned_off():
+        return ['--acelerador', 'cpu']
     return ['--acelerador', accelerator] if accelerator else []
+
+
+def turned_off():
+    """Windows: o editor desligou a placa em Ajustes (diferente de o teste não ter aprovado)."""
+    value = settings()
+    return kind() == 'dml' and value.get('ativo') is False and bool(value.get('desligado') or not (value.get('verificacao') or {}).get('motivo'))
 
 
 def status():
     value = settings()
-    return {'tipo': kind(), 'ativo': bool(active()), 'verificacao': value.get('verificacao')}
+    return {'tipo': kind(), 'ativo': bool(active()), 'verificacao': value.get('verificacao'), 'automatica': SL.supported(),
+            'leitura': SL.situation() if kind() == 'dml' and not turned_off() else {}}
 
 
 def _save(value):
@@ -105,7 +114,7 @@ def auto_check_once():
 
 def enable(on):
     if not on:
-        _save(settings() | {'ativo': False})
+        _save(settings() | {'ativo': False, 'desligado': True})
         return status()
     result = check()
     reason = verdict(result)

@@ -8,9 +8,12 @@ Nada piora: se o modelo não estiver pronto, se a janela não tiver música ou s
 palavras da fala antiga na música separada, aquela troca fica como hoje. A música vai numa trilha de áudio
 própria no XML (o editor baixa ou desliga) e entra misturada no áudio da montagem.
 """
+import collections
 import hashlib
 import json
+import os
 import re
+import struct
 import threading
 from pathlib import Path
 
@@ -43,9 +46,8 @@ def model_path():
     return M.WS / 'componentes' / 'separacao' / MODEL_NAME
 
 
-def ensure_model(job=None):
-    """Baixa o modelo uma vez (cerca de 67 MB) e confere o arquivo. Sem rede, levanta erro e nada muda."""
-    target = model_path()
+def fetch_model(target, url, sha256, step, wrong, job=None):
+    """Baixa um modelo uma vez e confere o arquivo. Sem rede, levanta erro e nada muda."""
     if target.is_file():
         return target
     import requests
@@ -53,8 +55,8 @@ def ensure_model(job=None):
     part = target.with_suffix('.part')
     digest = hashlib.sha256()
     if job is not None:
-        job.step = 'Baixando o separador de música (uma vez)'
-    with requests.get(MODEL_URL, stream=True, timeout=60) as response:
+        job.step = step
+    with requests.get(url, stream=True, timeout=60) as response:
         response.raise_for_status()
         with open(part, 'wb') as handle:
             for chunk in response.iter_content(1 << 20):
@@ -62,21 +64,88 @@ def ensure_model(job=None):
                     raise M.Cancelled()
                 digest.update(chunk)
                 handle.write(chunk)
-    if digest.hexdigest() != MODEL_SHA256:
+    if digest.hexdigest() != sha256:
         part.unlink(missing_ok=True)
-        raise ValueError('O separador de música baixado não confere.')
+        raise ValueError(wrong)
     part.replace(target)
     return target
+
+
+def ensure_model(job=None):
+    """Separador de música (cerca de 67 MB)."""
+    return fetch_model(model_path(), MODEL_URL, MODEL_SHA256, 'Baixando o separador de música (uma vez)',
+                       'O separador de música baixado não confere.', job)
 
 
 def _session():
     with _LOCK:
         if 'model' not in _SESSION:
             import onnxruntime as ort
-            options = ort.SessionOptions()
-            options.log_severity_level = 3
-            _SESSION['model'] = ort.InferenceSession(str(ensure_model()), options, providers=['CPUExecutionProvider'])
+            from . import recursos_leitura as RL, sessao_leve as SL
+            path = str(ensure_model())
+            session = ort.InferenceSession(path, SL.options(RL.threads()), providers=['CPUExecutionProvider'])
+            _SESSION['model'] = SL.Session(session, path, after=1) if SL.supported() else session
         return _SESSION['model']
+
+
+class Apart:
+    """Separador num processo próprio (trilha_worker.py), aberto no primeiro trecho e fechado por `close`."""
+
+    def __init__(self):
+        self._proc = self._tail = None
+
+    def _open(self, without_gpu):
+        import subprocess
+        from . import recursos_leitura as RL
+        env = dict(RL.environment() or os.environ)
+        if without_gpu:
+            env['RIPAGEM_SEM_PLACA'] = '1'
+        proc = subprocess.Popen([M.PY, str(M.BASE / 'trilha_worker.py')], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, env=env, creationflags=RL.creationflags(RL.quieter(True)))
+        RL.lower_priority(proc.pid)
+        tail = self._tail = collections.deque(maxlen=20)
+
+        def drain():
+            for line in proc.stderr:
+                tail.append(line.decode('utf-8', 'replace'))
+        threading.Thread(target=drain, name='trilha-stderr', daemon=True).start()
+        self._proc = proc
+
+    def _ask(self, mix):
+        import numpy as np
+        from .trilha_worker import read_exact
+        data = np.ascontiguousarray(mix, dtype='<f4')
+        self._proc.stdin.write(struct.pack('<q', data.shape[1]))
+        self._proc.stdin.write(data.tobytes())
+        self._proc.stdin.flush()
+        count = struct.unpack('<q', read_exact(self._proc.stdout, 8))[0]
+        return np.frombuffer(read_exact(self._proc.stdout, count * 8), dtype='<f4').reshape(2, count).copy()
+
+    def __call__(self, mix):
+        for without_gpu in (False, True):
+            if self._proc is None:
+                self._open(without_gpu)
+            try:
+                return self._ask(mix)
+            except (EOFError, OSError):
+                reason = ''.join(self._tail or ())
+                self.close()
+        raise RuntimeError('A separação da música parou: ' + (M.process_error(reason, 1) or 'sem detalhe'))
+
+    def close(self):
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        for stream in (proc.stdin, proc.stdout):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=3)
+        except Exception:  # noqa: BLE001 - preso no meio de um trecho
+            proc.kill()
+            proc.wait()
 
 
 # ------------------------------------------------------------------ separação (MDX-Net, STFT em numpy)
@@ -266,10 +335,15 @@ def prepare(job, out, transcribe=None, separator=None):
     with _LOCK:
         lock = _PROJECTS.setdefault(str(out.resolve()), threading.Lock())
     with lock:  # a tarefa em segundo plano e a entrega nunca separam o mesmo trecho ao mesmo tempo
-        return _prepare(job, out, transcribe, separator)
+        apart = separator or Apart()
+        try:
+            return _prepare(job, out, transcribe, separator, apart)
+        finally:
+            if separator is None:
+                apart.close()
 
 
-def _prepare(job, out, transcribe, separator):
+def _prepare(job, out, transcribe, separator, separate_with):
     plan = T.load(out)
     if not enabled(plan):
         return {}
@@ -303,7 +377,6 @@ def _prepare(job, out, transcribe, separator):
     except Exception:  # noqa: BLE001
         old_names = [plan.get('produto') or '']
     transcribe = transcribe or _heard
-    separator = separator or separate
     folder(out).mkdir(parents=True, exist_ok=True)
     duration = info['duration']
     for index, e in enumerate(pending, 1):
@@ -322,7 +395,7 @@ def _prepare(job, out, transcribe, separator):
         try:
             before = min(CONTEXT_S, start_s)
             mix = _read(source, start_s - before, before + span + CONTEXT_S)
-            music = separator(mix)
+            music = separate_with(mix)
             lead = round(before * RATE)
             # A fala nova pode passar da janela: o que faltar fica em silêncio, com o fim suavizado.
             import numpy as np
