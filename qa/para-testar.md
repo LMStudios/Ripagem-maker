@@ -4,6 +4,13 @@ O que não deu para testar no desenvolvimento: placa de vídeo real, chaves reai
 Cada PR acrescenta aqui uma seção com a versão. Quem testar marca o item com `[x]`, a data e o nome, ou descreve o que aconteceu.
 Use **Relatar problema** (Mais ferramentas, na tela da VSL) para mandar o que der errado.
 
+## 3.43.0
+- [ ] Chave paga do Google em Ajustes, em "Google · cenas parecidas (pago)": **Testar conexão** responde que está certa e não gera nada.
+- [ ] VSL real com uma pessoa segurando o produto antigo: em Takes, **Criar cena parecida**, "Pessoa parecida", uma foto nítida do produto novo. Confira na imagem o rótulo, a tampa, a cor e os dedos. Anote quantas imagens foram precisas.
+- [ ] A mesma cena em vídeo: assista até o fim, aprove e confira na prévia e no XML do Premiere se ela entra só naquele trecho, acima dos takes.
+- [ ] Compare o gasto mostrado na janela com o consumo no Google AI Studio.
+- [ ] Windows: gere uma imagem e um vídeo, aprove e use **Guardar na pasta de takes**.
+
 ## 3.42.0
 - [ ] Windows com placa de vídeo: abra uma VSL e espere a leitura da imagem. Em Ajustes aparece se a leitura usa a placa ou o processador, e o app continua respondendo.
 - [ ] VSL inteira, do link ao XML, com troca de modo de uso e a chave do Gemini: ouça as falas adaptadas e confira se nenhuma fala de concorrente ou remédio mudou.

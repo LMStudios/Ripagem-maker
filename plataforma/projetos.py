@@ -349,7 +349,7 @@ def references(out):
     out = Path(out)
     used = set()
     for json_file in [out / 'trocas/plano.json', out / 'trocas/visuais/plano.json', out / 'trocas/legendas/estado.json',
-                      out / 'trocas/avatares/estado.json']:
+                      out / 'trocas/avatares/estado.json', out / 'trocas/cenas/estado.json']:
         try:
             text = json_file.read_text(encoding='utf-8')
         except OSError:

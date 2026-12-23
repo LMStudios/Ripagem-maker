@@ -6,7 +6,8 @@ from . import segredos as store
 ENV=Path(__file__).resolve().parent.parent/'.env'
 LOCK=threading.RLock()
 NAME='ASSEMBLYAI_API_KEY'
-PROVIDERS=('assemblyai','elevenlabs','minimax','gemini')
+# gemini_midia: chave paga do Google, só para imagens e vídeos das cenas parecidas; a do modo de uso continua separada.
+PROVIDERS=('assemblyai','elevenlabs','minimax','gemini','gemini_midia')
 def validate_provider(provider):
  if provider not in PROVIDERS:raise ValueError('Serviço de API inválido.')
 def legacy():
@@ -78,6 +79,9 @@ def test(provider):
  elif provider=='gemini':
   from .gemini_config import MODEL,BASE_URL
   url=BASE_URL+MODEL;headers={'x-goog-api-key':value}
+ elif provider=='gemini_midia':
+  from .google_midia import BASE,VIDEO_MODEL
+  url=BASE+'models/'+VIDEO_MODEL;headers={'x-goog-api-key':value}
  else:raise ValueError('O teste de conexão não está disponível para este serviço.')
  try:response=requests.get(url,headers=headers,timeout=(5,15))
  except requests.RequestException:raise ValueError('Não foi possível conectar ao serviço. Confira a internet e tente novamente.') from None
@@ -85,5 +89,6 @@ def test(provider):
  if provider=='gemini' and response.status_code==404:
   from .gemini_config import unavailable
   raise ValueError(unavailable())
+ if provider=='gemini_midia' and response.status_code==404:raise ValueError('O modelo de vídeo não está disponível para esta chave do Google.')
  if not response.ok:raise ValueError('O serviço respondeu HTTP '+str(response.status_code)+'. Tente novamente mais tarde.')
- return {'ok':True,'mensagem':'Chave aceita e modelo localizado. Isso não confirma acesso à geração: disponibilidade, cota e faturamento dependem do projeto no Google. Nenhum texto foi gerado.' if provider=='gemini' else 'Conexão confirmada. Nenhuma transcrição ou fala foi gerada.'}
+ return {'ok':True,'mensagem':'Chave aceita e modelo localizado. Isso não confirma acesso à geração: disponibilidade, cota e faturamento dependem do projeto no Google. Nenhum texto foi gerado.' if provider=='gemini' else 'Chave aceita e modelo de vídeo localizado. Nada foi gerado nem cobrado. A geração exige faturamento ativo no projeto do Google.' if provider=='gemini_midia' else 'Conexão confirmada. Nenhuma transcrição ou fala foi gerada.'}

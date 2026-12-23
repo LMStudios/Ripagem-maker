@@ -105,10 +105,13 @@ def parts(job,out,rows,visuals,info,leaks_on=True):
     # Avatar HeyGen aprovado: trilha de cima, na posição exata da fala nova (mesmos quadros de A3).
     from . import avatares as AV
     avatars=AV.layout(out,changes) if info['video'] else []
+    # Cena parecida aprovada: acima dos takes, só no intervalo daquela aparição.
+    from . import cenas as CE
+    scenes=[piece for scene in CE.layout(out,changes,info['fps']) for piece in scene['pecas']] if info['video'] else []
     # Light leak na entrada e na saída de cada bloco de takes (trilha acima dos takes).
     from . import light_leaks as LL
     leaks=LL.layout(job,out,overlays,changes,frames+offset,info) if leaks_on else []
-    return {'changes':changes,'video':video,'visuals':overlays,'avatares':avatars,'light_leaks':leaks,'frames':frames+offset,'extra_frames':offset}
+    return {'changes':changes,'video':video,'visuals':overlays,'cenas':scenes,'avatares':avatars,'light_leaks':leaks,'frames':frames+offset,'extra_frames':offset}
 
 def audio_mix(job,out,rows,info,target):
     from . import trilha_continua as TC
@@ -176,7 +179,7 @@ def preview(job,out,plan,rows,visuals,info):
                     cmd+=['-ss',str(source_in/fps),'-t',str((end-start)/fps),'-i',str(part['path'])];chain=f'[{next_input}:v]trim=end_frame={end-start}';next_input+=1
                 filters.append(chain+f',fps={fps:.8f},setpts=N/({fps:.8f}*TB)[{label}]')
             filters.append(''.join(vp)+f'concat=n={len(vp)}:v=1:a=0[vbase]');base='vbase'
-            for i,part in enumerate(layout['visuals']+layout['avatares']):
+            for i,part in enumerate(layout['visuals']+layout['cenas']+layout['avatares']):
                 start=max(a,part['start']);end=min(b+e['extra'],part['end'])
                 if start>=end:continue
                 source_in=part['in']+start-part['start'];cmd+=['-ss',str(source_in/fps),'-t',str((end-start)/fps),'-i',str(part['path'])]

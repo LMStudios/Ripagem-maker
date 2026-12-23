@@ -25,7 +25,7 @@ STAGES = {
     'visual_preparo': 'takes', 'visual_fresta': 'takes', 'visual_automatico': 'takes',
     'entrega_rapida': 'exportacao', 'entrega_final': 'exportacao',
     # Avatar HeyGen é parte da etapa de takes (o resumo remoto só aceita as etapas já conhecidas).
-    'avatar': 'takes', 'heygen': 'takes',
+    'avatar': 'takes', 'heygen': 'takes', 'cena': 'takes',
 }
 FEEDBACK_STAGES = set(STAGES.values()) | {'legenda', 'outro'}
 # Etapas exibidas na lista de projetos -> etapa do contrato. 'Entregue' na lista significa XML gerado;

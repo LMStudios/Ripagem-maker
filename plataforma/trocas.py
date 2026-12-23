@@ -677,6 +677,7 @@ def organize_premiere_project(root, sequence, project_name):
         ('03 · Falas novas', ('novo-',)),
         ('04 · B-roll', ('broll-',)),
         ('05 · Trilha', ('trilha-',)),
+        ('06 · Cenas geradas', ('cena-',)),
     )
     root.remove(sequence)
     project = ET.SubElement(root, 'project')
@@ -752,6 +753,8 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     if visuals and not info['video']:raise ValueError('A montagem visual exige o vídeo original.')
     from . import broll as BR
     brolls=BR.approved(out) if info['video'] else []
+    from . import cenas as CE
+    scenes=CE.layout(out,layout['changes'],fps) if info['video'] else [];scene_track=None
     root=ET.Element('xmeml',version='4');cache={str(src):info}
     def metadata(path):
         key=str(path)
@@ -774,7 +777,7 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
         video=X.video_format(media,fps,info['width'],info['height'])
         v1=ET.SubElement(video,'track')
         for i,piece in enumerate(layout['video']):clip(v1,piece['path'],piece['start'],piece['end'],piece['in'],'video','original-video-'+str(i))
-        if visuals or brolls:
+        if visuals or brolls or scenes:
             track=ET.SubElement(video,'track')
             for i,segment in enumerate(v for v in layout['visuals'] if not v.get('timeline_fechada')):clip(track,segment['path'],segment['start'],segment['end'],segment['in'],'video','visual-'+str(i),video_only=True)
         if brolls:
@@ -783,6 +786,8 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             for i,b in enumerate(brolls):
                 a=MT.shift(round(b['inicio_ms']/1000*fps),layout['changes']);e=MT.shift(round(b['fim_ms']/1000*fps),layout['changes'])
                 e=min(e,a+max(1,math.floor(metadata(b['path'])['duration']*fps)));clip(v3,b['path'],a,max(a+1,e),0,'video','broll-'+str(i),video_only=True)
+        # Cenas geradas: trilha própria acima dos takes, preenchida depois do fechamento para não pular quadros da cena.
+        if scenes:scene_track=ET.SubElement(video,'track')
         if layout.get('avatares'):
             # Trilha de cima: avatar HeyGen aprovado, sem áudio, sobre a fala nova de A3 (criada depois de V2/V3).
             top=ET.SubElement(video,'track')
@@ -830,6 +835,8 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
                 X.marker(seq,'PREENCHIMENTO · imagem do produto com zoom',e['end']-e['extra'],e['end'],'A fala nova é maior que a original: o tempo a mais é coberto por uma imagem do produto com zoom. Troque no Premiere se preferir.')
     for take in layout.get('avatares',[]):
         X.marker(seq,'AVATAR HEYGEN · Speaker '+take['row']['speaker'],take['start'],take['end'],'Take com lip-sync aprovado: '+take['row']['novo'])
+    for scene in scenes:
+        X.marker(seq,'CENA GERADA · produto novo',scene['pecas'][0]['start'],scene['pecas'][-1]['end'],'Cena parecida gerada por IA e aprovada no app, no lugar do produto antigo. Mova ou apague no Premiere se preferir.')
     if VIS.path(out).exists():
         visual_state=VIS.load(out)
         for i,row in enumerate(visual_state.get('coverage_markers',[])+visual_state.get('manual_markers',[])):
@@ -893,6 +900,10 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
             phrases = ' '.join(dict.fromkeys(item['texto'] for item in items))
             X.marker(seq, 'PENDÊNCIA DE ÁUDIO · tratar no Premiere', start, end, f'{reasons} Áudio original preservado. {phrases}')
     FC.xml(seq,closures,fps);closed_frames=sum(b-a for a,b in closures)
+    if scenes:
+        # Posições medidas com o fechamento desta sequência (o XML de revisão pode fechar margens diferentes).
+        scenes=CE.layout(out,layout['changes'],fps,closures)
+        for i,scene in enumerate(scenes):clip(scene_track,scene['path'],scene['inicio'],scene['fim'],0,'video','cena-'+str(i),video_only=True)
     if info['video'] and any(v.get('timeline_fechada') for v in visuals):
         track=seq.findall('media/video/track')[1]
         for i,v in enumerate(visuals):
@@ -914,7 +925,7 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
                        'total_pendencias': len(coverage['pendencias'])}
     organize_premiere_project(root, seq, identity['nome_sequencia'])
     dst=write_xml(root,Path(out)/'trocas',label,'Takes visuais' if visual_only else 'Troca de potes',sequence_name=identity['nome_sequencia'])
-    manifest=dst.with_suffix('.json');write(manifest,{'nomenclatura':identity,'produto':plan['produto'],'produto_novo':plan['produto_novo'],'itens':rows,'visuais_v2':visuals,'broll_v3':[{k:b.get(k) for k in ('frase','arquivo','inicio_ms','fim_ms','texto','status','candidato')} for b in brolls],'avatar_heygen':[{'fala':t['row']['id'],'speaker':t['row']['speaker'],'arquivo':Path(t['path']).relative_to(out).as_posix() if Path(t['path']).is_relative_to(out) else str(t['path']),'inicio_frame':t['start'],'fim_frame':t['end'],'inicio_final':FC.position(t['start'],closures),'fim_final':FC.position(t['end'],closures),'video_id':t.get('video_id'),'motor':t.get('motor'),'sincronia_ms':t.get('sincronia_ms'),'marcador':'AVATAR HEYGEN · Speaker '+t['row']['speaker']} for t in layout.get('avatares',[])],'ajustes_manuais_autorizados':VIS.load(out).get('manual_markers',[]) if VIS.path(out).exists() else [],'produto_antigo_na_imagem':[{k:r.get(k) for k in ('inicio_ms','fim_ms','motivo','antes_da_mencao','motivos','origem')} for r in old_product],'pendencias_visuais':[{'inicio_ms':m['start'],'fim_ms':m['end'],'premiere_inicio_s':m.get('premiere_inicio_s'),'premiere_fim_s':m.get('premiere_fim_s'),'aparicoes':m.get('aparicoes',[]),'marcador':'PENDÊNCIA VISUAL · produto antigo'} for m in visual_pending],'modo_duracao':plan.get('modo_duracao','fixo'),'margem_fala_ms':MT.margin_ms(),'trilha':music,'expansao_frames':layout['extra_frames'],'margens_removidas_frames':closed_frames,'deslocamentos':[{'inicio_original':e['a'],'fim_original':e['b'],'inicio_final':FC.position(e['start'],closures),'fim_final':FC.position(e['end'],closures),'acrescimo_frames':e['extra']} for e in layout['changes']],'referencia':'VSL preservada; quando a fala é maior, o restante é deslocado e o espaço extra recebe um zoom suave na última imagem (antes da apresentação) ou uma imagem do produto com zoom (depois dela). A1 mantém o restante original; A2 contém os trechos originais substituídos, desativados; A3 contém as novas falas correspondentes.','arquivo':str(dst.relative_to(out))})
+    manifest=dst.with_suffix('.json');write(manifest,{'nomenclatura':identity,'produto':plan['produto'],'produto_novo':plan['produto_novo'],'itens':rows,'visuais_v2':visuals,'broll_v3':[{k:b.get(k) for k in ('frase','arquivo','inicio_ms','fim_ms','texto','status','candidato')} for b in brolls],'avatar_heygen':[{'fala':t['row']['id'],'speaker':t['row']['speaker'],'arquivo':Path(t['path']).relative_to(out).as_posix() if Path(t['path']).is_relative_to(out) else str(t['path']),'inicio_frame':t['start'],'fim_frame':t['end'],'inicio_final':FC.position(t['start'],closures),'fim_final':FC.position(t['end'],closures),'video_id':t.get('video_id'),'motor':t.get('motor'),'sincronia_ms':t.get('sincronia_ms'),'marcador':'AVATAR HEYGEN · Speaker '+t['row']['speaker']} for t in layout.get('avatares',[])],'cenas_geradas':[{'aparicao':s['id'],'arquivo':s['path'].relative_to(out).as_posix(),'inicio_final':s['inicio'],'fim_final':s['fim'],'marcador':'CENA GERADA · produto novo'} for s in scenes],'ajustes_manuais_autorizados':VIS.load(out).get('manual_markers',[]) if VIS.path(out).exists() else [],'produto_antigo_na_imagem':[{k:r.get(k) for k in ('inicio_ms','fim_ms','motivo','antes_da_mencao','motivos','origem')} for r in old_product],'pendencias_visuais':[{'inicio_ms':m['start'],'fim_ms':m['end'],'premiere_inicio_s':m.get('premiere_inicio_s'),'premiere_fim_s':m.get('premiere_fim_s'),'aparicoes':m.get('aparicoes',[]),'marcador':'PENDÊNCIA VISUAL · produto antigo'} for m in visual_pending],'modo_duracao':plan.get('modo_duracao','fixo'),'margem_fala_ms':MT.margin_ms(),'trilha':music,'expansao_frames':layout['extra_frames'],'margens_removidas_frames':closed_frames,'deslocamentos':[{'inicio_original':e['a'],'fim_original':e['b'],'inicio_final':FC.position(e['start'],closures),'fim_final':FC.position(e['end'],closures),'acrescimo_frames':e['extra']} for e in layout['changes']],'referencia':'VSL preservada; quando a fala é maior, o restante é deslocado e o espaço extra recebe um zoom suave na última imagem (antes da apresentação) ou uma imagem do produto com zoom (depois dela). A1 mantém o restante original; A2 contém os trechos originais substituídos, desativados; A3 contém as novas falas correspondentes.','arquivo':str(dst.relative_to(out))})
     data=json.loads(manifest.read_text())
     data['cenas_para_conferir']=review_scenes
     if not visual_only:
@@ -932,7 +943,7 @@ def export_xml(out,visual_only=False,job=None,*,revisao_pendencias=False):
     write(manifest,data)
     if not dst.is_file() or not dst.stat().st_size:raise ValueError('Não foi possível confirmar o XML no disco.')
     ET.parse(dst)
-    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'audios_pulados':len(skipped),'visuais':len(visuals),'broll':len(brolls),'avatares':len(layout.get('avatares',[])),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
+    return delivery_info(out,{'nome_sequencia':identity['nome_sequencia'],'nomenclatura_assinatura':ID.signature(plan,out),'xml':str(dst.relative_to(out)),'json':str(manifest.relative_to(out)),'trechos':len(rows),'audios_pulados':len(skipped),'visuais':len(visuals),'broll':len(brolls),'avatares':len(layout.get('avatares',[])),'cenas':len(scenes),'acrescimo_s':(layout['extra_frames']-closed_frames)/fps,'duracao_s':(frames-closed_frames)/fps,**review_info})
 
 def rename_delivery(out):
     """Reemite só XML/relatório quando a mídia da entrega atual continua igual."""
@@ -1007,6 +1018,9 @@ def preview_signature(out):
     avatars=AV.signature(out)
     # Só entra com avatar aprovado: prévias e entregas sem avatar continuam válidas.
     if avatars:parts.append(['avatares',avatars])
+    from . import cenas as CE
+    scenes=CE.signature(out)
+    if scenes:parts.append(['cenas',scenes])
     return digest(parts)
 
 def export_reviewed(out,expected,*,persist=True):
@@ -1047,7 +1061,9 @@ def preview_job(job,out):
     dest=out/'trocas'/('previa_'+uuid.uuid4().hex[:8]);dest.mkdir(parents=True)
     clips=[]
     # Avatar HeyGen aprovado por cima, como no XML (duração fixa: começa no quadro da fala original).
-    avatars=[(e['path'],e['start'],e['end']) for e in MT.parts(job,out,ready,[],info)['avatares']] if info['video'] else []
+    # A cena parecida aprovada também entra, acima dos takes.
+    extra=MT.parts(job,out,ready,[],info) if info['video'] else {'cenas':[],'avatares':[]}
+    avatars=[(e['path'],e['start'],e['end']) for e in extra['cenas']+extra['avatares']]
     for n,row in enumerate(ready,1):
         if job.cancel:raise M.Cancelled()
         start=max(0,row['inicio_ms']/1000-2);end=min(info['duration'],row['fim_ms']/1000+2);duration=end-start

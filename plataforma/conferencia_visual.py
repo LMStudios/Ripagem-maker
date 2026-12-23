@@ -109,15 +109,23 @@ def takes_for(out, item_id):
     closed = FC.windows(changes, fps) if any(s.get('timeline_fechada') for s in segments) else []
     position = (lambda ms: FC.position(MT.shift(round(ms / 1000 * fps), changes), closed)) if final else (lambda ms: round(ms / 1000 * fps))
     frame_ms = 1000 / fps
+    from . import cenas as CE
+    a, b = position(result['cobertura_inicio_ms']), position(result['cobertura_fim_ms'])
+    # A cena aprovada fica por cima dos takes: aparece primeiro na comparação.
+    scenes = [s for s in CE.spans(out, changes, fps, lambda frame: FC.position(MT.shift(frame, changes), closed) if final else frame)
+              if s['fim'] > a and s['inicio'] < b]
+    result['takes'] = [{'indice': 'cena', 'cena': True, 'nome': 'Cena parecida aprovada', 'url': CE._url(out, s['arquivo']),
+                        'inicio_s': round(s['inicio'] / fps, 3), 'fim_s': round(s['fim'] / fps, 3),
+                        'cobre_de_s': round(max(s['inicio'], a) / fps, 3), 'cobre_ate_s': round(min(s['fim'], b) / fps, 3)} for s in scenes]
     result['pontos'] = []
     for label, ms in [('Antes da entrada', item['inicio_ms'] - 2 * frame_ms), ('Entrada', item['inicio_ms']),
                       ('Último quadro', item['fim_ms'] - frame_ms), ('Após a saída', item['fim_ms'] + 2 * frame_ms)]:
         ms = max(0, min(info['duration'] * 1000 - frame_ms, ms))
         frame = position(ms)
-        index = next((j for j, s in enumerate(segments) if s['start_frame'] <= frame < s['end_frame']), None)
+        index = 'cena' if any(s['inicio'] <= frame < s['fim'] for s in scenes) else next(
+            (j for j, s in enumerate(segments) if s['start_frame'] <= frame < s['end_frame']), None)
         result['pontos'].append({'rotulo': label, 'original_s': round(ms / 1000, 3), 'timeline_s': round(frame / fps, 3),
                                  'take_indice': index})
-    a, b = position(result['cobertura_inicio_ms']), position(result['cobertura_fim_ms'])
     assets = {x['id']: x for x in state.get('assets', [])}
     folder_name = out.name
     boundary_indices = {point['take_indice'] for point in result['pontos']}

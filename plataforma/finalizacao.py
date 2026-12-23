@@ -62,6 +62,8 @@ def state(out, automatic_job=None):
         except ValueError: problems.append('Prepare os takes atuais na etapa 4.')
     from . import avatares as AV
     problems.extend(AV.problems(out, plan))
+    from . import cenas as CE
+    problems.extend(CE.problems(out))
     # Não há verificação visual em projetos só de áudio ou de otimização de preços.
     visual = DV.view(out)
     if visual.get('tem_video') and visual.get('automatico', True) and not plan.get('somente_valores'):

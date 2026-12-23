@@ -46,6 +46,26 @@ def _avatar(h,out,action,body):
     else:raise ValueError('Ação do avatar desconhecida.')
     return AV.state(out,slot)
 
+def _scene(h,out,action,body):
+    """Cena parecida com o produto novo. Só `cena-imagem` e `cena-video` custam, e exigem o valor autorizado."""
+    from . import cenas as CE
+    cena=str(body.get('id',''))
+    if action=='cena-estado':return CE.state(out,cena)
+    if action=='cena-quadros':return CE.frames(out,cena)
+    if action=='cena-ler':return CE.submit_read(out,cena,body).to_dict()
+    if action=='cena-salvar':
+        profile=getattr(h,'editor_profile',None)
+        editor=str(profile.get('email') or '') if isinstance(profile,dict) else ''
+        return CE.save(out,cena,{k:body[k] for k in ('modo','produto','ajuste_imagem','ajuste_video','prompt_imagem','prompt_video','autoriza_pessoa') if k in body}|{'editor':editor})
+    if action=='cena-imagem':return CE.submit_image(out,cena,body).to_dict()
+    if action=='cena-escolher':return CE.approve_image(out,cena,str(body.get('imagem','')))
+    if action=='cena-video':return CE.submit_video(out,cena,body).to_dict()
+    if action=='cena-buscar':return CE.submit_resume(out,cena).to_dict()
+    if action=='cena-aprovar':return CE.approve(out,cena,str(body.get('assinatura','')))
+    if action=='cena-descartar':return CE.discard(out,cena)
+    if action=='cena-guardar':return CE.keep(out,cena)
+    raise ValueError('Ação da cena desconhecida.')
+
 def handle(h,path,root):
     if not path.startswith('/fatiador/trocas/'):return False
     upload_lease=None
@@ -155,7 +175,7 @@ def handle(h,path,root):
                 from . import projetos as PR
                 if PR.moving(out) and not path.endswith(('-estado','/plano','/fluxo-estado','/perfis')):raise ValueError('Este projeto está sendo movido para outra pasta. Aguarde a conclusão para continuar editando.')
                 action=path.rsplit('/',1)[1]
-                read_only=action.endswith('-estado') or action in {'comparar-troca','estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo','avatar-quadros'}
+                read_only=action.endswith('-estado') or action in {'comparar-troca','estado','pasta-audios','pitch-transcricao','workflow','preflight','studio-tempo','studio-resumo','avatar-quadros','cena-quadros'}
                 read_only=read_only or action=='plano' and not body.get('rebuild') or action=='preferencias-voz' and body.get('salvar') is not True
                 read_only = read_only or action=='nomenclatura' and body.get('salvar') is not True
                 read_only = read_only or action=='otimizacao' and 'ativar' not in body
@@ -305,6 +325,8 @@ def handle(h,path,root):
                     result=BR.choose(out,str(body.get('frase','')),str(body.get('candidato') or ''))
                 elif path.startswith('/fatiador/trocas/avatar-'):
                     result=_avatar(h,out,action,body)
+                elif path.startswith('/fatiador/trocas/cena-'):
+                    result=_scene(h,out,action,body)
                 elif path=='/fatiador/trocas/visual-conferencia':
                     from . import conferencia_visual as CV
                     result=CV.summary(out)
