@@ -468,8 +468,12 @@ def process_error(stderr, code):
 def run_proc(job, cmd, on_line=None):
     """Drena os dois pipes para o stderr não bloquear a transcrição."""
     from collections import deque
+    from . import recursos_leitura as RL
     errors=deque(maxlen=80)
-    proc=subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    quiet=RL.quieter()
+    if cmd and str(cmd[0])==str(FFMPEG):cmd=RL.ffmpeg_limits(cmd)
+    proc=subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1, creationflags=RL.creationflags(quiet))
+    if quiet:RL.lower_priority(proc.pid)
     job.proc=proc
     def drain():
         for line in proc.stderr:errors.append(line[-4000:])

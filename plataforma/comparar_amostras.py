@@ -41,10 +41,8 @@ def _session(job=None):
     with _LOCK:
         if 'model' not in _SESSION:
             import onnxruntime as ort
-            options = ort.SessionOptions()
-            options.log_severity_level = 3
-            options.intra_op_num_threads = 2
-            _SESSION['model'] = ort.InferenceSession(str(ensure_model(job)), options, providers=['CPUExecutionProvider'])
+            from . import sessao_leve as SL
+            _SESSION['model'] = ort.InferenceSession(str(ensure_model(job)), SL.options(2), providers=['CPUExecutionProvider'])
         return _SESSION['model']
 
 

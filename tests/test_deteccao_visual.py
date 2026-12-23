@@ -53,7 +53,7 @@ class PureTests(unittest.TestCase):
         from unittest.mock import patch
         from plataforma import recursos_leitura as RL
         from plataforma import acelerador_ocr as AC
-        with patch.object(RL.sys, 'platform', 'win32'), patch.object(RL.os, 'cpu_count', return_value=32), patch.object(AC, 'active', return_value=None):
+        with patch.object(RL, 'mode', return_value=RL.FAST), patch.object(RL.sys, 'platform', 'win32'), patch.object(RL.os, 'cpu_count', return_value=32), patch.object(AC, 'active', return_value=None):
             with patch.object(RL, 'available_mb', return_value=3000):
                 self.assertEqual(D.workers(), 1)
             with patch.object(RL, 'available_mb', return_value=16000):
@@ -65,7 +65,7 @@ class PureTests(unittest.TestCase):
         from unittest.mock import patch
         from plataforma import recursos_leitura as RL
         from plataforma import acelerador_ocr as AC
-        with patch.object(RL.sys, 'platform', 'linux'), patch.object(RL, 'available_mb', return_value=None), patch.object(AC, 'active', return_value=None):
+        with patch.object(RL, 'mode', return_value=RL.FAST), patch.object(RL.sys, 'platform', 'linux'), patch.object(RL, 'available_mb', return_value=None), patch.object(AC, 'active', return_value=None):
             with patch.object(RL.os, 'cpu_count', return_value=4):
                 self.assertEqual(RL.budget(10), (2, 2))
                 self.assertEqual(RL.budget(10, background=True), (1, 3))

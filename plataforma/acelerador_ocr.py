@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import armazenamento as S, ml_core as M, recursos_leitura as RL
+from . import armazenamento as S, ml_core as M, recursos_leitura as RL, sessao_leve as SL
 
 KEY = 'acelerador_ocr'
 FASTER = .85      # a GPU precisa ler em até 85% do tempo da CPU para valer a pena
@@ -38,14 +38,14 @@ PARALLEL_CPU = 2  # com mais processos que isto, a CPU em paralelo lê mais ráp
 def args(processes=1):
     """Argumentos dos processos de leitura: vazio quando a CPU é usada."""
     accelerator = active()
-    if accelerator == 'coreml' and processes > PARALLEL_CPU:
+    if accelerator == 'coreml' and (SL.supported() or processes > PARALLEL_CPU):  # `sessao_leve` já usa a placa, e melhor
         return []
     return ['--acelerador', accelerator] if accelerator else []
 
 
 def status():
     value = settings()
-    return {'tipo': kind(), 'ativo': bool(active()), 'verificacao': value.get('verificacao')}
+    return {'tipo': kind(), 'ativo': bool(active()), 'verificacao': value.get('verificacao'), 'automatica': SL.supported()}
 
 
 def _save(value):
